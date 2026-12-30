@@ -30,6 +30,7 @@ The result of executing a local or HTTP tool call.
 - **tool_call_id** (`str`): The ID linking back to the original `ToolCall`.
 - **content** (`str`): The stringified output or JSON result from the tool.
 - **is_error** (`bool`, default `False`): Flag set to True if the tool execution raised an exception.
+- **name** (`str | None`): The name of the tool that ran.
 
 ### `Message`
 A single message in a conversation.
@@ -47,6 +48,7 @@ Unified response from any LLM provider adapter.
 - **usage** (`dict[str, int]`): Token usage metrics (e.g., input vs output tokens).
 - **raw** (`Any`): Original provider network response for debugging.
 - **metadata** (`dict[str, Any]`): Provider-specific extra metadata (e.g., thinking text).
+- **replay** (`dict[str, Any] | None`): JSON-safe data the provider needs to send this turn back, such as signed reasoning.
 
 ### `NodeOutput`
 Output produced directly from a single workflow node execution.
@@ -55,3 +57,4 @@ Output produced directly from a single workflow node execution.
 - **text** (`str`): Processed textual output.
 - **artifacts** (`dict[str, Any]`): Structured extracted components or binary data identifiers passed into the `ArtifactStore`.
 - **metadata** (`dict[str, Any]`): Node-level trace metrics.
+- **messages** (`list[Message]`): The conversation behind an agent's answer. Empty for handler nodes.

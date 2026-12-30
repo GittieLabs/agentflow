@@ -86,8 +86,10 @@ Event bus and standard event constants. Defined in `agentflow.events`.
 | `WORKFLOW_COMPLETED` | `str` | `"workflow_completed"` |
 | `NODE_STARTED` | `str` | `"node_started"` |
 | `NODE_COMPLETED` | `str` | `"node_completed"` |
+| `TOOL_APPROVAL` | `str` | `"tool_approval"` |
 | `TOOL_CALLED` | `str` | `"tool_called"` |
 | `TOOL_RESULT` | `str` | `"tool_result"` |
+| `LOOP_LIMIT_REACHED` | `str` | `"loop_limit_reached"` |
 | `LLM_CALL_STARTED` | `str` | `"llm_call_started"` |
 | `LLM_CALL_COMPLETED` | `str` | `"llm_call_completed"` |
 | `DOMAIN_ROUTED` | `str` | `"domain_routed"` |
@@ -138,6 +140,7 @@ LLM provider implementations. Defined in `agentflow.providers`.
 |-------|----------|-------|
 | `AnthropicProvider` | Anthropic Claude | `[anthropic]` |
 | `OpenAICompatProvider` | OpenAI / compatible APIs | `[openai]` |
+| `OpenAIResponsesProvider` | OpenAI Responses API | `[openai]` |
 | `GoogleGenAIProvider` | Google Gemini | `[google]` |
 | `MockLLMProvider` | Testing mock | *(core)* |
 

@@ -26,7 +26,11 @@ context_files:
 - **temperature** (`float`): Generation unpredictability
 - **max_tokens** (`int`): Text generation limit
 - **max_tool_rounds** (`int`): Maximum times the LLM can recursively invoke tools (default: `6`)
-- **tools** (`list[str]`): List of tools referenced by name present in the `ToolRegistry`
+- **max_total_tokens** (`int | None`): Token limit for a whole run (default: none)
+- **max_seconds** (`float | None`): Time limit for a whole run (default: none)
+- **parallel_tool_calls** (`bool`): Run tools requested together at the same time (default: `false`)
+- **require_approval** (`list[str]`): Tools that need `approve_tool`'s approval before each call
+- **tools** (`list[str]`): Tools in the `ToolRegistry` this agent may use, by name. Empty means all of them
 - **tool_definitions** (`list[ToolDefinition]`): Inline JSON Schema tool definitions
 - **context_files** (`list[str]`): Sub-configs or rules linked directly into the prompt
 

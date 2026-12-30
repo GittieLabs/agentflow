@@ -313,3 +313,12 @@ async def test_router_with_context():
 
     result = await engine.route("Hello", context={"channel": "voice"})
     assert result.target == "voice_agent"
+
+
+@pytest.mark.asyncio
+async def test_llm_routing_leaves_room_for_reasoning():
+    """Reasoning tokens count toward max_tokens, so a small limit leaves no answer."""
+    llm = MockLLMProvider([AgentResponse(text="email_agent")])
+    engine = RouterEngine(config=RouterConfig(), available_targets=["email_agent"], llm=llm)
+    await engine.route("hello")
+    assert llm.calls[0]["max_tokens"] == 1024
