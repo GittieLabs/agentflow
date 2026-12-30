@@ -9,16 +9,84 @@ from __future__ import annotations
 
 import logging
 import time
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from agentflow.agent.context import ContextAssembler
+from agentflow.agent.tool_runner import ToolApprover, ToolRunner
 from agentflow.config.schemas import AgentConfig
-from agentflow.events import EventBus, TOOL_CALLED, TOOL_RESULT, ERROR, LLM_CALL_STARTED, LLM_CALL_COMPLETED
+from agentflow.events import (
+    ERROR,
+    LLM_CALL_COMPLETED,
+    LLM_CALL_STARTED,
+    LOOP_LIMIT_REACHED,
+    EventBus,
+)
 from agentflow.protocols import LLMProvider, ToolDispatcher
-from agentflow.tools.http_dispatcher import last_raw_tool_result
-from agentflow.types import Message, NodeOutput, Role, ToolResult
+from agentflow.providers._replay import CONTINUES_TURN
+from agentflow.types import AgentResponse, Message, NodeOutput, Role
 
 logger = logging.getLogger("agentflow.agent")
+
+_now = time.monotonic
+
+# Counted separately by providers, so they add up without overlapping
+_USAGE_KEYS = (
+    "input_tokens",
+    "output_tokens",
+    "thinking_tokens",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+)
+
+_FINAL_REQUEST = (
+    "You have reached the limit for this run. Do not call any more tools. Answer now using the "
+    "results so far, and say what is incomplete."
+)
+
+
+@dataclass
+class _Run:
+    """State for one run, shared by its model calls."""
+
+    system: str
+    tool_defs: list[dict[str, Any]] | None
+    node_id: str | None
+    session_id: str | None
+    started: float = field(default_factory=lambda: _now())
+    calls: int = 0
+    usage: dict[str, Any] = field(default_factory=dict)  # Last call
+    total_usage: dict[str, int] = field(default_factory=lambda: {
+        "input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0,
+    })
+    warned_no_usage: bool = False
+
+
+def _assistant_message(response: AgentResponse) -> Message:
+    # The raw response is kept for custom providers that read it; `replay` is
+    # what the built-in ones use to send a turn back.
+    metadata: dict[str, Any] = {"_raw_response": response.raw}
+    if response.replay is not None:
+        metadata["replay"] = response.replay
+    return Message(
+        role=Role.ASSISTANT,
+        content=response.text,
+        tool_calls=response.tool_calls,
+        metadata=metadata,
+    )
+
+
+def _append_answer(messages: list[Message], answer: Message, stop_reason: str) -> None:
+    """Add a run's final answer so the conversation can be continued.
+
+    A cut-off turn, or one with calls that never ran, can't be sent back as it
+    was: providers reject a tool call with no result. Only its text is kept.
+    """
+    if not (answer.content or "").strip():
+        return
+    if answer.tool_calls or stop_reason == "max_tokens":
+        answer = Message(role=Role.ASSISTANT, content=answer.content)
+    messages.append(answer)
 
 
 class AgentExecutor:
@@ -37,6 +105,7 @@ class AgentExecutor:
         tools: ToolDispatcher | None = None,
         context_assembler: ContextAssembler | None = None,
         event_bus: EventBus | None = None,
+        approve_tool: ToolApprover | None = None,
     ):
         self._config = config
         self._prompt_body = prompt_body
@@ -44,6 +113,7 @@ class AgentExecutor:
         self._tools = tools
         self._context = context_assembler
         self._events = event_bus
+        self._runner = ToolRunner(tools, config, event_bus, approve_tool)
 
     @property
     def config(self) -> AgentConfig:
@@ -70,6 +140,8 @@ class AgentExecutor:
         Returns:
             NodeOutput with the agent's response text and metadata
         """
+        tool_defs = self._runner.definitions()
+
         # Assemble system prompt
         if self._context:
             system = await self._context.assemble(
@@ -87,130 +159,26 @@ class AgentExecutor:
         messages = list(history) if history else []
         messages.append(Message(role=Role.USER, content=message))
 
-        # Get tool definitions, filtered by agent config if specified
-        if self._tools:
-            all_tool_defs = self._tools.list_tools()
-            if self._config.tools:
-                allowed = set(self._config.tools)
-                tool_defs = [t for t in all_tool_defs if t["name"] in allowed]
-            else:
-                tool_defs = all_tool_defs
-        else:
-            tool_defs = None
-
-        # Tool-use loop
+        run = _Run(system, tool_defs, node_id, session_id)
         tool_calls_log: list[dict[str, Any]] = []
-        for round_num in range(self._config.max_tool_rounds):
-            t0 = time.monotonic()
-            if self._events:
-                await self._events.emit(LLM_CALL_STARTED, {
-                    "agent": self._config.name,
-                    "model": self._config.model,
-                    "node": node_id,
-                    "session_id": session_id,
-                    "round": round_num,
-                })
-
-            response = await self._llm.chat(
-                messages=messages,
-                system=system,
-                tools=tool_defs,
-                max_tokens=self._config.max_tokens,
-                temperature=self._config.temperature,
-                params=self._config.params or None,
-            )
-
-            elapsed_ms = int((time.monotonic() - t0) * 1000)
-            if self._events:
-                await self._events.emit(LLM_CALL_COMPLETED, {
-                    "agent": self._config.name,
-                    "model": self._config.model,
-                    "node": node_id,
-                    "session_id": session_id,
-                    "round": round_num,
-                    "stop_reason": response.stop_reason,
-                    "input_tokens": response.usage.get("input_tokens", 0) if response.usage else 0,
-                    "output_tokens": response.usage.get("output_tokens", 0) if response.usage else 0,
-                    "elapsed_ms": elapsed_ms,
-                    "tool_calls": len(response.tool_calls),
-                })
-
-            # Emit thinking text as a trace event (Gemini thinking models only).
-            # This is separated from response text in the provider's _from_api_response.
-            # Checks the raw response directly since AgentResponse doesn't carry metadata yet.
-            if self._events and hasattr(response, "raw") and response.raw:
-                raw = response.raw
-                if hasattr(raw, "candidates") and raw.candidates:
-                    candidate = raw.candidates[0]
-                    if candidate.content and candidate.content.parts:
-                        thought_parts = [
-                            getattr(p, "text", "") or ""
-                            for p in candidate.content.parts
-                            if getattr(p, "thought", False)
-                        ]
-                        if thought_parts:
-                            await self._events.emit("thinking", {
-                                "agent": self._config.name,
-                                "round": round_num,
-                                "thinking": "".join(thought_parts)[:1000],  # cap for WS
-                            })
+        while (limit := self._limit_reached(run)) is None:
+            response = await self._call_llm(run, messages)
+            assistant = _assistant_message(response)
 
             if response.stop_reason == "tool_use" and response.tool_calls and self._tools:
-                # Add assistant message with tool calls to history.
-                # Store raw response so providers (e.g. Gemini thinking models)
-                # can preserve thought_signature when replaying history.
-                messages.append(Message(
-                    role=Role.ASSISTANT,
-                    content=response.text,
-                    tool_calls=response.tool_calls,
-                    metadata={"_raw_response": response.raw},
-                ))
-
-                # Dispatch each tool call
-                results: list[ToolResult] = []
-                for tc in response.tool_calls:
-                    if self._events:
-                        await self._events.emit(TOOL_CALLED, {
-                            "tool": tc.name,
-                            "input": tc.input,
-                            "round": round_num,
-                        })
-
-                    try:
-                        result_str = await self._tools.dispatch(tc.name, tc.input)
-                        is_error = False
-                    except Exception as exc:
-                        result_str = f"Tool error: {exc}"
-                        is_error = True
-                        if self._events:
-                            await self._events.emit(ERROR, {
-                                "tool": tc.name,
-                                "error": str(exc),
-                            })
-
-                    results.append(ToolResult(
-                        tool_call_id=tc.id,
-                        content=result_str,
-                        is_error=is_error,
-                    ))
-                    tool_calls_log.append({
-                        "name": tc.name,
-                        "input": tc.input,
-                        "result": result_str,
-                        "is_error": is_error,
-                    })
-
-                    if self._events:
-                        raw = last_raw_tool_result.get()
-                        last_raw_tool_result.set(None)
-                        await self._events.emit(TOOL_RESULT, {
-                            "tool": tc.name,
-                            "input": tc.input,
-                            "result": result_str,
-                            "raw_result": raw,
-                            "result_length": len(result_str),
-                            "is_error": is_error,
-                        })
+                messages.append(assistant)
+                results = await self._runner.run_all(
+                    response.tool_calls, tool_defs, run.calls - 1, node_id, session_id
+                )
+                tool_calls_log.extend(
+                    {
+                        "name": call.name,
+                        "input": call.input,
+                        "result": result.content,
+                        "is_error": result.is_error,
+                    }
+                    for call, result in zip(response.tool_calls, results)
+                )
 
                 # Add tool results to history
                 messages.append(Message(
@@ -221,25 +189,162 @@ class AgentExecutor:
                 continue
 
             # No tool use — we're done
-            return NodeOutput(
-                node_id=node_id or "default",
-                agent_id=self._config.name,
-                text=response.text,
-                metadata={"usage": response.usage, "rounds": round_num + 1, "tool_calls": tool_calls_log},
-            )
+            _append_answer(messages, assistant, response.stop_reason)
+            return self._output(run, response.text, response.stop_reason, tool_calls_log, messages)
 
-        # Exhausted tool rounds — return accumulated tool results instead of an error
-        logger.warning("Agent %s exhausted %d tool rounds", self._config.name, self._config.max_tool_rounds)
-        accumulated = []
-        for msg in messages:
-            if msg.role == Role.TOOL_RESULT:
-                for tr in msg.tool_results:
-                    if tr.content and not tr.is_error:
-                        accumulated.append(tr.content)
-        fallback_text = "\n\n".join(accumulated) if accumulated else "No results found."
-        return NodeOutput(
-            node_id=node_id or "default",
-            agent_id=self._config.name,
-            text=fallback_text,
-            metadata={"exhausted_rounds": True, "tool_calls": tool_calls_log},
+        text = await self._final_answer(run, messages, limit, tool_calls_log)
+        return self._output(run, text, limit, tool_calls_log, messages)
+
+    def _limit_reached(self, run: _Run) -> str | None:
+        """Name the limit this run has reached, if any."""
+        if run.calls >= self._config.max_tool_rounds:
+            return "max_tool_rounds"
+        if run.calls == 0:
+            return None
+        max_tokens = self._config.max_total_tokens
+        if max_tokens is not None and sum(run.total_usage.values()) >= max_tokens:
+            return "max_total_tokens"
+        max_seconds = self._config.max_seconds
+        if max_seconds is not None and _now() - run.started >= max_seconds:
+            return "max_seconds"
+        return None
+
+    async def _final_answer(
+        self,
+        run: _Run,
+        messages: list[Message],
+        limit: str,
+        tool_calls: list[dict[str, Any]],
+    ) -> str:
+        """Ask for an answer from the results so far, or fall back to the results.
+
+        The system prompt and tools stay the same because some providers tie
+        their saved reasoning to both. Any further tool calls are ignored.
+        """
+        logger.warning("Agent %s reached %s", self._config.name, limit)
+        if self._events:
+            await self._events.emit(LOOP_LIMIT_REACHED, {
+                "agent": self._config.name,
+                "node": run.node_id,
+                "session_id": run.session_id,
+                "limit": limit,
+                "rounds": run.calls,
+            })
+
+        # Sent but not kept: continuing later must not repeat "no more tools".
+        # The answer is kept as text, since its reasoning refers to the request.
+        request = Message(
+            role=Role.USER, content=_FINAL_REQUEST, metadata={CONTINUES_TURN: True}
         )
+        try:
+            response = await self._call_llm(run, [*messages, request])
+            if (response.text or "").strip():
+                messages.append(Message(role=Role.ASSISTANT, content=response.text))
+                return response.text
+        except Exception as exc:
+            logger.warning("Agent %s could not get a final answer", self._config.name, exc_info=True)
+            if self._events:
+                await self._events.emit(ERROR, {"agent": self._config.name, "error": str(exc)})
+        results = [c["result"] for c in tool_calls if c["result"] and not c["is_error"]]
+        text = "\n\n".join(results) if results else "No results found."
+        messages.append(Message(role=Role.ASSISTANT, content=text))
+        return text
+
+    def _output(
+        self,
+        run: _Run,
+        text: str,
+        stop_reason: str,
+        tool_calls: list[dict[str, Any]],
+        messages: list[Message],
+    ) -> NodeOutput:
+        metadata: dict[str, Any] = {
+            "usage": run.usage,
+            "total_usage": run.total_usage,
+            "rounds": run.calls,
+            "tool_calls": tool_calls,
+            "stop_reason": stop_reason,
+        }
+        if stop_reason == "max_tool_rounds":
+            metadata["exhausted_rounds"] = True
+        return NodeOutput(
+            node_id=run.node_id or "default",
+            agent_id=self._config.name,
+            text=text,
+            metadata=metadata,
+            # Without live SDK objects, so the output can be stored
+            messages=[
+                replace(m, metadata={k: v for k, v in m.metadata.items() if k[:1] != "_"})
+                for m in messages
+            ],
+        )
+
+    async def _call_llm(self, run: _Run, messages: list[Message]) -> AgentResponse:
+        """Make one model call, emitting its events and counting its tokens."""
+        t0 = time.monotonic()
+        if self._events:
+            await self._events.emit(LLM_CALL_STARTED, {
+                "agent": self._config.name,
+                "model": self._config.model,
+                "node": run.node_id,
+                "session_id": run.session_id,
+                "round": run.calls,
+            })
+
+        response = await self._llm.chat(
+            messages=list(messages),  # A copy: this list keeps growing
+            system=run.system,
+            tools=run.tool_defs,
+            max_tokens=self._config.max_tokens,
+            temperature=self._config.temperature,
+            params=self._config.params or None,
+        )
+
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        if self._events:
+            await self._events.emit(LLM_CALL_COMPLETED, {
+                "agent": self._config.name,
+                "model": self._config.model,
+                "node": run.node_id,
+                "session_id": run.session_id,
+                "round": run.calls,
+                "stop_reason": response.stop_reason,
+                "input_tokens": response.usage.get("input_tokens", 0) if response.usage else 0,
+                "output_tokens": response.usage.get("output_tokens", 0) if response.usage else 0,
+                "elapsed_ms": elapsed_ms,
+                "tool_calls": len(response.tool_calls),
+            })
+
+        # Emit thinking text as a trace event (Gemini thinking models only).
+        # This is separated from response text in the provider's _from_api_response.
+        # Checks the raw response directly since AgentResponse doesn't carry metadata yet.
+        if self._events and hasattr(response, "raw") and response.raw:
+            raw = response.raw
+            if hasattr(raw, "candidates") and raw.candidates:
+                candidate = raw.candidates[0]
+                if candidate.content and candidate.content.parts:
+                    thought_parts = [
+                        getattr(p, "text", "") or ""
+                        for p in candidate.content.parts
+                        if getattr(p, "thought", False)
+                    ]
+                    if thought_parts:
+                        await self._events.emit("thinking", {
+                            "agent": self._config.name,
+                            "round": run.calls,
+                            "thinking": "".join(thought_parts)[:1000],  # cap for WS
+                        })
+
+        run.calls += 1
+        run.usage = response.usage
+        used = {key: (response.usage or {}).get(key) or 0 for key in _USAGE_KEYS}
+        for key, count in used.items():
+            if count:
+                run.total_usage[key] = run.total_usage.get(key, 0) + count
+        if self._config.max_total_tokens and not any(used.values()) and not run.warned_no_usage:
+            run.warned_no_usage = True
+            logger.warning(
+                "Agent %s: the provider reports no token usage, so max_total_tokens has no effect",
+                self._config.name,
+            )
+        return response

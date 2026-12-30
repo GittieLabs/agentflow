@@ -44,7 +44,7 @@ class S3Storage:
         region: str = "us-east-1",
     ) -> None:
         if boto3 is None:
-            raise ImportError("Install boto3: pip install agentflow[s3]")
+            raise ImportError("Install boto3: pip install 'gittielabs-agentflow[s3]'")
 
         self._bucket = bucket
         self._client = boto3.client(

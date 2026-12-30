@@ -4,7 +4,7 @@ Qdrant vector backend.
 Implements the VectorBackend protocol using qdrant-client.
 
 Requires:
-    pip install agentflow[vector]
+    pip install 'gittielabs-agentflow[vector]'
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ class QdrantBackend:
 
     def __init__(self, *, url: str = "http://localhost:6333", api_key: str | None = None) -> None:
         if QdrantClient is None:
-            raise ImportError("Install qdrant-client: pip install agentflow[vector]")
+            raise ImportError("Install qdrant-client: pip install 'gittielabs-agentflow[vector]'")
 
         if not url.startswith("http"):
             url = f"http://{url}"

@@ -13,9 +13,11 @@ Gemini differences from Anthropic/OpenAI:
 from __future__ import annotations
 
 import logging
+import uuid
 from typing import Any
 
 from agentflow.providers._params import merge_params
+from agentflow.providers._replay import dump, make_replay, saved_content
 from agentflow.types import AgentResponse, Message, Role, ToolCall
 
 logger = logging.getLogger("agentflow.providers.google_genai")
@@ -41,7 +43,7 @@ class GoogleGenAIProvider:
         model: str = "gemini-flash-latest",
     ) -> None:
         if genai is None:
-            raise ImportError("Install google-genai: pip install agentflow[google]")
+            raise ImportError("Install google-genai: pip install 'gittielabs-agentflow[google]'")
 
         self._client = genai.Client(api_key=api_key)
         self._model = model
@@ -97,6 +99,8 @@ class GoogleGenAIProvider:
     def _to_api_contents(self, messages: list[Message]) -> list[dict[str, Any]]:
         """Convert agentflow Messages to Gemini contents format."""
         contents: list[dict[str, Any]] = []
+        names = {tc.id: tc.name for msg in messages for tc in msg.tool_calls}
+        gemini_ids: set[str] = set()  # Call IDs Gemini wrote and expects back
 
         for msg in messages:
             if msg.role == Role.SYSTEM:
@@ -106,21 +110,33 @@ class GoogleGenAIProvider:
                 # Gemini expects function responses as user-role parts
                 parts = []
                 for tr in msg.tool_results:
-                    parts.append({
-                        "function_response": {
-                            "name": tr.tool_call_id,  # Gemini uses name, not ID
-                            "response": {"result": tr.content},
-                        }
-                    })
+                    call_id = tr.tool_call_id
+                    function_response: dict[str, Any] = {
+                        "name": tr.name or names.get(call_id, call_id),
+                        "response": {"result": tr.content},
+                    }
+                    if call_id in gemini_ids:
+                        function_response["id"] = call_id
+                    parts.append({"function_response": function_response})
                 contents.append({"role": "user", "parts": parts})
 
             elif msg.role == Role.ASSISTANT:
                 # For Gemini thinking models, preserve the raw candidate content
                 # to keep thought_signature intact. Without this, the API returns
                 # 400 INVALID_ARGUMENT on subsequent turns.
-                raw_response = msg.metadata.get("_raw_response") if msg.metadata else None
-                if (
-                    raw_response is not None
+                metadata = msg.metadata or {}
+                saved = saved_content(msg, "google_genai", self._model)
+                raw_response = metadata.get("_raw_response")
+                if saved is not None:
+                    contents.append(saved)
+                    for part in saved.get("parts", []):
+                        call = part.get("functionCall") or part.get("function_call") or {}
+                        if call.get("id"):
+                            gemini_ids.add(call["id"])
+                elif (
+                    # Written by another provider or model: rebuild it below
+                    metadata.get("replay") is None
+                    and raw_response is not None
                     and hasattr(raw_response, "candidates")
                     and raw_response.candidates
                     and raw_response.candidates[0].content
@@ -174,10 +190,16 @@ class GoogleGenAIProvider:
         thinking_parts: list[str] = []
         tool_calls: list[ToolCall] = []
 
+        truncated = False
+        replay = None
+
         # Gemini response has candidates[0].content.parts
         if response.candidates:
             candidate = response.candidates[0]
+            finish_reason = getattr(candidate, "finish_reason", None)
+            truncated = getattr(finish_reason, "name", finish_reason) == "MAX_TOKENS"
             if candidate.content and candidate.content.parts:
+                replay = make_replay("google_genai", self._model, dump(candidate.content))
                 for part in candidate.content.parts:
                     # Thinking models emit thought parts with part.thought == True
                     is_thought = getattr(part, "thought", False)
@@ -189,13 +211,20 @@ class GoogleGenAIProvider:
                     elif hasattr(part, "function_call") and part.function_call:
                         fc = part.function_call
                         args = dict(fc.args) if fc.args else {}
+                        call_id = getattr(fc, "id", None)
                         tool_calls.append(ToolCall(
-                            id=fc.name,  # Gemini uses name as ID
+                            # Not every model gives an ID. The tool's name won't do:
+                            # it repeats, and other providers need unique IDs.
+                            id=call_id if isinstance(call_id, str) and call_id
+                            else f"call_{uuid.uuid4().hex}",
                             name=fc.name,
                             input=args,
                         ))
 
-        stop_reason = "tool_use" if tool_calls else "end_turn"
+        if truncated:
+            stop_reason = "max_tokens"
+        else:
+            stop_reason = "tool_use" if tool_calls else "end_turn"
 
         usage = {}
         if hasattr(response, "usage_metadata") and response.usage_metadata:
@@ -217,4 +246,5 @@ class GoogleGenAIProvider:
             usage=usage,
             raw=response,
             metadata=metadata,
+            replay=replay,
         )

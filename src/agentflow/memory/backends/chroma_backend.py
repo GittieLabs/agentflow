@@ -5,7 +5,7 @@ Implements the VectorBackend protocol using ChromaDB for embedded or
 client-server vector storage.
 
 Requires:
-    pip install agentflow[chroma]
+    pip install 'gittielabs-agentflow[chroma]'
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ class ChromaBackend:
         client: Any | None = None,
     ) -> None:
         if _chromadb is None:
-            raise ImportError("Install chromadb: pip install agentflow[chroma]")
+            raise ImportError("Install chromadb: pip install 'gittielabs-agentflow[chroma]'")
         self._client = client or _chromadb.PersistentClient(path=path)
         self._collections: dict[str, Any] = {}
 

@@ -7,9 +7,9 @@ caller provides their own embed function and a VectorBackend instance
 (Qdrant, LanceDB, ChromaDB, etc.).
 
 Requires one of:
-    pip install agentflow[vector]    # Qdrant
-    pip install agentflow[lancedb]   # LanceDB
-    pip install agentflow[chroma]    # ChromaDB
+    pip install 'gittielabs-agentflow[vector]'    # Qdrant
+    pip install 'gittielabs-agentflow[lancedb]'   # LanceDB
+    pip install 'gittielabs-agentflow[chroma]'    # ChromaDB
 """
 from __future__ import annotations
 

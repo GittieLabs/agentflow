@@ -35,6 +35,9 @@ class ToolCall:
     id: str
     name: str
     input: dict[str, Any]
+    # Set when the model's arguments could not be parsed. The executor returns
+    # this to the model as a tool error instead of running the tool.
+    error: str | None = None
 
 
 @dataclass
@@ -44,6 +47,7 @@ class ToolResult:
     tool_call_id: str
     content: str
     is_error: bool = False
+    name: str | None = None  # Tool name, for providers that match results by name
 
 
 @dataclass
@@ -67,6 +71,8 @@ class AgentResponse:
     usage: dict[str, int] = field(default_factory=dict)
     raw: Any = None  # Original provider response for debugging
     metadata: dict[str, Any] = field(default_factory=dict)  # Provider-specific metadata (e.g. thinking text)
+    # JSON-safe data this provider needs to send the turn back. See providers/_replay.py.
+    replay: dict[str, Any] | None = None
 
 
 @dataclass
@@ -78,3 +84,5 @@ class NodeOutput:
     text: str
     artifacts: dict[str, Any] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
+    # The conversation behind an agent's answer, to pass as `history` later.
+    messages: list[Message] = field(default_factory=list)

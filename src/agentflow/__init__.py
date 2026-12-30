@@ -25,6 +25,7 @@ from agentflow.protocols import (
     ToolDispatcher,
 )
 from agentflow.agent import AgentExecutor, ContextAssembler, PromptTemplate
+from agentflow.agent.tool_runner import ToolApproval, ToolApprovalRequest, ToolApprover
 from agentflow.config import AgentConfig, ConfigLoader, DomainConfig, RouterConfig, WorkflowConfig
 from agentflow.events import (
     DOMAIN_ROUTED,
@@ -32,8 +33,10 @@ from agentflow.events import (
     HANDLER_RESULT,
     LLM_CALL_STARTED,
     LLM_CALL_COMPLETED,
+    LOOP_LIMIT_REACHED,
     NODE_STARTED,
     NODE_COMPLETED,
+    TOOL_APPROVAL,
     TOOL_CALLED,
     TOOL_RESULT,
     WORKFLOW_STARTED,
@@ -42,13 +45,20 @@ from agentflow.events import (
 )
 from agentflow.storage import FileSystemStorage, InMemoryStorage, S3Storage
 from agentflow.tools import HTTPToolDispatcher, LocalToolDispatcher, ToolRegistry
-from agentflow.providers import AnthropicProvider, GoogleGenAIProvider, MockLLMProvider, OpenAICompatProvider
+from agentflow.providers import (
+    AnthropicProvider,
+    GoogleGenAIProvider,
+    MockLLMProvider,
+    OpenAICompatProvider,
+    OpenAIResponsesProvider,
+)
 from agentflow.session import ArtifactStore, HistoryPersistence, MultiUserHistory, Scratchpad, Session, SessionManager
 from agentflow.orchestration import ComplexityClassifier, DAGExecutor, Plan, PlanStep
 from agentflow.memory import FileMemory, MemoryManager, VectorMemory
 from agentflow.router import DomainRouter, RouterEngine, RoutingResult, RuleConditionError, RuleEvaluator
 from agentflow.workflow import NodeRunner, WorkflowDAG, WorkflowExecutor, WorkflowNodeError
 from agentflow.parsing import JSONResponseError, parse_json_response
+from agentflow.transcript import messages_from_json, messages_to_json
 
 __all__ = [
     # Types
@@ -69,6 +79,9 @@ __all__ = [
     "AgentExecutor",
     "ContextAssembler",
     "PromptTemplate",
+    "ToolApproval",
+    "ToolApprovalRequest",
+    "ToolApprover",
     # Config
     "AgentConfig",
     "ConfigLoader",
@@ -81,8 +94,10 @@ __all__ = [
     "HANDLER_RESULT",
     "LLM_CALL_STARTED",
     "LLM_CALL_COMPLETED",
+    "LOOP_LIMIT_REACHED",
     "NODE_STARTED",
     "NODE_COMPLETED",
+    "TOOL_APPROVAL",
     "TOOL_CALLED",
     "TOOL_RESULT",
     "WORKFLOW_STARTED",
@@ -101,6 +116,7 @@ __all__ = [
     "GoogleGenAIProvider",
     "MockLLMProvider",
     "OpenAICompatProvider",
+    "OpenAIResponsesProvider",
     # Session
     "ArtifactStore",
     "HistoryPersistence",
@@ -133,6 +149,9 @@ __all__ = [
     # Parsing
     "JSONResponseError",
     "parse_json_response",
+    # Transcripts
+    "messages_from_json",
+    "messages_to_json",
 ]
 
 def __getattr__(name: str):
@@ -143,4 +162,4 @@ def __getattr__(name: str):
     raise AttributeError(f"module 'agentflow' has no attribute {name!r}")
 
 
-__version__ = "0.12.0"
+__version__ = "0.13.0"

@@ -6,7 +6,7 @@ vector storage. No server process required — data is stored in a local
 directory, making this ideal for desktop and edge deployments.
 
 Requires:
-    pip install agentflow[lancedb]
+    pip install 'gittielabs-agentflow[lancedb]'
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ class LanceDBBackend:
 
     def __init__(self, *, path: str = "./lancedb-storage") -> None:
         if _lancedb is None:
-            raise ImportError("Install lancedb: pip install agentflow[lancedb]")
+            raise ImportError("Install lancedb: pip install 'gittielabs-agentflow[lancedb]'")
         self._db = _lancedb.connect(path)
         self._tables: dict[str, Any] = {}
 

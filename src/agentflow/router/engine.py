@@ -112,7 +112,7 @@ class RouterEngine:
             response = await self._llm.chat(
                 messages=[Message(role=Role.USER, content=message)],
                 system=system,
-                max_tokens=50,
+                max_tokens=1024,  # Reasoning tokens count toward this
                 temperature=0.0,
             )
             candidate = response.text.strip().lower()
