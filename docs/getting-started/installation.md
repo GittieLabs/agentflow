@@ -46,7 +46,7 @@ Install the extras for the LLM providers you plan to use:
 |-------|----------------|--------------|
 | `s3` | `pip install "gittielabs-agentflow[s3]"` | S3 storage backend (`boto3`) |
 | `vector` | `pip install "gittielabs-agentflow[vector]"` | Vector memory with Qdrant (`qdrant-client`) |
-| `orchestration` | `pip install "gittielabs-agentflow[orchestration]"` | Multi-step orchestration primitives |
+| `orchestration` | `pip install "gittielabs-agentflow[orchestration]"` | Anthropic SDK for `ComplexityClassifier(api_key=...)`; not needed with `llm=` |
 | `telemetry` | `pip install "gittielabs-agentflow[telemetry]"` | Langfuse event handler (`langfuse`) |
 
 ## Install Everything

@@ -41,7 +41,7 @@ class GoogleGenAIProvider:
         model: str = "gemini-flash-latest",
     ) -> None:
         if genai is None:
-            raise ImportError("Install google-genai: pip install agentflow[google]")
+            raise ImportError("Install google-genai: pip install 'gittielabs-agentflow[google]'")
 
         self._client = genai.Client(api_key=api_key)
         self._model = model
@@ -174,9 +174,13 @@ class GoogleGenAIProvider:
         thinking_parts: list[str] = []
         tool_calls: list[ToolCall] = []
 
+        truncated = False
+
         # Gemini response has candidates[0].content.parts
         if response.candidates:
             candidate = response.candidates[0]
+            finish_reason = getattr(candidate, "finish_reason", None)
+            truncated = getattr(finish_reason, "name", finish_reason) == "MAX_TOKENS"
             if candidate.content and candidate.content.parts:
                 for part in candidate.content.parts:
                     # Thinking models emit thought parts with part.thought == True
@@ -195,7 +199,10 @@ class GoogleGenAIProvider:
                             input=args,
                         ))
 
-        stop_reason = "tool_use" if tool_calls else "end_turn"
+        if truncated:
+            stop_reason = "max_tokens"
+        else:
+            stop_reason = "tool_use" if tool_calls else "end_turn"
 
         usage = {}
         if hasattr(response, "usage_metadata") and response.usage_metadata:

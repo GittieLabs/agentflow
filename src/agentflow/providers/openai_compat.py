@@ -42,7 +42,7 @@ class OpenAICompatProvider:
         base_url: str | None = None,
     ) -> None:
         if openai is None:
-            raise ImportError("Install openai: pip install agentflow[openai]")
+            raise ImportError("Install openai: pip install 'gittielabs-agentflow[openai]'")
 
         self._model = model
         self._client = openai.AsyncOpenAI(
@@ -152,13 +152,23 @@ class OpenAICompatProvider:
         tool_calls: list[ToolCall] = []
         if msg.tool_calls:
             for tc in msg.tool_calls:
+                arguments, error = _parse_arguments(tc.function.arguments)
                 tool_calls.append(ToolCall(
                     id=tc.id,
                     name=tc.function.name,
-                    input=_json_loads(tc.function.arguments),
+                    input=arguments,
+                    error=error,
                 ))
 
-        stop_reason = "tool_use" if choice.finish_reason == "tool_calls" else "end_turn"
+        # Some compatible servers return tool calls labelled "stop", so the
+        # calls themselves decide -- unless the response was cut off or
+        # filtered, when they may be incomplete.
+        if choice.finish_reason == "length":
+            stop_reason = "max_tokens"
+        elif tool_calls and choice.finish_reason != "content_filter":
+            stop_reason = "tool_use"
+        else:
+            stop_reason = "end_turn"
 
         usage = {}
         if response.usage:
@@ -181,9 +191,21 @@ def _json_dumps(obj: Any) -> str:
     return json.dumps(obj)
 
 
-def _json_loads(s: str) -> dict[str, Any]:
+def _parse_arguments(raw: str | None) -> tuple[dict[str, Any], str | None]:
+    """Parse tool-call arguments into (input, error).
+
+    Empty or null arguments are a valid call to a tool that takes none.
+    """
     import json
+
+    if not raw:
+        return {}, None
     try:
-        return json.loads(s)
-    except (json.JSONDecodeError, TypeError):
-        return {}
+        value = json.loads(raw)
+    except (json.JSONDecodeError, TypeError) as exc:
+        return {}, f"Invalid tool arguments, expected a JSON object: {exc}"
+    if value is None:
+        return {}, None
+    if not isinstance(value, dict):
+        return {}, f"Invalid tool arguments, expected a JSON object, got {type(value).__name__}"
+    return value, None

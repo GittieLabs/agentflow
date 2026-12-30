@@ -177,6 +177,8 @@ class AgentExecutor:
                         })
 
                     try:
+                        if tc.error:
+                            raise ValueError(tc.error)
                         result_str = await self._tools.dispatch(tc.name, tc.input)
                         is_error = False
                     except Exception as exc:
@@ -225,7 +227,12 @@ class AgentExecutor:
                 node_id=node_id or "default",
                 agent_id=self._config.name,
                 text=response.text,
-                metadata={"usage": response.usage, "rounds": round_num + 1, "tool_calls": tool_calls_log},
+                metadata={
+                    "usage": response.usage,
+                    "rounds": round_num + 1,
+                    "tool_calls": tool_calls_log,
+                    "stop_reason": response.stop_reason,
+                },
             )
 
         # Exhausted tool rounds — return accumulated tool results instead of an error

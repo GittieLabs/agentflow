@@ -35,6 +35,9 @@ class ToolCall:
     id: str
     name: str
     input: dict[str, Any]
+    # Set when the model's arguments could not be parsed. The executor returns
+    # this to the model as a tool error instead of running the tool.
+    error: str | None = None
 
 
 @dataclass

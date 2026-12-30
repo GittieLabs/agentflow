@@ -33,14 +33,16 @@ class FakeClientError(Exception):
 class TestS3Storage:
     """Test S3Storage with mocked boto3 client."""
 
+    @pytest.fixture(autouse=True)
+    def _fake_client_error(self, monkeypatch):
+        """Keep the fake in place for the whole test, whether or not boto3 is installed."""
+        monkeypatch.setattr("agentflow.storage.s3.ClientError", FakeClientError)
+
     def _make_storage(self):
         """Create S3Storage with a mocked boto3 client."""
         from agentflow.storage.s3 import S3Storage
 
-        with (
-            patch("agentflow.storage.s3.boto3") as mock_boto3,
-            patch("agentflow.storage.s3.ClientError", FakeClientError),
-        ):
+        with patch("agentflow.storage.s3.boto3") as mock_boto3:
             mock_client = MagicMock()
             mock_boto3.client.return_value = mock_client
             mock_client.head_bucket.return_value = {}
@@ -51,9 +53,6 @@ class TestS3Storage:
                 secret_access_key="test_secret",
                 bucket="test-bucket",
             )
-            # Patch the module-level ClientError on the storage class too
-            import agentflow.storage.s3 as s3_mod
-            s3_mod.ClientError = FakeClientError
 
             return storage, mock_client
 
@@ -130,7 +129,6 @@ class TestS3Storage:
 
         with (
             patch("agentflow.storage.s3.boto3") as mock_boto3,
-            patch("agentflow.storage.s3.ClientError", FakeClientError),
             patch.dict(os.environ, {
                 "S3_ENDPOINT": "https://t3.storageapi.dev",
                 "S3_ACCESS_KEY_ID": "key123",

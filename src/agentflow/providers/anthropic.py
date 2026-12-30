@@ -74,7 +74,7 @@ class AnthropicProvider:
         model: str = "claude-sonnet-5",
     ):
         if anthropic is None:
-            raise ImportError("Install anthropic: pip install agentflow[anthropic]")
+            raise ImportError("Install anthropic: pip install 'gittielabs-agentflow[anthropic]'")
         self._client = anthropic.AsyncAnthropic(api_key=api_key)
         self._model = model
 
@@ -187,10 +187,17 @@ class AnthropicProvider:
                     ToolCall(id=block.id, name=block.name, input=block.input)
                 )
 
+        if response.stop_reason in ("max_tokens", "model_context_window_exceeded"):
+            stop_reason = "max_tokens"
+        elif response.stop_reason == "tool_use":
+            stop_reason = "tool_use"
+        else:
+            stop_reason = "end_turn"
+
         return AgentResponse(
             text="".join(text_parts),
             tool_calls=tool_calls,
-            stop_reason="tool_use" if response.stop_reason == "tool_use" else "end_turn",
+            stop_reason=stop_reason,
             usage={
                 "input_tokens": response.usage.input_tokens,
                 "output_tokens": response.usage.output_tokens,

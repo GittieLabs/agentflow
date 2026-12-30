@@ -2,6 +2,31 @@
 
 All notable changes to AgentFlow are documented here.
 
+## 0.12.1
+
+### Fixed
+
+- **`ComplexityClassifier` works with any provider.** Pass `llm=provider`, as the docs already
+  showed. It previously called Anthropic directly, so without that package, or with an Anthropic SDK
+  that removed `temperature`, it labelled every request that needed the model `SIMPLE`. The
+  `api_key=`/`model=` form still works, and its default model is now `claude-haiku-5-5`.
+- **Tool calls run on OpenAI-compatible servers that label them `stop`.** They were previously
+  ignored and the agent returned an empty answer.
+- **Malformed tool arguments are returned to the model as an error.** They previously became `{}`
+  and the tool ran anyway. `ToolCall` has a new optional `error` field for this.
+- **Truncated responses report `stop_reason="max_tokens"` on every provider,** and tool calls in
+  them never run. They were previously reported as `end_turn` or `tool_use`.
+- **Install hints name `gittielabs-agentflow`.** Error messages said `pip install agentflow[...]`,
+  which is an unrelated package.
+
+### Added
+
+- `NodeOutput.metadata["stop_reason"]` on normal completion, so callers can detect a cut-off answer.
+
+### Changed
+
+- The package author is now Keith Elliott. The package name and repository are unchanged.
+
 ## 0.12.0
 
 ### Added

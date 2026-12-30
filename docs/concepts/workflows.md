@@ -411,11 +411,15 @@ The orchestration layer introduces:
 - `DAGExecutor` -- executes plans by resolving inter-step dependencies and running independent steps concurrently
 
 ```python
-from agentflow import ComplexityClassifier, DAGExecutor, Plan
+from agentflow import ComplexityClassifier, DAGExecutor
 
-classifier = ComplexityClassifier(llm=provider)
-plan = await classifier.classify(message)
+classifier = ComplexityClassifier(llm=provider)  # any LLMProvider
 
-executor = DAGExecutor(workflow_executor=workflow_executor)
-results = await executor.execute(plan)
+if await classifier.classify(message) == "COMPLEX":
+    plan = await make_plan(message)  # your planner agent; returns a Plan
+    result = await DAGExecutor().execute(plan, runner=run_workflow)
 ```
+
+`run_workflow` is your own async function. It takes a workflow name and a message, and returns the
+result text. `classify()` returns `"SIMPLE"` or `"COMPLEX"`, and falls back to `"SIMPLE"` with a
+logged warning if the model call fails.
