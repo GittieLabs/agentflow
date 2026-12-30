@@ -17,7 +17,7 @@ from agentflow.types import AgentResponse, Message, Role, ToolCall, ToolResult
 class Obj(NS):
     """An SDK-like object: attribute access plus model_dump."""
 
-    def model_dump(self, mode="python", exclude_none=False):
+    def model_dump(self, mode="python", exclude_none=False, by_alias=False):
         def convert(value):
             if isinstance(value, Obj):
                 return value.model_dump(mode=mode, exclude_none=exclude_none)
@@ -144,6 +144,41 @@ def test_gemini_names_the_tool_not_the_call_id():
         tool_results=[ToolResult(tool_call_id="call_9", content="found", name="lookup")],
     )]
     part = _gemini()._to_api_contents(messages)[0]["parts"][0]
+    assert part["function_response"]["name"] == "lookup"
+
+
+def _gemini_ids(*ids):
+    parts = [
+        Obj(text=None, thought=None, function_call=Obj(name="lookup", args={}, id=i)) for i in ids
+    ]
+    candidate = NS(content=Obj(role="model", parts=parts), finish_reason="STOP")
+    return NS(candidates=[candidate], usage_metadata=None)
+
+
+def test_gemini_returns_the_call_id_with_its_result():
+    provider = _gemini()
+    messages = _turn(provider._from_api_response(_gemini_ids("c1")))
+    part = provider._to_api_contents(messages)[2]["parts"][0]
+    assert part["function_response"] == {
+        "id": "c1", "name": "lookup", "response": {"result": "found"},
+    }
+
+
+def test_gemini_calls_without_an_id_get_a_unique_one():
+    calls = _gemini()._from_api_response(_gemini_ids(None, None)).tool_calls
+    assert calls[0].id != calls[1].id
+    assert all(isinstance(call.id, str) and call.id for call in calls)
+
+
+def test_gemini_finds_the_tool_name_when_a_result_lacks_it():
+    """Results built by applications may only have the call ID."""
+    messages = [
+        Message(role=Role.ASSISTANT, content="",
+                tool_calls=[ToolCall(id="call_9", name="lookup", input={})]),
+        Message(role=Role.TOOL_RESULT, content="",
+                tool_results=[ToolResult(tool_call_id="call_9", content="found")]),
+    ]
+    part = _gemini()._to_api_contents(messages)[1]["parts"][0]
     assert part["function_response"]["name"] == "lookup"
 
 

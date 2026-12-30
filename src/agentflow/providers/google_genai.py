@@ -13,6 +13,7 @@ Gemini differences from Anthropic/OpenAI:
 from __future__ import annotations
 
 import logging
+import uuid
 from typing import Any
 
 from agentflow.providers._params import merge_params
@@ -98,6 +99,8 @@ class GoogleGenAIProvider:
     def _to_api_contents(self, messages: list[Message]) -> list[dict[str, Any]]:
         """Convert agentflow Messages to Gemini contents format."""
         contents: list[dict[str, Any]] = []
+        names = {tc.id: tc.name for msg in messages for tc in msg.tool_calls}
+        gemini_ids: set[str] = set()  # Call IDs Gemini wrote and expects back
 
         for msg in messages:
             if msg.role == Role.SYSTEM:
@@ -107,13 +110,14 @@ class GoogleGenAIProvider:
                 # Gemini expects function responses as user-role parts
                 parts = []
                 for tr in msg.tool_results:
-                    parts.append({
-                        "function_response": {
-                            # Gemini matches by name, and uses it as the call ID
-                            "name": tr.name or tr.tool_call_id,
-                            "response": {"result": tr.content},
-                        }
-                    })
+                    call_id = tr.tool_call_id
+                    function_response: dict[str, Any] = {
+                        "name": tr.name or names.get(call_id, call_id),
+                        "response": {"result": tr.content},
+                    }
+                    if call_id in gemini_ids:
+                        function_response["id"] = call_id
+                    parts.append({"function_response": function_response})
                 contents.append({"role": "user", "parts": parts})
 
             elif msg.role == Role.ASSISTANT:
@@ -125,6 +129,10 @@ class GoogleGenAIProvider:
                 raw_response = metadata.get("_raw_response")
                 if saved is not None:
                     contents.append(saved)
+                    for part in saved.get("parts", []):
+                        call = part.get("functionCall") or part.get("function_call") or {}
+                        if call.get("id"):
+                            gemini_ids.add(call["id"])
                 elif (
                     # Written by another provider or model: rebuild it below
                     metadata.get("replay") is None
@@ -203,8 +211,12 @@ class GoogleGenAIProvider:
                     elif hasattr(part, "function_call") and part.function_call:
                         fc = part.function_call
                         args = dict(fc.args) if fc.args else {}
+                        call_id = getattr(fc, "id", None)
                         tool_calls.append(ToolCall(
-                            id=fc.name,  # Gemini uses name as ID
+                            # Not every model gives an ID. The tool's name won't do:
+                            # it repeats, and other providers need unique IDs.
+                            id=call_id if isinstance(call_id, str) and call_id
+                            else f"call_{uuid.uuid4().hex}",
                             name=fc.name,
                             input=args,
                         ))

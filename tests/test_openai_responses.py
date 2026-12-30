@@ -14,8 +14,13 @@ HI = [Message(role=Role.USER, content="Hi")]
 
 
 class Item(NS):
-    def model_dump(self, mode="python", exclude_none=False):
-        return {k: v for k, v in vars(self).items() if not (exclude_none and v is None)}
+    """Like the SDK, stores the API's `async` field under a Python-safe name."""
+
+    def model_dump(self, mode="python", exclude_none=False, by_alias=False):
+        return {
+            k.rstrip("_") if by_alias else k: v
+            for k, v in vars(self).items() if not (exclude_none and v is None)
+        }
 
 
 class FakeBadRequest(Exception):
@@ -30,7 +35,7 @@ def text_item(text):
 
 def call_item(arguments='{"q": "x"}', status="completed"):
     return Item(type="function_call", id="fc_1", call_id="c1", name="lookup",
-                arguments=arguments, status=status)
+                arguments=arguments, status=status, async_=False)
 
 
 REASONING = Item(type="reasoning", id="rs_1", summary=[], encrypted_content="enc", status=None)
@@ -110,7 +115,7 @@ async def test_saved_output_is_sent_back_in_order(api):
     assert api.requests[1]["input"][1:] == [
         {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "enc"},
         {"type": "function_call", "id": "fc_1", "call_id": "c1", "name": "lookup",
-         "arguments": '{"q": "x"}', "status": "completed"},
+         "arguments": '{"q": "x"}', "status": "completed", "async": False},
         {"type": "function_call_output", "call_id": "c1", "output": "found"},
     ]
 

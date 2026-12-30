@@ -18,7 +18,8 @@ def dump(item: Any) -> dict[str, Any] | None:
     model_dump = getattr(item, "model_dump", None)
     if model_dump is None:
         return None
-    data = model_dump(mode="json", exclude_none=True)
+    # by_alias: the API's own field names, which can differ from the SDK's
+    data = model_dump(mode="json", exclude_none=True, by_alias=True)
     return data if isinstance(data, dict) else None
 
 
