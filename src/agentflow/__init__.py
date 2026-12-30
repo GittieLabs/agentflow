@@ -58,6 +58,7 @@ from agentflow.memory import FileMemory, MemoryManager, VectorMemory
 from agentflow.router import DomainRouter, RouterEngine, RoutingResult, RuleConditionError, RuleEvaluator
 from agentflow.workflow import NodeRunner, WorkflowDAG, WorkflowExecutor, WorkflowNodeError
 from agentflow.parsing import JSONResponseError, parse_json_response
+from agentflow.transcript import messages_from_json, messages_to_json
 
 __all__ = [
     # Types
@@ -148,6 +149,9 @@ __all__ = [
     # Parsing
     "JSONResponseError",
     "parse_json_response",
+    # Transcripts
+    "messages_from_json",
+    "messages_to_json",
 ]
 
 def __getattr__(name: str):
