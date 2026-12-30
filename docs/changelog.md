@@ -2,6 +2,37 @@
 
 All notable changes to AgentFlow are documented here.
 
+## 0.13.0
+
+See the [Agentic Loop](guides/agentic-loop.md) guide.
+
+### Added
+
+- **`OpenAIResponsesProvider`** for OpenAI's Responses API. Some OpenAI models can only call functions
+  while reasoning through it. Responses are not stored by OpenAI unless you ask.
+- **Token and time limits for a run:** `max_total_tokens` and `max_seconds`.
+- **Tool approval.** List tools in `require_approval` and pass `approve_tool` to `AgentExecutor`.
+- **`parallel_tool_calls`** runs tools requested together at the same time. Off by default.
+- **Conversations can be saved and continued,** on the same provider or another, with
+  `metadata["messages"]`, `messages_to_json()` and `messages_from_json()`.
+- `metadata["total_usage"]`, `TOOL_APPROVAL` and `LOOP_LIMIT_REACHED` events, an `id` on tool events,
+  `AgentResponse.replay` and `ToolResult.name`.
+
+### Changed
+
+- **An agent that reaches `max_tool_rounds` now answers from the results it has.** It previously
+  returned the raw tool results joined together. This takes one more model call, `metadata["rounds"]`
+  counts it, and `metadata["stop_reason"]` is `"max_tool_rounds"`.
+- **An agent's `tools` list is enforced.** A model that asked for an unlisted tool could previously
+  run it.
+- **Gemini tool calls have unique IDs.** `ToolCall.id` was the tool's name, which repeats. Use
+  `ToolCall.name` for the name.
+- Routing with a model allows 1,024 output tokens instead of 50, so reasoning models can answer.
+
+### Fixed
+
+- **Claude's thinking is sent back during tool loops,** including redacted thinking, as Claude requires.
+
 ## 0.12.1
 
 ### Fixed

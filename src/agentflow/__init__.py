@@ -162,4 +162,4 @@ def __getattr__(name: str):
     raise AttributeError(f"module 'agentflow' has no attribute {name!r}")
 
 
-__version__ = "0.12.1"
+__version__ = "0.13.0"
