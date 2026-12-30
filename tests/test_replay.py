@@ -1,0 +1,176 @@
+"""Providers get back exactly what they need to continue a tool loop."""
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace as NS
+from unittest.mock import patch
+
+from agentflow.agent.runtime import AgentExecutor
+from agentflow.config.schemas import AgentConfig
+from agentflow.providers.anthropic import AnthropicProvider
+from agentflow.providers.google_genai import GoogleGenAIProvider
+from agentflow.providers.mock import MockLLMProvider
+from agentflow.tools.registry import ToolRegistry
+from agentflow.types import AgentResponse, Message, Role, ToolCall, ToolResult
+
+
+class Obj(NS):
+    """An SDK-like object: attribute access plus model_dump."""
+
+    def model_dump(self, mode="python", exclude_none=False):
+        def convert(value):
+            if isinstance(value, Obj):
+                return value.model_dump(mode=mode, exclude_none=exclude_none)
+            if isinstance(value, list):
+                return [convert(v) for v in value]
+            if isinstance(value, bytes):
+                return "AP8="
+            return value
+
+        return {
+            k: convert(v) for k, v in vars(self).items() if not (exclude_none and v is None)
+        }
+
+
+THINKING = {"type": "thinking", "thinking": "", "signature": "sig"}
+REDACTED = {"type": "redacted_thinking", "data": "secret"}
+TOOL_USE = {"type": "tool_use", "id": "c1", "name": "lookup", "input": {"q": "x"}}
+
+
+def _claude(model="claude-a"):
+    with patch("agentflow.providers.anthropic.anthropic"):
+        return AnthropicProvider(api_key="k", model=model)
+
+
+def _gemini(model="gemini-a"):
+    with (
+        patch("agentflow.providers.google_genai.genai"),
+        patch("agentflow.providers.google_genai.genai_types"),
+    ):
+        return GoogleGenAIProvider(api_key="k", model=model)
+
+
+def _claude_response():
+    blocks = [Obj(**THINKING), Obj(**REDACTED), Obj(**TOOL_USE, caller=None)]
+    return NS(content=blocks, stop_reason="tool_use", usage=NS(input_tokens=1, output_tokens=1))
+
+
+def _gemini_response():
+    call = Obj(name="lookup", args={"q": "x"}, id=None)
+    part = Obj(text=None, thought=None, function_call=call, thought_signature=b"\x00\xff")
+    candidate = NS(content=Obj(role="model", parts=[part]), finish_reason="STOP")
+    return NS(candidates=[candidate], usage_metadata=None)
+
+
+def _turn(response, *, later_user=False):
+    metadata = json.loads(json.dumps({"replay": response.replay}))
+    messages = [
+        Message(role=Role.USER, content="hi"),
+        Message(
+            role=Role.ASSISTANT,
+            content=response.text,
+            tool_calls=response.tool_calls,
+            metadata=metadata,
+        ),
+        Message(
+            role=Role.TOOL_RESULT,
+            content="",
+            tool_results=[ToolResult(tool_call_id="c1", content="found", name="lookup")],
+        ),
+    ]
+    if later_user:
+        messages.append(Message(role=Role.ASSISTANT, content="It is x"))
+        messages.append(Message(role=Role.USER, content="and now?"))
+    return messages
+
+
+def test_anthropic_sends_saved_content_unchanged_during_a_tool_loop():
+    provider = _claude()
+    messages = _turn(provider._from_api_response(_claude_response()))
+    assert provider._to_api_messages(messages)[1] == {
+        "role": "assistant",
+        "content": [THINKING, REDACTED, TOOL_USE],
+    }
+
+
+def test_anthropic_keeps_thinking_when_text_follows_tool_results_directly():
+    """The executor's request for a final answer is still the same Claude turn."""
+    provider = _claude()
+    messages = _turn(provider._from_api_response(_claude_response()))
+    messages.append(Message(role=Role.USER, content="Answer now"))
+    assert provider._to_api_messages(messages)[1]["content"][0] == THINKING
+
+
+def test_anthropic_leaves_thinking_out_of_earlier_turns():
+    provider = _claude()
+    messages = _turn(provider._from_api_response(_claude_response()), later_user=True)
+    assert provider._to_api_messages(messages)[1]["content"] == [TOOL_USE]
+
+
+def test_anthropic_ignores_replay_from_another_model():
+    messages = _turn(_claude("claude-b")._from_api_response(_claude_response()))
+    assert _claude()._to_api_messages(messages)[1]["content"] == [TOOL_USE]
+
+
+def test_gemini_saved_content_survives_json():
+    provider = _gemini()
+    contents = provider._to_api_contents(_turn(provider._from_api_response(_gemini_response())))
+    assert contents[1] == {
+        "role": "model",
+        "parts": [{
+            "function_call": {"name": "lookup", "args": {"q": "x"}},
+            "thought_signature": "AP8=",
+        }],
+    }
+
+
+def test_gemini_ignores_replay_from_another_model_even_with_a_raw_response():
+    response = _gemini("gemini-b")._from_api_response(_gemini_response())
+    messages = _turn(response)
+    messages[1].metadata["_raw_response"] = _gemini_response()
+    part = _gemini()._to_api_contents(messages)[1]["parts"][0]
+    assert part == {"function_call": {"name": "lookup", "args": {"q": "x"}}}
+
+
+def test_gemini_ignores_replay_from_another_provider():
+    messages = _turn(_claude("same")._from_api_response(_claude_response()))
+    part = _gemini("same")._to_api_contents(messages)[1]["parts"][0]
+    assert part == {"function_call": {"name": "lookup", "args": {"q": "x"}}}
+
+
+def test_gemini_names_the_tool_not_the_call_id():
+    messages = [Message(
+        role=Role.TOOL_RESULT, content="",
+        tool_results=[ToolResult(tool_call_id="call_9", content="found", name="lookup")],
+    )]
+    part = _gemini()._to_api_contents(messages)[0]["parts"][0]
+    assert part["function_response"]["name"] == "lookup"
+
+
+async def _loop(replay):
+    async def lookup(q):
+        return "found"
+
+    tools = ToolRegistry()
+    tools.add_tool("lookup", lookup)
+    call = ToolCall(id="c1", name="lookup", input={"q": "x"})
+    llm = MockLLMProvider([
+        AgentResponse(text="", tool_calls=[call], stop_reason="tool_use", replay=replay),
+        AgentResponse(text="done"),
+    ])
+    output = await AgentExecutor(AgentConfig(name="a"), "p", llm, tools).run("hi")
+    return output, llm.calls[1]["messages"]
+
+
+async def test_executor_carries_replay_and_tool_name():
+    replay = {"provider": "p", "model": "m", "content": [1]}
+    output, messages = await _loop(replay)
+    assert output.text == "done"
+    assert messages[1].metadata["replay"] == replay
+    assert messages[2].tool_results[0].name == "lookup"
+
+
+async def test_provider_without_replay_still_completes_a_loop():
+    output, messages = await _loop(None)
+    assert output.text == "done"
+    assert "replay" not in messages[1].metadata

@@ -16,6 +16,7 @@ import logging
 from typing import Any
 
 from agentflow.providers._params import merge_params
+from agentflow.providers._replay import dump, make_replay, saved_content
 from agentflow.types import AgentResponse, Message, Role, ToolCall
 
 logger = logging.getLogger("agentflow.providers.google_genai")
@@ -108,7 +109,8 @@ class GoogleGenAIProvider:
                 for tr in msg.tool_results:
                     parts.append({
                         "function_response": {
-                            "name": tr.tool_call_id,  # Gemini uses name, not ID
+                            # Gemini matches by name, and uses it as the call ID
+                            "name": tr.name or tr.tool_call_id,
                             "response": {"result": tr.content},
                         }
                     })
@@ -118,9 +120,15 @@ class GoogleGenAIProvider:
                 # For Gemini thinking models, preserve the raw candidate content
                 # to keep thought_signature intact. Without this, the API returns
                 # 400 INVALID_ARGUMENT on subsequent turns.
-                raw_response = msg.metadata.get("_raw_response") if msg.metadata else None
-                if (
-                    raw_response is not None
+                metadata = msg.metadata or {}
+                saved = saved_content(msg, "google_genai", self._model)
+                raw_response = metadata.get("_raw_response")
+                if saved is not None:
+                    contents.append(saved)
+                elif (
+                    # Written by another provider or model: rebuild it below
+                    metadata.get("replay") is None
+                    and raw_response is not None
                     and hasattr(raw_response, "candidates")
                     and raw_response.candidates
                     and raw_response.candidates[0].content
@@ -175,6 +183,7 @@ class GoogleGenAIProvider:
         tool_calls: list[ToolCall] = []
 
         truncated = False
+        replay = None
 
         # Gemini response has candidates[0].content.parts
         if response.candidates:
@@ -182,6 +191,7 @@ class GoogleGenAIProvider:
             finish_reason = getattr(candidate, "finish_reason", None)
             truncated = getattr(finish_reason, "name", finish_reason) == "MAX_TOKENS"
             if candidate.content and candidate.content.parts:
+                replay = make_replay("google_genai", self._model, dump(candidate.content))
                 for part in candidate.content.parts:
                     # Thinking models emit thought parts with part.thought == True
                     is_thought = getattr(part, "thought", False)
@@ -224,4 +234,5 @@ class GoogleGenAIProvider:
             usage=usage,
             raw=response,
             metadata=metadata,
+            replay=replay,
         )

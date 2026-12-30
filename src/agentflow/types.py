@@ -47,6 +47,7 @@ class ToolResult:
     tool_call_id: str
     content: str
     is_error: bool = False
+    name: str | None = None  # Tool name, for providers that match results by name
 
 
 @dataclass
@@ -70,6 +71,8 @@ class AgentResponse:
     usage: dict[str, int] = field(default_factory=dict)
     raw: Any = None  # Original provider response for debugging
     metadata: dict[str, Any] = field(default_factory=dict)  # Provider-specific metadata (e.g. thinking text)
+    # JSON-safe data this provider needs to send the turn back. See providers/_replay.py.
+    replay: dict[str, Any] | None = None
 
 
 @dataclass

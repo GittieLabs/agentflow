@@ -159,11 +159,14 @@ class AgentExecutor:
                 # Add assistant message with tool calls to history.
                 # Store raw response so providers (e.g. Gemini thinking models)
                 # can preserve thought_signature when replaying history.
+                metadata: dict[str, Any] = {"_raw_response": response.raw}
+                if response.replay is not None:
+                    metadata["replay"] = response.replay
                 messages.append(Message(
                     role=Role.ASSISTANT,
                     content=response.text,
                     tool_calls=response.tool_calls,
-                    metadata={"_raw_response": response.raw},
+                    metadata=metadata,
                 ))
 
                 # Dispatch each tool call
@@ -194,6 +197,7 @@ class AgentExecutor:
                         tool_call_id=tc.id,
                         content=result_str,
                         is_error=is_error,
+                        name=tc.name,
                     ))
                     tool_calls_log.append({
                         "name": tc.name,

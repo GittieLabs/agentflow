@@ -11,6 +11,7 @@ import inspect
 from typing import Any
 
 from agentflow.providers._params import merge_params
+from agentflow.providers._replay import dump_all, make_replay, saved_content
 from agentflow.types import AgentResponse, Message, Role, ToolCall
 
 logger = logging.getLogger("agentflow.providers.anthropic")
@@ -142,7 +143,20 @@ class AnthropicProvider:
     def _to_api_messages(self, messages: list[Message]) -> list[dict[str, Any]]:
         """Convert agentflow Messages to Anthropic API format."""
         api_msgs: list[dict[str, Any]] = []
-        for msg in messages:
+        # Claude requires its thinking back with tool results. In earlier turns
+        # it is optional, and newer models can reject it if the system prompt
+        # has changed since, which AgentFlow rebuilds on every run. So thinking
+        # is sent only for the turn in progress: after the last user message
+        # that starts a turn, rather than following tool results directly.
+        turn_start = max(
+            (
+                i for i, m in enumerate(messages)
+                if m.role == Role.USER
+                and (i == 0 or messages[i - 1].role != Role.TOOL_RESULT)
+            ),
+            default=-1,
+        )
+        for index, msg in enumerate(messages):
             if msg.role == Role.SYSTEM:
                 continue  # System is passed separately
             if msg.role == Role.TOOL_RESULT:
@@ -157,6 +171,10 @@ class AnthropicProvider:
                     for tr in msg.tool_results
                 ]
                 api_msgs.append({"role": "user", "content": content})
+                continue
+            saved = saved_content(msg, "anthropic", self._model) if index > turn_start else None
+            if saved is not None:
+                api_msgs.append({"role": "assistant", "content": saved})
             elif msg.tool_calls:
                 # Assistant message with tool use — reconstruct content blocks
                 content: list[dict[str, Any]] = []
@@ -203,4 +221,5 @@ class AnthropicProvider:
                 "output_tokens": response.usage.output_tokens,
             },
             raw=response,
+            replay=make_replay("anthropic", self._model, dump_all(response.content)),
         )
