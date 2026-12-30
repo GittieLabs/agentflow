@@ -30,6 +30,7 @@ LLM_CALL_STARTED = "llm_call_started"
 LLM_CALL_COMPLETED = "llm_call_completed"
 FOREACH_ITERATION = "foreach_iteration"
 HANDLER_RESULT = "handler_result"
+LOOP_LIMIT_REACHED = "loop_limit_reached"
 
 
 class EventBus:

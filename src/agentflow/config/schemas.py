@@ -32,6 +32,9 @@ class AgentConfig(BaseModel):
     temperature: float = 0.7
     max_tokens: int = 4096
     max_tool_rounds: int = 6
+    # Checked between steps, so a running model or tool call is not interrupted.
+    max_total_tokens: int | None = Field(default=None, gt=0)
+    max_seconds: float | None = Field(default=None, gt=0)
     tools: list[str] = Field(default_factory=list)
     tool_definitions: list[ToolDefinition] = Field(default_factory=list)
     context_files: list[str] = Field(default_factory=list)
