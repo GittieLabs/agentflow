@@ -14,7 +14,7 @@ See the [Agentic Loop](guides/agentic-loop.md) guide.
 - **Tool approval.** List tools in `require_approval` and pass `approve_tool` to `AgentExecutor`.
 - **`parallel_tool_calls`** runs tools requested together at the same time. Off by default.
 - **Conversations can be saved and continued,** on the same provider or another, with
-  `metadata["messages"]`, `messages_to_json()` and `messages_from_json()`.
+  `NodeOutput.messages`, `messages_to_json()` and `messages_from_json()`.
 - `metadata["total_usage"]`, `TOOL_APPROVAL` and `LOOP_LIMIT_REACHED` events, an `id` on tool events,
   `AgentResponse.replay` and `ToolResult.name`.
 
@@ -23,8 +23,11 @@ See the [Agentic Loop](guides/agentic-loop.md) guide.
 - **An agent that reaches `max_tool_rounds` now answers from the results it has.** It previously
   returned the raw tool results joined together. This takes one more model call, `metadata["rounds"]`
   counts it, and `metadata["stop_reason"]` is `"max_tool_rounds"`.
-- **An agent's `tools` list is enforced.** A model that asked for an unlisted tool could previously
-  run it.
+- **Agents can only run tools they were offered.** A model could previously run any registered tool by
+  name, even one outside the agent's `tools` list. Custom dispatchers must return a tool from
+  `list_tools()` for it to run.
+- Claude's cached tokens are reported in `usage` as `cache_read_input_tokens` and
+  `cache_creation_input_tokens`.
 - **Gemini tool calls have unique IDs.** `ToolCall.id` was the tool's name, which repeats. Use
   `ToolCall.name` for the name.
 - Routing with a model allows 1,024 output tokens instead of 50, so reasoning models can answer.
@@ -32,6 +35,7 @@ See the [Agentic Loop](guides/agentic-loop.md) guide.
 ### Fixed
 
 - **Claude's thinking is sent back during tool loops,** including redacted thinking, as Claude requires.
+- **OpenAI models that reject `temperature` without an error code** now get the same retry as others.
 
 ## 0.12.1
 

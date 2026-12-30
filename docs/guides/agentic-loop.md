@@ -69,7 +69,7 @@ async def main() -> None:
     print(first.text)
 
     # Save the conversation anywhere that stores text, then continue it later.
-    saved = messages_to_json(first.metadata["messages"])
+    saved = messages_to_json(first.messages)
     second = await agent.run("When will I get the money?", history=messages_from_json(saved))
     print(second.text)
 
@@ -85,7 +85,7 @@ creates the `AgentExecutor`.
 | Setting | Default | Stops the loop when |
 |---------|---------|---------------------|
 | `max_tool_rounds` | `6` | the model has been called this many times |
-| `max_total_tokens` | none | input, output and thinking tokens add up to this |
+| `max_total_tokens` | none | input, output, thinking and cached tokens add up to this |
 | `max_seconds` | none | the run has taken this long |
 
 At a limit, AgentFlow asks the model once more, to answer from the results so far. If that fails, the
@@ -109,8 +109,12 @@ reason if you gave one, and carries on.
 - A pending approval doesn't survive a restart. If your application stops while waiting, start the
   run again.
 
-An agent can only run tools it was offered. If its config lists `tools`, a call to any other tool is
-refused.
+An agent can only run tools it was offered: those its dispatcher lists, narrowed to the config's
+`tools` if set. A call to any other name is refused. The approver gets a copy of the call, so to
+change what a tool does, deny the call and say why.
+
+If a custom dispatcher's definitions have no readable `name`, AgentFlow can't make that check. It
+refuses those tools when `tools` or `require_approval` is set, and otherwise lets them run.
 
 ## Parallel tool calls
 
@@ -120,14 +124,14 @@ model's order. Approvals are still asked one at a time, before any tool in that 
 
 ## What a run returns
 
-`NodeOutput.metadata` contains:
+`NodeOutput.text` is the answer, and `NodeOutput.messages` is the whole conversation, including any
+`history` you passed in. `NodeOutput.metadata` contains:
 
 | Key | Value |
 |-----|-------|
 | `stop_reason` | `"end_turn"`, `"max_tokens"` for a cut-off answer, or the limit that was reached |
 | `rounds` | Number of model calls |
 | `tool_calls` | Each call's name, input, result and whether it failed |
-| `messages` | The whole conversation, including any `history` you passed in |
 | `total_usage` | Tokens for the whole run |
 | `usage` | Tokens for the last model call only |
 | `exhausted_rounds` | `True` if `max_tool_rounds` was reached |

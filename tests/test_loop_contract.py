@@ -235,7 +235,7 @@ async def test_round_limit(vendor):
 async def test_save_reload_and_resume(vendor):
     with provider_for(vendor, ("", [call("c1", "a")]), ("one", []), ("two", [])) as (p, requests):
         first = await _executor(p).run("go")
-        history = messages_from_json(messages_to_json(first.metadata["messages"]))
+        history = messages_from_json(messages_to_json(first.messages))
         second = await _executor(p).run("more", history=history)
     assert second.text == "two"
     if isinstance(vendor, Anthropic):
@@ -247,7 +247,7 @@ async def test_resume_on_another_provider(vendor, other):
     turn = ("", [call("c1", "a"), call("c2", "b")])
     with provider_for(vendor, turn, ("one", [])) as (p, _):
         first = await _executor(p).run("go")
-    history = messages_from_json(messages_to_json(first.metadata["messages"]))
+    history = messages_from_json(messages_to_json(first.messages))
     with provider_for(other, ("two", [])) as (p, requests):
         second = await _executor(p).run("more", history=history)
     assert second.text == "two"

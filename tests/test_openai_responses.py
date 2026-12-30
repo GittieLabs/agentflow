@@ -192,3 +192,43 @@ async def test_other_errors_are_raised(api):
     with pytest.raises(FakeBadRequest):
         await api.provider.chat(HI)
     assert len(api.requests) == 1
+
+
+@pytest.mark.parametrize("code", [None, "unsupported_parameter"])
+async def test_temperature_is_dropped_whether_or_not_the_error_has_a_code(api, code):
+    message = (
+        "Error code: 400 - {'error': {'message': \"Unsupported parameter: 'temperature' is not "
+        "supported with this model.\", 'param': 'temperature', 'code': None}}"
+    )
+    api.rule = lambda kw: (
+        FakeBadRequest(message, param="temperature", code=code) if "temperature" in kw else None
+    )
+    assert (await api.provider.chat(HI)).text == "ok"
+
+
+async def test_out_of_range_temperature_without_a_code_is_raised(api):
+    api.rule = lambda kw: FakeBadRequest("Invalid 'temperature': too high", param="temperature")
+    with pytest.raises(FakeBadRequest):
+        await api.provider.chat(HI)
+
+
+async def test_models_that_cannot_encrypt_reasoning_work(api):
+    def rule(kwargs):
+        if "temperature" in kwargs:
+            return FakeBadRequest("no", param="temperature", code="unsupported_parameter")
+        if "reasoning.encrypted_content" in kwargs.get("include", []):
+            return FakeBadRequest("Encrypted content is not supported with this model.", param="include")
+
+    api.rule = rule
+    await api.provider.chat(HI, params={"include": ["other"]})
+    assert api.requests[-1]["include"] == ["other"]
+    await api.provider.chat(HI)
+    assert len(api.requests) == 4  # Both remembered
+    assert "include" not in api.requests[-1]
+
+
+async def test_asking_for_other_output_keeps_encrypted_reasoning(api):
+    await api.provider.chat(HI, params={"include": ["message.output_text.logprobs"]})
+    assert set(api.requests[0]["include"]) == {
+        "message.output_text.logprobs", "reasoning.encrypted_content",
+    }

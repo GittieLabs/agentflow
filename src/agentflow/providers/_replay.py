@@ -12,6 +12,10 @@ from typing import Any
 
 from agentflow.types import Message
 
+# Marks a user message the executor adds partway through a run. It doesn't start
+# a new turn, so reasoning from before it is still sent.
+CONTINUES_TURN = "_continues_turn"
+
 
 def dump(item: Any) -> dict[str, Any] | None:
     """Return an SDK object as a JSON-safe dict, or None if it can't be."""

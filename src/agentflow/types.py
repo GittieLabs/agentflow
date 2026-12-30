@@ -84,3 +84,5 @@ class NodeOutput:
     text: str
     artifacts: dict[str, Any] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
+    # The conversation behind an agent's answer, to pass as `history` later.
+    messages: list[Message] = field(default_factory=list)

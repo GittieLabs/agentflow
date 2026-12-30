@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from agentflow.agent.context import ContextAssembler
@@ -23,11 +23,21 @@ from agentflow.events import (
     EventBus,
 )
 from agentflow.protocols import LLMProvider, ToolDispatcher
+from agentflow.providers._replay import CONTINUES_TURN
 from agentflow.types import AgentResponse, Message, NodeOutput, Role
 
 logger = logging.getLogger("agentflow.agent")
 
 _now = time.monotonic
+
+# Counted separately by providers, so they add up without overlapping
+_USAGE_KEYS = (
+    "input_tokens",
+    "output_tokens",
+    "thinking_tokens",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+)
 
 _FINAL_REQUEST = (
     "You have reached the limit for this run. Do not call any more tools. Answer now using the "
@@ -72,7 +82,7 @@ def _append_answer(messages: list[Message], answer: Message, stop_reason: str) -
     A cut-off turn, or one with calls that never ran, can't be sent back as it
     was: providers reject a tool call with no result. Only its text is kept.
     """
-    if not answer.content.strip():
+    if not (answer.content or "").strip():
         return
     if answer.tool_calls or stop_reason == "max_tokens":
         answer = Message(role=Role.ASSISTANT, content=answer.content)
@@ -158,7 +168,7 @@ class AgentExecutor:
             if response.stop_reason == "tool_use" and response.tool_calls and self._tools:
                 messages.append(assistant)
                 results = await self._runner.run_all(
-                    response.tool_calls, run.calls - 1, node_id, session_id
+                    response.tool_calls, tool_defs, run.calls - 1, node_id, session_id
                 )
                 tool_calls_log.extend(
                     {
@@ -221,11 +231,15 @@ class AgentExecutor:
                 "rounds": run.calls,
             })
 
-        messages.append(Message(role=Role.USER, content=_FINAL_REQUEST))
+        # Sent but not kept: continuing later must not repeat "no more tools".
+        # The answer is kept as text, since its reasoning refers to the request.
+        request = Message(
+            role=Role.USER, content=_FINAL_REQUEST, metadata={CONTINUES_TURN: True}
+        )
         try:
-            response = await self._call_llm(run, messages)
-            if response.text.strip():
-                _append_answer(messages, _assistant_message(response), response.stop_reason)
+            response = await self._call_llm(run, [*messages, request])
+            if (response.text or "").strip():
+                messages.append(Message(role=Role.ASSISTANT, content=response.text))
                 return response.text
         except Exception as exc:
             logger.warning("Agent %s could not get a final answer", self._config.name, exc_info=True)
@@ -249,7 +263,6 @@ class AgentExecutor:
             "total_usage": run.total_usage,
             "rounds": run.calls,
             "tool_calls": tool_calls,
-            "messages": messages,
             "stop_reason": stop_reason,
         }
         if stop_reason == "max_tool_rounds":
@@ -259,6 +272,11 @@ class AgentExecutor:
             agent_id=self._config.name,
             text=text,
             metadata=metadata,
+            # Without live SDK objects, so the output can be stored
+            messages=[
+                replace(m, metadata={k: v for k, v in m.metadata.items() if k[:1] != "_"})
+                for m in messages
+            ],
         )
 
     async def _call_llm(self, run: _Run, messages: list[Message]) -> AgentResponse:
@@ -319,9 +337,11 @@ class AgentExecutor:
 
         run.calls += 1
         run.usage = response.usage
-        for key in run.total_usage:
-            run.total_usage[key] += (response.usage or {}).get(key) or 0
-        if self._config.max_total_tokens and not response.usage and not run.warned_no_usage:
+        used = {key: (response.usage or {}).get(key) or 0 for key in _USAGE_KEYS}
+        for key, count in used.items():
+            if count:
+                run.total_usage[key] = run.total_usage.get(key, 0) + count
+        if self._config.max_total_tokens and not any(used.values()) and not run.warned_no_usage:
             run.warned_no_usage = True
             logger.warning(
                 "Agent %s: the provider reports no token usage, so max_total_tokens has no effect",

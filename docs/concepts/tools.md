@@ -134,7 +134,7 @@ tools: [web_search, summarize, calculate]
 ---
 ```
 
-The `AgentExecutor` uses the `ToolRegistry` to resolve these names to actual tool definitions and handlers at runtime. A call to a tool that isn't listed is refused. An agent with no `tools` list can use every registered tool.
+The `AgentExecutor` uses the `ToolRegistry` to resolve these names to actual tool definitions and handlers at runtime. A call to a tool that isn't listed is refused. An agent with no `tools` list can use every tool its dispatcher lists.
 
 ### Inline Tool Definitions
 

@@ -11,7 +11,7 @@ import inspect
 from typing import Any
 
 from agentflow.providers._params import merge_params
-from agentflow.providers._replay import dump_all, make_replay, saved_content
+from agentflow.providers._replay import CONTINUES_TURN, dump_all, make_replay, saved_content
 from agentflow.types import AgentResponse, Message, Role, ToolCall
 
 logger = logging.getLogger("agentflow.providers.anthropic")
@@ -146,13 +146,11 @@ class AnthropicProvider:
         # Claude requires its thinking back with tool results. In earlier turns
         # it is optional, and newer models can reject it if the system prompt
         # has changed since, which AgentFlow rebuilds on every run. So thinking
-        # is sent only for the turn in progress: after the last user message
-        # that starts a turn, rather than following tool results directly.
+        # is sent only for the turn in progress.
         turn_start = max(
             (
                 i for i, m in enumerate(messages)
-                if m.role == Role.USER
-                and (i == 0 or messages[i - 1].role != Role.TOOL_RESULT)
+                if m.role == Role.USER and not m.metadata.get(CONTINUES_TURN)
             ),
             default=-1,
         )
@@ -178,7 +176,7 @@ class AnthropicProvider:
             elif msg.tool_calls:
                 # Assistant message with tool use — reconstruct content blocks
                 content: list[dict[str, Any]] = []
-                if msg.content:
+                if msg.content.strip():  # Claude rejects blank text blocks
                     content.append({"type": "text", "text": msg.content})
                 for tc in msg.tool_calls:
                     content.append({
@@ -212,14 +210,21 @@ class AnthropicProvider:
         else:
             stop_reason = "end_turn"
 
+        usage = {
+            "input_tokens": response.usage.input_tokens,
+            "output_tokens": response.usage.output_tokens,
+        }
+        # Claude leaves cached tokens out of input_tokens
+        for key in ("cache_read_input_tokens", "cache_creation_input_tokens"):
+            count = getattr(response.usage, key, None)
+            if isinstance(count, int) and count:
+                usage[key] = count
+
         return AgentResponse(
             text="".join(text_parts),
             tool_calls=tool_calls,
             stop_reason=stop_reason,
-            usage={
-                "input_tokens": response.usage.input_tokens,
-                "output_tokens": response.usage.output_tokens,
-            },
+            usage=usage,
             raw=response,
             replay=make_replay("anthropic", self._model, dump_all(response.content)),
         )

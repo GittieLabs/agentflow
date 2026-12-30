@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -37,6 +38,16 @@ class ToolApproval:
 ToolApprover = Callable[[ToolApprovalRequest], Awaitable[bool | ToolApproval]]
 
 
+def _tool_name(definition: Any) -> str | None:
+    """Read a tool's name, including from OpenAI-style definitions."""
+    if not isinstance(definition, dict):
+        return None
+    function = definition.get("function")
+    return definition.get("name") or (
+        function.get("name") if isinstance(function, dict) else None
+    )
+
+
 class ToolRunner:
     """Runs tool calls for one agent."""
 
@@ -63,8 +74,8 @@ class ToolRunner:
             ValueError: if require_approval names an unknown tool. A misspelled
                 name would otherwise let the real tool run without approval.
         """
-        available = self._tools.list_tools() if self._tools else []
-        unknown = set(self._config.require_approval) - {tool["name"] for tool in available}
+        available = list(self._tools.list_tools() or []) if self._tools else []
+        unknown = set(self._config.require_approval) - {_tool_name(tool) for tool in available}
         if unknown:
             raise ValueError(
                 f"Agent '{self._config.name}': require_approval names unknown tools: "
@@ -73,36 +84,76 @@ class ToolRunner:
         if self._tools is None:
             return None
         if self._config.tools:
-            return [tool for tool in available if tool["name"] in self._config.tools]
+            return [tool for tool in available if _tool_name(tool) in self._config.tools]
         return available
 
+    def _offered(self, definitions: list[dict[str, Any]] | None) -> set[str] | None:
+        """Return the names a model may call, or None if they can't be known.
+
+        Custom dispatchers may define tools in a form whose names can't be
+        read. Those can run, unless this agent restricts what may.
+        """
+        names = {_tool_name(tool) for tool in definitions or []}
+        if None in names and not self._config.require_approval and not self._config.tools:
+            return None
+        return {name for name in names if name is not None}
+
     async def run_all(
-        self, calls: list[ToolCall], round_num: int, node_id: str | None, session_id: str | None
+        self,
+        calls: list[ToolCall],
+        definitions: list[dict[str, Any]] | None,
+        round_num: int,
+        node_id: str | None,
+        session_id: str | None,
     ) -> list[ToolResult]:
-        """Run every call and return their results in the same order."""
+        """Run every call and return their results in the same order.
+
+        `definitions` are the tools the model was offered.
+        """
+        # Approvers and event handlers get copies, so what was approved is what runs
+        calls = copy.deepcopy(calls)
+        offered = self._offered(definitions)
         if self._config.parallel_tool_calls:
             # Ask one at a time, so a person never sees overlapping requests
-            refusals = [await self._refusal(call, node_id, session_id) for call in calls]
-            return list(await asyncio.gather(*(
-                self._run(call, refusal, round_num) for call, refusal in zip(calls, refusals)
-            )))
+            refusals = [
+                await self._refusal(call, offered, node_id, session_id) for call in calls
+            ]
+            tasks = [
+                asyncio.create_task(self._run(call, refusal, round_num))
+                for call, refusal in zip(calls, refusals)
+            ]
+            try:
+                return list(await asyncio.gather(*tasks))
+            finally:
+                # If one was cancelled, don't leave the others running
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
         return [
-            await self._run(call, await self._refusal(call, node_id, session_id), round_num)
+            await self._run(
+                call, await self._refusal(call, offered, node_id, session_id), round_num
+            )
             for call in calls
         ]
 
     async def _refusal(
-        self, call: ToolCall, node_id: str | None, session_id: str | None
+        self,
+        call: ToolCall,
+        offered: set[str] | None,
+        node_id: str | None,
+        session_id: str | None,
     ) -> str | None:
         """Return why a call must not run, or None if it may."""
         if call.error:
             return call.error
-        if self._config.tools and call.name not in self._config.tools:
+        if offered is not None and call.name not in offered:
             return f"{call.name} is not available to this agent"
         if call.name not in self._config.require_approval:
             return None
 
-        request = ToolApprovalRequest(call, self._config.name, node_id, session_id)
+        request = ToolApprovalRequest(
+            copy.deepcopy(call), self._config.name, node_id, session_id
+        )
         reason = ""
         try:
             answer = await self._approve(request)  # type: ignore[misc]
@@ -115,7 +166,7 @@ class ToolRunner:
         if self._events:
             await self._events.emit(TOOL_APPROVAL, {
                 "tool": call.name,
-                "input": call.input,
+                "input": copy.deepcopy(call.input),
                 "approved": approved,
                 "reason": reason,
             })
@@ -128,7 +179,7 @@ class ToolRunner:
             await self._events.emit(TOOL_CALLED, {
                 "id": call.id,
                 "tool": call.name,
-                "input": call.input,
+                "input": copy.deepcopy(call.input),
                 "round": round_num,
             })
 
@@ -137,7 +188,11 @@ class ToolRunner:
         try:
             if refusal is not None:
                 raise PermissionError(refusal)
-            content = await self._tools.dispatch(call.name, call.input)  # type: ignore[union-attr]
+            content = await self._tools.dispatch(  # type: ignore[union-attr]
+                call.name, copy.deepcopy(call.input)
+            )
+            if not isinstance(content, str):
+                content = str(content)
             is_error = False
         except Exception as exc:
             content, is_error = f"Tool error: {exc}", True
@@ -150,7 +205,7 @@ class ToolRunner:
             await self._events.emit(TOOL_RESULT, {
                 "id": call.id,
                 "tool": call.name,
-                "input": call.input,
+                "input": copy.deepcopy(call.input),
                 "result": content,
                 "raw_result": raw,
                 "result_length": len(content),

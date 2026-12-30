@@ -161,3 +161,16 @@ async def test_fallback_leaves_out_results_from_earlier_turns():
     llm = LLM(final=RuntimeError("down"))
     executor = AgentExecutor(AgentConfig(name="a", max_tool_rounds=1), "sys", llm, tools)
     assert (await executor.run("go", history=history)).text == "new result"
+
+
+async def test_cached_tokens_count_toward_the_limit():
+    usage = {"input_tokens": 1, "output_tokens": 1, "cache_read_input_tokens": 900}
+    output, ran = await _run(LLM(usage=usage), max_total_tokens=1000)
+    assert len(ran) == 2
+    assert output.metadata["total_usage"]["cache_read_input_tokens"] == 2700
+
+
+async def test_unusable_usage_also_warns(caplog):
+    with caplog.at_level(logging.WARNING, logger="agentflow.agent"):
+        await _run(LLM(usage={"input_tokens": None, "tokens": 9}), max_total_tokens=5, max_tool_rounds=2)
+    assert "max_total_tokens has no effect" in caplog.text

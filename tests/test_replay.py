@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from agentflow.agent.runtime import AgentExecutor
 from agentflow.config.schemas import AgentConfig
+from agentflow.providers._replay import CONTINUES_TURN
 from agentflow.providers.anthropic import AnthropicProvider
 from agentflow.providers.google_genai import GoogleGenAIProvider
 from agentflow.providers.mock import MockLLMProvider
@@ -93,11 +94,37 @@ def test_anthropic_sends_saved_content_unchanged_during_a_tool_loop():
     }
 
 
-def test_anthropic_keeps_thinking_when_text_follows_tool_results_directly():
+def test_anthropic_drops_thinking_when_a_new_run_follows_tool_results():
+    """A run can end without an answer, so tool results don't mean the turn goes on."""
+    provider = _claude()
+    messages = _turn(provider._from_api_response(_claude_response()))
+    messages.append(Message(role=Role.USER, content="try again"))
+    assert provider._to_api_messages(messages)[1]["content"] == [TOOL_USE]
+
+
+def test_anthropic_skips_blank_text_when_rebuilding():
+    messages = [Message(
+        role=Role.ASSISTANT, content="\n\n",
+        tool_calls=[ToolCall(id="c1", name="lookup", input={"q": "x"})],
+    )]
+    assert _claude()._to_api_messages(messages)[0]["content"] == [TOOL_USE]
+
+
+def test_anthropic_reports_cached_tokens():
+    response = _claude_response()
+    response.usage = NS(input_tokens=1, output_tokens=2, cache_read_input_tokens=30,
+                        cache_creation_input_tokens=None)
+    assert _claude()._from_api_response(response).usage == {
+        "input_tokens": 1, "output_tokens": 2, "cache_read_input_tokens": 30,
+    }
+
+
+def test_anthropic_keeps_thinking_for_the_final_answer_request():
     """The executor's request for a final answer is still the same Claude turn."""
     provider = _claude()
     messages = _turn(provider._from_api_response(_claude_response()))
-    messages.append(Message(role=Role.USER, content="Answer now"))
+    messages.append(Message(role=Role.USER, content="Answer now",
+                            metadata={CONTINUES_TURN: True}))
     assert provider._to_api_messages(messages)[1]["content"][0] == THINKING
 
 

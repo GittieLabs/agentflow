@@ -26,6 +26,7 @@ except ImportError:
     openai = None  # type: ignore[assignment]
 
 _PROVIDER = "openai_responses"
+_ENCRYPTED_REASONING = "reasoning.encrypted_content"
 
 
 class OpenAIResponsesProvider:
@@ -37,6 +38,7 @@ class OpenAIResponsesProvider:
         self._model = model
         self._client = openai.AsyncOpenAI(api_key=api_key, base_url=base_url)
         self._temperature = TemperatureSupport(model, logger)
+        self._encrypts_reasoning = True  # Until the model says otherwise
 
     async def chat(
         self,
@@ -50,9 +52,8 @@ class OpenAIResponsesProvider:
         """Send messages and return an AgentResponse.
 
         `params` is forwarded verbatim to `responses.create`, for example
-        `params={"reasoning": {"effort": "high"}}`. It may also set `store`
-        and `include`, which otherwise keep the conversation out of OpenAI's
-        storage.
+        `params={"reasoning": {"effort": "high"}}`. Set `store` to True to
+        let OpenAI keep the conversation, which it otherwise doesn't.
         """
         params = params or {}
         kwargs: dict[str, Any] = {
@@ -71,15 +72,40 @@ class OpenAIResponsesProvider:
 
         merge_params(kwargs, params, provider=_PROVIDER)
         kwargs.setdefault("store", False)
-        kwargs.setdefault("include", ["reasoning.encrypted_content"])
+        include = list(kwargs.get("include") or [])
+        if (
+            self._encrypts_reasoning
+            and not kwargs["store"]
+            and _ENCRYPTED_REASONING not in include
+        ):
+            kwargs["include"] = [*include, _ENCRYPTED_REASONING]
 
-        try:
-            response = await self._client.responses.create(**kwargs)
-        except openai.BadRequestError as exc:
-            if not self._temperature.drop_if_rejected(kwargs, exc, effort):
-                raise
-            response = await self._client.responses.create(**kwargs)
-        return self._from_api_response(response)
+        while True:
+            try:
+                response = await self._client.responses.create(**kwargs)
+            except openai.BadRequestError as exc:
+                # Each of these removes something, so the loop ends
+                if not (
+                    self._temperature.drop_if_rejected(kwargs, exc, effort)
+                    or self._drop_encrypted_reasoning(kwargs, exc)
+                ):
+                    raise
+            else:
+                return self._from_api_response(response)
+
+    def _drop_encrypted_reasoning(self, kwargs: dict[str, Any], exc: Any) -> bool:
+        """Stop asking for encrypted reasoning if the model doesn't support it."""
+        include = kwargs.get("include") or []
+        if (
+            _ENCRYPTED_REASONING not in include
+            or "encrypted content is not supported" not in str(exc).lower()
+        ):
+            return False
+        self._encrypts_reasoning = False
+        kwargs["include"] = [item for item in include if item != _ENCRYPTED_REASONING]
+        if not kwargs["include"]:
+            del kwargs["include"]
+        return True
 
     def _to_api_input(self, messages: list[Message]) -> list[dict[str, Any]]:
         """Convert agentflow Messages to Responses API input items."""

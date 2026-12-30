@@ -10,7 +10,7 @@ _VERSION = 1
 
 
 def messages_to_json(messages: list[Message]) -> str:
-    """Convert messages, such as ``NodeOutput.metadata["messages"]``, to JSON.
+    """Convert messages, such as ``NodeOutput.messages``, to JSON.
 
     Metadata keys starting with ``_`` hold live SDK objects and are left out.
     """

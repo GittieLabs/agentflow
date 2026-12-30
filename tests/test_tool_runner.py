@@ -210,3 +210,131 @@ async def test_parallel_approvals_are_asked_in_order_before_anything_runs():
     )
     await executor.run("go")
     assert log == ["ask 1", "answer 1", "ask 2", "answer 2", "run 1", "run 2"]
+
+
+class Listed(LocalToolDispatcher):
+    """A dispatcher that runs any name but lists only `definitions`."""
+
+    def __init__(self, definitions):
+        super().__init__()
+        self.definitions, self.ran = definitions, []
+
+    def list_tools(self):
+        return self.definitions
+
+    async def dispatch(self, tool_name, tool_input):
+        self.ran.append((tool_name, dict(tool_input)))
+        return "ok"
+
+
+async def _run_listed(definitions, name, *, approve=None, **config):
+    tools = Listed(definitions)
+    call = ToolCall(id="c", name=name, input={"n": 1})
+    llm = MockLLMProvider([
+        AgentResponse(text="", tool_calls=[call], stop_reason="tool_use"),
+        AgentResponse(text="done"),
+    ])
+    executor = AgentExecutor(AgentConfig(name="a", **config), "p", llm, tools, approve_tool=approve)
+    await executor.run("go")
+    return tools.ran, _results(llm)[0]
+
+
+async def _yes(request):
+    return True
+
+
+@pytest.mark.parametrize("name", ["Refund", "refund ", "hidden"])
+async def test_a_tool_the_model_was_not_offered_never_runs(name):
+    ran, result = await _run_listed(
+        [{"name": "refund"}], name, approve=_yes, require_approval=["refund"]
+    )
+    assert ran == [] and "not available" in result.content
+    ran, _ = await _run_listed([{"name": "refund"}], name)
+    assert ran == []
+
+
+@pytest.mark.parametrize("definitions", [
+    [{"type": "function", "function": {"name": "lookup"}}],
+    ({"name": n} for n in ["lookup"]),
+    [{"vendor_schema": "lookup"}],
+])
+async def test_custom_definition_shapes_still_work(definitions):
+    ran, _ = await _run_listed(definitions, "lookup")
+    assert ran == [("lookup", {"n": 1})]
+
+
+async def test_unreadable_names_are_refused_when_approval_is_in_use():
+    ran, _ = await _run_listed(
+        [{"name": "refund"}, {"vendor_schema": "x"}], "x", approve=_yes, require_approval=["refund"]
+    )
+    assert ran == []
+
+
+async def test_a_dispatcher_may_list_no_tools():
+    llm = MockLLMProvider([AgentResponse(text="done")])
+    output = await AgentExecutor(AgentConfig(name="a"), "p", llm, Listed(None)).run("go")
+    assert output.text == "done"
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+async def test_what_was_approved_is_what_runs(parallel):
+    class Redact:
+        async def on_event(self, event_type, data):
+            data["input"]["id"] = "REDACTED"
+
+    async def approve(request):
+        request.call.input["id"] = "changed"
+        request.call.name = "other"
+        return True
+
+    ran = []
+
+    async def delete(id):
+        ran.append(id)
+        return "ok"
+
+    bus = EventBus()
+    for event in (TOOL_APPROVAL, TOOL_CALLED, TOOL_RESULT):
+        bus.on(event, Redact())
+    executor, _ = _executor(
+        {"delete": delete}, [("delete", {"id": 17})], bus=bus, approve=approve,
+        require_approval=["delete"], parallel_tool_calls=parallel,
+    )
+    output = await executor.run("go")
+    assert ran == [17]
+    assert output.metadata["tool_calls"][0]["input"] == {"id": 17}
+
+
+async def test_a_tool_returning_none_does_not_break_the_run():
+    async def nothing():
+        return None
+
+    executor, llm = _executor({"nothing": nothing}, [("nothing", {})], bus=EventBus())
+    assert (await executor.run("go")).text == "done"
+    assert isinstance(_results(llm)[0].content, str)
+
+
+async def test_a_cancelled_parallel_call_stops_the_others():
+    finished = []
+
+    async def cancelled():
+        raise asyncio.CancelledError
+
+    async def slow():
+        await asyncio.sleep(0.01)
+        finished.append(1)
+        return "ok"
+
+    executor, _ = _executor(
+        {"cancelled": cancelled, "slow": slow}, [("cancelled", {}), ("slow", {})],
+        parallel_tool_calls=True,
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await executor.run("go")
+    await asyncio.sleep(0.03)
+    assert finished == []
+
+
+@pytest.mark.parametrize("key", ["require_approval", "requireApproval"])
+def test_approval_setting_accepts_both_spellings(key):
+    assert AgentConfig(**{"name": "a", key: ["refund"]}).require_approval == ["refund"]

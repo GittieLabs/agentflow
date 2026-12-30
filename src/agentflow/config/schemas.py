@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AliasChoices, BaseModel, Field, model_validator
 
 
 # ── Agent config (*.prompt.md) ────────────────────────────────────────────────
@@ -38,7 +38,12 @@ class AgentConfig(BaseModel):
     # Off by default because tools with side effects may depend on order.
     parallel_tool_calls: bool = False
     # Tools that need the application's approval before each call.
-    require_approval: list[str] = Field(default_factory=list)
+    # Accepts the camelCase spelling other config files use, because an ignored
+    # setting here would let the tools run unapproved.
+    require_approval: list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices("require_approval", "requireApproval"),
+    )
     tools: list[str] = Field(default_factory=list)
     tool_definitions: list[ToolDefinition] = Field(default_factory=list)
     context_files: list[str] = Field(default_factory=list)

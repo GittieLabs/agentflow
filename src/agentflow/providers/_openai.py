@@ -28,9 +28,14 @@ def is_unsupported(exc: Any, param: str) -> bool:
     """Whether the API rejected `param` itself, not just an out-of-range value.
 
     Decided from the API's error rather than a list of model names, which
-    would need updating for every release.
+    would need updating for every release. Some errors leave the code empty and
+    only say so in the message.
     """
-    return exc.param == param and exc.code in ("unsupported_parameter", "unsupported_value")
+    if exc.param != param:
+        return False
+    if exc.code is None:
+        return any(s in str(exc) for s in ("Unsupported parameter", "Unsupported value"))
+    return exc.code in ("unsupported_parameter", "unsupported_value")
 
 
 class TemperatureSupport:
