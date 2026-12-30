@@ -49,6 +49,11 @@ class OpenAICompatProvider:
             api_key=api_key,
             base_url=base_url,
         )
+        # What the API has rejected so far, so an agent making many calls
+        # does not repeat a failed request each time. Temperature is tracked
+        # per reasoning effort because some models accept it only at "none".
+        self._use_max_completion_tokens = False
+        self._no_temperature_efforts: set[str] = set()
 
     async def chat(
         self,
@@ -68,23 +73,65 @@ class OpenAICompatProvider:
         need not honour an OpenAI-specific parameter; a silently ignored
         parameter is the caller's business, per the module docstring in
         `_params`.
+
+        OpenAI's reasoning models reject `max_tokens`, and often
+        `temperature`. When the API says so, the request is retried with
+        `max_completion_tokens`, or without `temperature`.
         """
         api_messages = self._to_api_messages(messages, system)
 
         kwargs: dict[str, Any] = {
             "model": self._model,
             "messages": api_messages,
-            "max_tokens": max_tokens,
-            "temperature": temperature,
         }
+        effort = str((params or {}).get("reasoning_effort"))
+        if effort not in self._no_temperature_efforts:
+            kwargs["temperature"] = temperature
+        if self._use_max_completion_tokens:
+            token_key = "max_completion_tokens"
+        else:
+            token_key = "max_tokens"
+        # A caller may set max_completion_tokens through params instead.
+        if "max_completion_tokens" not in (params or {}):
+            kwargs[token_key] = max_tokens
 
         if tools:
             kwargs["tools"] = self._to_api_tools(tools)
 
         merge_params(kwargs, params, provider="openai_compat")
 
-        response = await self._client.chat.completions.create(**kwargs)
+        while True:
+            try:
+                response = await self._client.chat.completions.create(**kwargs)
+                break
+            except openai.BadRequestError as exc:
+                # Each fix removes the rejected key, so this ends after at
+                # most one retry per key.
+                if not self._drop_rejected_param(kwargs, exc, effort):
+                    raise
         return self._from_api_response(response)
+
+    def _drop_rejected_param(self, kwargs: dict[str, Any], exc: Any, effort: str) -> bool:
+        """Adjust `kwargs` for a parameter this model does not support.
+
+        Decided from the API's error rather than a list of model names, which
+        would need updating for every release. Returns False for any other
+        error, including an out-of-range value the caller should hear about.
+        """
+        if exc.code not in ("unsupported_parameter", "unsupported_value"):
+            return False
+        if exc.param == "max_tokens" and "max_tokens" in kwargs:
+            kwargs["max_completion_tokens"] = kwargs.pop("max_tokens")
+            self._use_max_completion_tokens = True
+            return True
+        if exc.param == "temperature" and "temperature" in kwargs:
+            dropped = kwargs.pop("temperature")
+            self._no_temperature_efforts.add(effort)
+            logger.warning(
+                "%s does not support temperature=%s; using the model's default", self._model, dropped
+            )
+            return True
+        return False
 
     def _to_api_messages(self, messages: list[Message], system: str) -> list[dict[str, Any]]:
         """Convert agentflow Messages to OpenAI format."""

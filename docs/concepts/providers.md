@@ -132,6 +132,11 @@ provider: openai
 model: gpt-4o
 ```
 
+OpenAI's reasoning models reject `max_tokens`, and often `temperature`. AgentFlow handles both when
+the API reports it: the limit is sent as `max_completion_tokens`, and `temperature` is dropped with a
+logged warning. On these models the limit also covers reasoning tokens, so raise `max_tokens` if
+answers come back empty or cut off.
+
 ### Google Gemini
 
 ```bash

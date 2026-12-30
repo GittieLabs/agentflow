@@ -12,6 +12,10 @@ All notable changes to AgentFlow are documented here.
   `api_key=`/`model=` form still works, and its default model is now `claude-haiku-5-5`.
 - **Tool calls run on OpenAI-compatible servers that label them `stop`.** They were previously
   ignored and the agent returned an empty answer.
+- **OpenAI reasoning models work.** They reject `max_tokens`, and often `temperature`, both of which
+  were always sent. The provider now retries with `max_completion_tokens`, or without `temperature`,
+  when the API reports either as unsupported, and remembers that for later calls. Other servers get
+  the same request as before. You can also set `max_completion_tokens` through `params`.
 - **Malformed tool arguments are returned to the model as an error.** They previously became `{}`
   and the tool ran anyway. `ToolCall` has a new optional `error` field for this.
 - **Truncated responses report `stop_reason="max_tokens"` on every provider,** and tool calls in
