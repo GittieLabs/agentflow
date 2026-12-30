@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from agentflow.providers._openai import TemperatureSupport, is_unsupported, parse_arguments
 from agentflow.providers._params import merge_params
 from agentflow.types import AgentResponse, Message, Role, ToolCall
 
@@ -49,11 +50,10 @@ class OpenAICompatProvider:
             api_key=api_key,
             base_url=base_url,
         )
-        # What the API has rejected so far, so an agent making many calls
-        # does not repeat a failed request each time. Temperature is tracked
-        # per reasoning effort because some models accept it only at "none".
+        # Remembered so an agent making many calls does not repeat a failed
+        # request each time.
         self._use_max_completion_tokens = False
-        self._no_temperature_efforts: set[str] = set()
+        self._temperature = TemperatureSupport(model, logger)
 
     async def chat(
         self,
@@ -84,8 +84,8 @@ class OpenAICompatProvider:
             "model": self._model,
             "messages": api_messages,
         }
-        effort = str((params or {}).get("reasoning_effort"))
-        if effort not in self._no_temperature_efforts:
+        effort = (params or {}).get("reasoning_effort")
+        if self._temperature.accepts(effort):
             kwargs["temperature"] = temperature
         if self._use_max_completion_tokens:
             token_key = "max_completion_tokens"
@@ -111,27 +111,17 @@ class OpenAICompatProvider:
                     raise
         return self._from_api_response(response)
 
-    def _drop_rejected_param(self, kwargs: dict[str, Any], exc: Any, effort: str) -> bool:
+    def _drop_rejected_param(self, kwargs: dict[str, Any], exc: Any, effort: Any) -> bool:
         """Adjust `kwargs` for a parameter this model does not support.
 
-        Decided from the API's error rather than a list of model names, which
-        would need updating for every release. Returns False for any other
-        error, including an out-of-range value the caller should hear about.
+        Returns False for any other error, including an out-of-range value the
+        caller should hear about.
         """
-        if exc.code not in ("unsupported_parameter", "unsupported_value"):
-            return False
-        if exc.param == "max_tokens" and "max_tokens" in kwargs:
+        if "max_tokens" in kwargs and is_unsupported(exc, "max_tokens"):
             kwargs["max_completion_tokens"] = kwargs.pop("max_tokens")
             self._use_max_completion_tokens = True
             return True
-        if exc.param == "temperature" and "temperature" in kwargs:
-            dropped = kwargs.pop("temperature")
-            self._no_temperature_efforts.add(effort)
-            logger.warning(
-                "%s does not support temperature=%s; using the model's default", self._model, dropped
-            )
-            return True
-        return False
+        return self._temperature.drop_if_rejected(kwargs, exc, effort)
 
     def _to_api_messages(self, messages: list[Message], system: str) -> list[dict[str, Any]]:
         """Convert agentflow Messages to OpenAI format."""
@@ -199,7 +189,7 @@ class OpenAICompatProvider:
         tool_calls: list[ToolCall] = []
         if msg.tool_calls:
             for tc in msg.tool_calls:
-                arguments, error = _parse_arguments(tc.function.arguments)
+                arguments, error = parse_arguments(tc.function.arguments)
                 tool_calls.append(ToolCall(
                     id=tc.id,
                     name=tc.function.name,
@@ -236,23 +226,3 @@ class OpenAICompatProvider:
 def _json_dumps(obj: Any) -> str:
     import json
     return json.dumps(obj)
-
-
-def _parse_arguments(raw: str | None) -> tuple[dict[str, Any], str | None]:
-    """Parse tool-call arguments into (input, error).
-
-    Empty or null arguments are a valid call to a tool that takes none.
-    """
-    import json
-
-    if not raw:
-        return {}, None
-    try:
-        value = json.loads(raw)
-    except (json.JSONDecodeError, TypeError) as exc:
-        return {}, f"Invalid tool arguments, expected a JSON object: {exc}"
-    if value is None:
-        return {}, None
-    if not isinstance(value, dict):
-        return {}, f"Invalid tool arguments, expected a JSON object, got {type(value).__name__}"
-    return value, None

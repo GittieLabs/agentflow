@@ -42,7 +42,13 @@ from agentflow.events import (
 )
 from agentflow.storage import FileSystemStorage, InMemoryStorage, S3Storage
 from agentflow.tools import HTTPToolDispatcher, LocalToolDispatcher, ToolRegistry
-from agentflow.providers import AnthropicProvider, GoogleGenAIProvider, MockLLMProvider, OpenAICompatProvider
+from agentflow.providers import (
+    AnthropicProvider,
+    GoogleGenAIProvider,
+    MockLLMProvider,
+    OpenAICompatProvider,
+    OpenAIResponsesProvider,
+)
 from agentflow.session import ArtifactStore, HistoryPersistence, MultiUserHistory, Scratchpad, Session, SessionManager
 from agentflow.orchestration import ComplexityClassifier, DAGExecutor, Plan, PlanStep
 from agentflow.memory import FileMemory, MemoryManager, VectorMemory
@@ -101,6 +107,7 @@ __all__ = [
     "GoogleGenAIProvider",
     "MockLLMProvider",
     "OpenAICompatProvider",
+    "OpenAIResponsesProvider",
     # Session
     "ArtifactStore",
     "HistoryPersistence",
