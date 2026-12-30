@@ -25,6 +25,7 @@ from agentflow.protocols import (
     ToolDispatcher,
 )
 from agentflow.agent import AgentExecutor, ContextAssembler, PromptTemplate
+from agentflow.agent.tool_runner import ToolApproval, ToolApprovalRequest, ToolApprover
 from agentflow.config import AgentConfig, ConfigLoader, DomainConfig, RouterConfig, WorkflowConfig
 from agentflow.events import (
     DOMAIN_ROUTED,
@@ -32,8 +33,10 @@ from agentflow.events import (
     HANDLER_RESULT,
     LLM_CALL_STARTED,
     LLM_CALL_COMPLETED,
+    LOOP_LIMIT_REACHED,
     NODE_STARTED,
     NODE_COMPLETED,
+    TOOL_APPROVAL,
     TOOL_CALLED,
     TOOL_RESULT,
     WORKFLOW_STARTED,
@@ -75,6 +78,9 @@ __all__ = [
     "AgentExecutor",
     "ContextAssembler",
     "PromptTemplate",
+    "ToolApproval",
+    "ToolApprovalRequest",
+    "ToolApprover",
     # Config
     "AgentConfig",
     "ConfigLoader",
@@ -87,8 +93,10 @@ __all__ = [
     "HANDLER_RESULT",
     "LLM_CALL_STARTED",
     "LLM_CALL_COMPLETED",
+    "LOOP_LIMIT_REACHED",
     "NODE_STARTED",
     "NODE_COMPLETED",
+    "TOOL_APPROVAL",
     "TOOL_CALLED",
     "TOOL_RESULT",
     "WORKFLOW_STARTED",

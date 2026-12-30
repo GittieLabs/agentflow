@@ -35,6 +35,10 @@ class AgentConfig(BaseModel):
     # Checked between steps, so a running model or tool call is not interrupted.
     max_total_tokens: int | None = Field(default=None, gt=0)
     max_seconds: float | None = Field(default=None, gt=0)
+    # Off by default because tools with side effects may depend on order.
+    parallel_tool_calls: bool = False
+    # Tools that need the application's approval before each call.
+    require_approval: list[str] = Field(default_factory=list)
     tools: list[str] = Field(default_factory=list)
     tool_definitions: list[ToolDefinition] = Field(default_factory=list)
     context_files: list[str] = Field(default_factory=list)

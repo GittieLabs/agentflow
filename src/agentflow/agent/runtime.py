@@ -13,19 +13,17 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from agentflow.agent.context import ContextAssembler
+from agentflow.agent.tool_runner import ToolApprover, ToolRunner
 from agentflow.config.schemas import AgentConfig
 from agentflow.events import (
     ERROR,
     LLM_CALL_COMPLETED,
     LLM_CALL_STARTED,
     LOOP_LIMIT_REACHED,
-    TOOL_CALLED,
-    TOOL_RESULT,
     EventBus,
 )
 from agentflow.protocols import LLMProvider, ToolDispatcher
-from agentflow.tools.http_dispatcher import last_raw_tool_result
-from agentflow.types import AgentResponse, Message, NodeOutput, Role, ToolResult
+from agentflow.types import AgentResponse, Message, NodeOutput, Role
 
 logger = logging.getLogger("agentflow.agent")
 
@@ -70,6 +68,7 @@ class AgentExecutor:
         tools: ToolDispatcher | None = None,
         context_assembler: ContextAssembler | None = None,
         event_bus: EventBus | None = None,
+        approve_tool: ToolApprover | None = None,
     ):
         self._config = config
         self._prompt_body = prompt_body
@@ -77,6 +76,7 @@ class AgentExecutor:
         self._tools = tools
         self._context = context_assembler
         self._events = event_bus
+        self._runner = ToolRunner(tools, config, event_bus, approve_tool)
 
     @property
     def config(self) -> AgentConfig:
@@ -103,6 +103,8 @@ class AgentExecutor:
         Returns:
             NodeOutput with the agent's response text and metadata
         """
+        tool_defs = self._runner.definitions()
+
         # Assemble system prompt
         if self._context:
             system = await self._context.assemble(
@@ -119,17 +121,6 @@ class AgentExecutor:
         # Build messages
         messages = list(history) if history else []
         messages.append(Message(role=Role.USER, content=message))
-
-        # Get tool definitions, filtered by agent config if specified
-        if self._tools:
-            all_tool_defs = self._tools.list_tools()
-            if self._config.tools:
-                allowed = set(self._config.tools)
-                tool_defs = [t for t in all_tool_defs if t["name"] in allowed]
-            else:
-                tool_defs = all_tool_defs
-        else:
-            tool_defs = None
 
         run = _Run(system, tool_defs, node_id, session_id)
         tool_calls_log: list[dict[str, Any]] = []
@@ -150,54 +141,18 @@ class AgentExecutor:
                     metadata=metadata,
                 ))
 
-                # Dispatch each tool call
-                results: list[ToolResult] = []
-                for tc in response.tool_calls:
-                    if self._events:
-                        await self._events.emit(TOOL_CALLED, {
-                            "tool": tc.name,
-                            "input": tc.input,
-                            "round": run.calls - 1,
-                        })
-
-                    try:
-                        if tc.error:
-                            raise ValueError(tc.error)
-                        result_str = await self._tools.dispatch(tc.name, tc.input)
-                        is_error = False
-                    except Exception as exc:
-                        result_str = f"Tool error: {exc}"
-                        is_error = True
-                        if self._events:
-                            await self._events.emit(ERROR, {
-                                "tool": tc.name,
-                                "error": str(exc),
-                            })
-
-                    results.append(ToolResult(
-                        tool_call_id=tc.id,
-                        content=result_str,
-                        is_error=is_error,
-                        name=tc.name,
-                    ))
-                    tool_calls_log.append({
-                        "name": tc.name,
-                        "input": tc.input,
-                        "result": result_str,
-                        "is_error": is_error,
-                    })
-
-                    if self._events:
-                        raw = last_raw_tool_result.get()
-                        last_raw_tool_result.set(None)
-                        await self._events.emit(TOOL_RESULT, {
-                            "tool": tc.name,
-                            "input": tc.input,
-                            "result": result_str,
-                            "raw_result": raw,
-                            "result_length": len(result_str),
-                            "is_error": is_error,
-                        })
+                results = await self._runner.run_all(
+                    response.tool_calls, run.calls - 1, node_id, session_id
+                )
+                tool_calls_log.extend(
+                    {
+                        "name": call.name,
+                        "input": call.input,
+                        "result": result.content,
+                        "is_error": result.is_error,
+                    }
+                    for call, result in zip(response.tool_calls, results)
+                )
 
                 # Add tool results to history
                 messages.append(Message(
