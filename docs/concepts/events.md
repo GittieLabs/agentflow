@@ -50,8 +50,10 @@ AgentFlow defines these event type constants:
 | `WORKFLOW_COMPLETED` | `"workflow_completed"` | Workflow execution finishes |
 | `NODE_STARTED` | `"node_started"` | A workflow node begins execution |
 | `NODE_COMPLETED` | `"node_completed"` | A workflow node finishes |
+| `TOOL_APPROVAL` | `"tool_approval"` | A tool call is approved or denied |
 | `TOOL_CALLED` | `"tool_called"` | An agent invokes a tool |
 | `TOOL_RESULT` | `"tool_result"` | A tool returns its result (includes `raw_result`) |
+| `LOOP_LIMIT_REACHED` | `"loop_limit_reached"` | An agent run reaches a limit (includes `limit` and `rounds`) |
 | `HANDLER_RESULT` | `"handler_result"` | A code handler node finishes execution |
 | `LLM_CALL_STARTED` | `"llm_call_started"` | An LLM API call begins |
 | `LLM_CALL_COMPLETED` | `"llm_call_completed"` | An LLM API call finishes |
@@ -67,7 +69,8 @@ Import constants directly:
 from agentflow import (
     WORKFLOW_STARTED, WORKFLOW_COMPLETED,
     NODE_STARTED, NODE_COMPLETED,
-    TOOL_CALLED, TOOL_RESULT, HANDLER_RESULT,
+    TOOL_APPROVAL, TOOL_CALLED, TOOL_RESULT, HANDLER_RESULT,
+    LOOP_LIMIT_REACHED,
     LLM_CALL_STARTED, LLM_CALL_COMPLETED,
     DOMAIN_ROUTED, ERROR,
 )

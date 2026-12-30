@@ -1,6 +1,7 @@
 # AgentFlow: publishing, provider fixes, agentic loop, and visual interface scope
 
-Status: awaiting Keith's approval. Date: 2026-12-30.
+Status: approved by Keith on 2026-12-30. The OpenAI reasoning fix and Responses API provider were added
+the same day at his request.
 
 ## Intent
 
@@ -57,6 +58,9 @@ These come before the loop because the loop depends on them.
 - Report truncated responses as `max_tokens`, and never run tool calls from one.
 - Return malformed tool arguments to the model as an error. Today they become `{}` and the tool runs.
 
+**OpenAI reasoning models**
+- They reject `max_tokens`, and often `temperature`. Adjust and retry when the API says so.
+
 **Tests:** fix the two S3 tests that fail when `boto3` is installed. Their fake error class is
 removed before the test body runs. The storage code is not at fault.
 
@@ -93,16 +97,40 @@ Parallel calls are opt-in because tools with side effects may depend on order.
   startup. Approval waits within the running process; it does not survive a restart.
 - **Transcript:** each result includes its full message list. Passing it back as `history` resumes the
   conversation. Helpers convert it to and from JSON.
-- **Thinking models:** keep the provider data needed to replay a turn, including after JSON
-  conversion. Gemini needs this today. Check Anthropic too, since its thinking blocks are dropped.
+- **Reasoning replay:** providers save what they need to send a turn back, in a form that survives
+  JSON conversion. It is used only by the same provider and model; anything else gets plain text and
+  tool calls.
+  - *Claude* requires its thinking blocks during a tool loop, and AgentFlow drops them today. Newer
+    models can return an error if the system prompt changed since the thinking was written, and
+    AgentFlow rebuilds that prompt on each run. So thinking is sent back only for the turn in progress.
+  - *OpenAI Responses* requires reasoning items to be sent back with tool results.
+  - *Gemini* already replays its raw response, but that is lost when a transcript is saved.
+- **Tool allowlist:** if an agent lists its tools, a call to any other tool is refused. Today it runs.
 - **Events:** add events for approvals and for reaching a limit.
 
 **Done when**
 - Tests cover each setting and behavior above, and existing agents behave the same except for the
   final answer at a limit.
-- One shared set of loop tests passes for the Anthropic, OpenAI-compatible and Gemini adapters.
+- One shared set of loop tests passes for the Anthropic, OpenAI-compatible, OpenAI Responses and
+  Gemini adapters.
 - A workflow test runs a multi-round agent node.
 - The docs include a guide with a working example.
+
+### OpenAI Responses API provider
+
+OpenAI's reasoning guide says Chat Completions doesn't support function calling with GPT-6 Astra or
+GPT-6.1 Sol. Source: https://developers.openai.com/api/docs/guides/reasoning
+
+| Option | Trade-off |
+|---|---|
+| **Separate `OpenAIResponsesProvider` (chosen)** | Clear choice of API; one more adapter to maintain |
+| Switch the existing provider to Responses | Breaks Ollama, Groq and other compatible servers |
+| Choose the API from the model name | Needs a list of models that goes out of date |
+
+- Conversations stay on our side: requests set `store` to false and ask for encrypted reasoning.
+  Callers can override both through `params`.
+- Tools are sent as non-strict, so existing schemas keep working.
+- Incomplete responses never run tools, and failed responses raise an error.
 
 ## 4. Visual interface (scope only)
 
@@ -140,5 +168,5 @@ never written to config files. The interface is an optional install.
 ## Order
 
 1. Release 0.12.1: author details and provider fixes.
-2. Release 0.13.0: agentic loop.
+2. Release 0.13.0: agentic loop and OpenAI Responses API provider.
 3. Design stages A and B separately, if Keith wants to proceed.

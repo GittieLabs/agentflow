@@ -54,6 +54,10 @@ Agent files define a single agent's configuration and system prompt.
 | `temperature` | `float` | `0.7` | Sampling temperature |
 | `max_tokens` | `int` | `4096` | Maximum response tokens |
 | `max_tool_rounds` | `int` | `6` | Maximum tool-use loops |
+| `max_total_tokens` | `int` | none | Token limit for a whole run |
+| `max_seconds` | `float` | none | Time limit for a whole run |
+| `parallel_tool_calls` | `bool` | `false` | Run tools requested together at the same time |
+| `require_approval` | `list[str]` | `[]` | Tools that need approval before each call |
 | `tools` | `list[str]` | `[]` | Tool names to make available |
 | `tool_definitions` | `list` | `[]` | Inline tool schemas |
 | `context_files` | `list[str]` | `[]` | Context files to inject |

@@ -159,6 +159,23 @@ async def chat(
     )
 ```
 
+Set `stop_reason="tool_use"` only when the calls should run. Give every call a unique `id`; the
+matching `ToolResult` has it as `tool_call_id`, along with the tool's `name`.
+
+### Keeping reasoning in a tool loop
+
+Some models need their own reasoning sent back with the tool results. Return it as `replay`, a
+JSON-safe dict. AgentFlow stores it in that message's `metadata["replay"]`, keeps it when a
+conversation is saved, and never reads it. Your provider can then find it in `messages` on the next
+call. Include your provider and model names and check them first, because a conversation may have
+started on another one:
+
+```python
+replay={"provider": "my_provider", "model": self._model, "content": data["message"]}
+```
+
+Leave `replay` out if your model doesn't need it.
+
 ## Key Types
 
 ### Message
@@ -184,6 +201,7 @@ class AgentResponse:
     usage: dict[str, int] = field(default_factory=dict)
     raw: Any = None                # Original provider response
     metadata: dict[str, Any] = field(default_factory=dict)
+    replay: dict[str, Any] | None = None  # See "Keeping reasoning in a tool loop"
 ```
 
 ### ToolCall
@@ -194,6 +212,7 @@ class ToolCall:
     id: str
     name: str
     input: dict[str, Any]
+    error: str | None = None  # Set when the arguments could not be parsed
 ```
 
 ## Using OpenAICompatProvider as a Shortcut

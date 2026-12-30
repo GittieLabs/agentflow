@@ -134,7 +134,7 @@ tools: [web_search, summarize, calculate]
 ---
 ```
 
-The `AgentExecutor` uses the `ToolRegistry` to resolve these names to actual tool definitions and handlers at runtime.
+The `AgentExecutor` uses the `ToolRegistry` to resolve these names to actual tool definitions and handlers at runtime. A call to a tool that isn't listed is refused. An agent with no `tools` list can use every tool its dispatcher lists.
 
 ### Inline Tool Definitions
 
@@ -163,9 +163,13 @@ During agent execution, the `AgentExecutor` runs a tool loop:
 1. Send messages to the LLM with available tool definitions
 2. If the LLM returns `ToolCall` objects, dispatch each one via the registry
 3. Collect `ToolResult` objects and append to the conversation
-4. Repeat until the LLM responds without tool calls or `max_tool_rounds` is reached
+4. Repeat until the LLM responds without tool calls or a limit is reached
 
-The `max_tool_rounds` setting in agent config (default: 6) prevents infinite tool loops.
+The `max_tool_rounds` setting in agent config (default: 6) prevents infinite tool loops. At a limit,
+the agent answers from the results it has.
+
+See [Agentic Loop](../guides/agentic-loop.md) for token and time limits, approving tools, running them
+in parallel, and saving a conversation to continue later.
 
 ### How Tool Results Drive Reasoning
 
@@ -180,7 +184,7 @@ Because `ToolResult` outputs can sometimes be very long and consume your token w
 | Type | Description |
 |------|-------------|
 | `ToolCall` | Request from the LLM: `id`, `name`, `input` dict |
-| `ToolResult` | Execution result: `tool_call_id`, `content`, `is_error` flag |
+| `ToolResult` | Execution result: `tool_call_id`, `content`, `is_error` flag, tool `name` |
 
 ```python
 from agentflow import ToolCall, ToolResult
@@ -196,5 +200,6 @@ Tool calls emit events through the `EventBus`:
 
 | Event | Data |
 |-------|------|
-| `TOOL_CALLED` | Tool name and input |
-| `TOOL_RESULT` | Tool name, result content, error status |
+| `TOOL_APPROVAL` | Tool name, input, whether it was approved, and the reason |
+| `TOOL_CALLED` | Call ID, tool name and input. Not sent for refused calls |
+| `TOOL_RESULT` | Call ID, tool name, result content, error status |

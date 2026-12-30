@@ -8,6 +8,7 @@ AgentFlow ships with adapters for major LLM providers. All providers implement t
 |-------|----------|--------------|-----|
 | `AnthropicProvider` | Anthropic Claude | `anthropic` | `anthropic>=0.42.0` |
 | `OpenAICompatProvider` | OpenAI, Azure, Ollama, vLLM | `openai` | `openai>=1.0.0` |
+| `OpenAIResponsesProvider` | OpenAI Responses API | `openai` | `openai>=1.66.0` |
 | `GoogleGenAIProvider` | Google Gemini | `google` | `google-genai>=1.0.0` |
 | `MockLLMProvider` | Testing / development | *(core)* | None |
 
@@ -136,6 +137,21 @@ OpenAI's reasoning models reject `max_tokens`, and often `temperature`. AgentFlo
 the API reports it: the limit is sent as `max_completion_tokens`, and `temperature` is dropped with a
 logged warning. On these models the limit also covers reasoning tokens, so raise `max_tokens` if
 answers come back empty or cut off.
+
+### OpenAI Responses API
+
+Some OpenAI models can only call functions while reasoning through the Responses API. Use
+`OpenAIResponsesProvider` for those, and `OpenAICompatProvider` for other servers:
+
+```python
+from agentflow import OpenAIResponsesProvider
+
+provider = OpenAIResponsesProvider(api_key="sk-...", model="your-model")
+await provider.chat(messages, params={"reasoning": {"effort": "high"}})
+```
+
+It asks OpenAI not to store responses, and sends the model's encrypted reasoning back itself. To use
+OpenAI's storage instead, pass `params={"store": True}`.
 
 ### Google Gemini
 

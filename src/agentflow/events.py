@@ -19,6 +19,7 @@ NODE_STARTED = "node_started"
 NODE_COMPLETED = "node_completed"
 TOOL_CALLED = "tool_called"
 TOOL_RESULT = "tool_result"
+TOOL_APPROVAL = "tool_approval"
 ROUTER_DECISION = "router_decision"
 SESSION_CREATED = "session_created"
 WORKFLOW_STARTED = "workflow_started"
@@ -30,6 +31,7 @@ LLM_CALL_STARTED = "llm_call_started"
 LLM_CALL_COMPLETED = "llm_call_completed"
 FOREACH_ITERATION = "foreach_iteration"
 HANDLER_RESULT = "handler_result"
+LOOP_LIMIT_REACHED = "loop_limit_reached"
 
 
 class EventBus:
