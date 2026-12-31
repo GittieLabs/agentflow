@@ -27,10 +27,41 @@ jobs:
       - name: Run tests
         run: pytest --tb=short
 
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Run tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
   package:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Build the browser page
+        working-directory: web
+        run: npm ci --ignore-scripts && npm run build
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -41,7 +72,8 @@ jobs:
         run: |
           pip install build
           python -m build
-          pip install "$(ls dist/*.whl)[anthropic]"
+          python scripts/check_wheel.py dist/*.whl
+          pip install "$(ls dist/*.whl)[anthropic,serve]"
 
       - name: Create and check a project
         run: |
@@ -49,6 +81,15 @@ jobs:
           agentflow init example --provider anthropic
           cd example
           agentflow check
+
+      - name: Open its page
+        run: |
+          cd "$(mktemp -d)"
+          agentflow init example --provider anthropic
+          agentflow serve --project example & sleep 8
+          curl -fsS http://127.0.0.1:8400/ | grep "<title>AgentFlow</title>"
+          curl -fsS "http://127.0.0.1:8400$(curl -s http://127.0.0.1:8400/ | grep -o '/assets/[^"]*\.js')" > /dev/null
+          kill %1
 
   lint:
     runs-on: ubuntu-latest

@@ -13,6 +13,7 @@ import httpx  # noqa: E402
 from agentflow import Project  # noqa: E402
 from agentflow.project.create import create_project  # noqa: E402
 from agentflow.project import models  # noqa: E402
+from agentflow.server import app as app_module  # noqa: E402
 from agentflow.server.access import load_token  # noqa: E402
 from agentflow.server.app import create_app  # noqa: E402
 
@@ -184,3 +185,40 @@ def test_library_works_without_the_server_packages():
     code = ("import sys; sys.modules['starlette'] = sys.modules['uvicorn'] = None\n"
             "import agentflow, agentflow.cli")
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+# ── The page's own files ─────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def page(tmp_path_factory, monkeypatch):
+    folder = tmp_path_factory.mktemp("static")
+    (folder / "assets").mkdir()
+    (folder / "index.html").write_text("<title>AgentFlow</title>")
+    (folder / "assets" / "a-123.js").write_text("1")
+    monkeypatch.setattr(app_module, "STATIC", folder)
+    return folder
+
+
+async def test_page_is_served_before_signing_in(connect, page):
+    client = connect()
+    home, script = await client.get("/"), await client.get("/assets/a-123.js")
+    assert "<title>AgentFlow</title>" in home.text and "text/html" in home.headers["content-type"]
+    assert home.headers["cache-control"] == "no-cache"  # So an upgrade is noticed
+    assert "javascript" in script.headers["content-type"]
+    assert "immutable" in script.headers["cache-control"]
+
+
+@pytest.mark.parametrize("path", ["/nothing", "/assets/no.js", "/api/nothing", "/%2e%2e/secret.txt"])
+async def test_unknown_addresses(connect, page, path):
+    (page.parent / "secret.txt").write_text("secret")
+    client = connect()
+    await sign_in(client)
+    response = await client.get(path)
+    assert response.status_code == 404 and "secret" not in response.text
+
+
+async def test_copy_without_the_page(connect, tmp_path, monkeypatch):
+    monkeypatch.setattr(app_module, "STATIC", tmp_path / "missing")
+    response = await connect().get("/")
+    assert response.status_code == 503 and "pip install" in response.text

@@ -65,6 +65,9 @@ dev = [
     "mkdocs-material>=9.5",
 ]
 
+[tool.hatch.build]
+artifacts = ["src/agentflow/server/static/"]  # Built from web/, and ignored by git
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/agentflow"]
 

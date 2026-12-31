@@ -4,14 +4,16 @@ from __future__ import annotations
 import json
 from collections.abc import Collection
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
 from starlette.middleware import Middleware
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response, StreamingResponse
-from starlette.routing import Route
+from starlette.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
 
 from agentflow._threads import in_thread
 from agentflow.project import Project, ProjectError
@@ -19,12 +21,17 @@ from agentflow.server.access import SIGN_IN, AccessControl, refusal
 from agentflow.server.live import LiveRun, LiveRuns, TooManyRuns
 from agentflow.server.stream import follow
 
+STATIC = Path(__file__).with_name("static")  # Built from web/
 LONGEST_BODY = 1_000_000
 LISTED = 50
 
 
 def create_app(project: Project, token: str, allowed_hosts: Collection[str] = ()) -> Starlette:
     """Create the server's app for a project that is already open."""
+    page = (
+        Mount("/", StaticFiles(directory=STATIC, html=True))
+        if (STATIC / "index.html").exists() else Route("/", page_missing)
+    )
     app = Starlette(
         routes=[
             Route(SIGN_IN, is_signed_in, methods=["GET"]),
@@ -37,6 +44,7 @@ def create_app(project: Project, token: str, allowed_hosts: Collection[str] = ()
             Route(
                 "/api/runs/{run_id}/approvals/{approval_id}", answer_approval, methods=["POST"]
             ),
+            page,
         ],
         middleware=[Middleware(AccessControl, token=token, allowed_hosts=allowed_hosts)],
         exception_handlers={HTTPException: _refused, ProjectError: _has_problems},
@@ -71,6 +79,15 @@ async def read_json(request: Request) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(422, "The request couldn't be read.") from exc
     return data if isinstance(data, dict) else {}
+
+
+async def page_missing(request: Request) -> Response:
+    return PlainTextResponse(
+        "This copy of AgentFlow doesn't include the browser page. Install a released version:\n"
+        '  pip install "gittielabs-agentflow[serve]"\n'
+        "or, in a copy of the source, build it:\n"
+        "  cd web && npm ci --ignore-scripts && npm run build\n", 503,
+    )
 
 
 async def is_signed_in(request: Request) -> Response:

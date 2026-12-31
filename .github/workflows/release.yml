@@ -65,11 +65,19 @@ jobs:
         with:
           python-version: "3.12"
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Build the browser page
+        working-directory: web
+        run: npm ci --ignore-scripts && npm run build
+
       - name: Install build tools
         run: pip install build
 
       - name: Build package
-        run: python -m build
+        run: python -m build && python scripts/check_wheel.py dist/*.whl
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1

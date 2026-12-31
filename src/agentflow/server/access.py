@@ -93,6 +93,11 @@ class AccessControl:
                 headers.update(_HEADERS)
                 if scope["path"].startswith("/api/"):
                     headers["Cache-Control"] = "no-store"
+                elif scope["path"].startswith("/assets/") and message["status"] == 200:
+                    # Their names change whenever their contents do
+                    headers["Cache-Control"] = "public, max-age=31536000, immutable"
+                else:
+                    headers["Cache-Control"] = "no-cache"
             await send(message)
 
         scope.setdefault("state", {})["access"] = self

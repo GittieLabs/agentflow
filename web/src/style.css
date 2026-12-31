@@ -1,0 +1,170 @@
+/* A signalling panel: work moves along a line, and an approval holds it. */
+:root {
+  --panel: #dfe6e2;
+  --plate: #f3f6f4;
+  --edge: #b9c5bf;
+  --ink: #17242b;
+  --soft: #4b5b60;
+  --run: #1b5a86;
+  --done: #25663f;
+  --held: #8f4700;
+  --held-plate: #ffe3b8;
+  --bad: #a3242b;
+  --bad-plate: #f8dcda;
+  --on-strong: #fff;
+  color-scheme: light dark;
+  font: 1rem/1.5 "Overpass Variable", "Helvetica Neue", Arial, sans-serif;
+  color: var(--ink);
+  background: var(--panel);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --panel: #17211f;
+    --plate: #212e2b;
+    --edge: #41524d;
+    --ink: #e6ede9;
+    --soft: #a9b8b2;
+    --run: #7dbde8;
+    --done: #83cd9f;
+    --held: #ffbe63;
+    --held-plate: #49340f;
+    --bad: #ff9c98;
+    --bad-plate: #4b2223;
+    --on-strong: #10191b;
+  }
+}
+*, ::before, ::after { box-sizing: border-box; }
+body, h1, h2, h3, h4, h5, p, ul, ol, dl, dd, pre { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+h1 { font-size: 1.25rem; line-height: 1.2; font-weight: 750; }
+h2 { font-size: 1.75rem; line-height: 1.15; font-weight: 750; }
+h3 { font-size: 1.125rem; font-weight: 700; }
+h4 { font-size: 1rem; font-weight: 700; }
+h5 { font-size: 0.875rem; font-weight: 700; color: var(--soft); }
+a { color: inherit; }
+pre, code, dd { font-family: "Overpass Mono Variable", ui-monospace, monospace; font-size: 0.875rem; }
+pre, dd { white-space: pre-wrap; overflow-wrap: anywhere; }
+pre.prose { font: inherit; max-width: 72ch; }
+.quiet { color: var(--soft); }
+:focus-visible { outline: 3px solid var(--run); outline-offset: 2px; }
+
+button {
+  font: inherit; font-weight: 650; min-height: 2.5rem; padding: 0.35rem 1.1rem;
+  color: var(--ink); background: var(--plate); border: 2px solid var(--ink); border-radius: 4px; cursor: pointer;
+}
+button.primary { color: var(--on-strong); background: var(--run); border-color: var(--run); }
+button.plain { background: none; border-color: transparent; padding-inline: 0.25rem; text-decoration: underline; }
+button:disabled { opacity: 0.55; cursor: default; }
+label { display: block; font-weight: 650; margin-bottom: 0.25rem; }
+input, textarea {
+  font: inherit; color: inherit; width: 100%; padding: 0.55rem 0.7rem;
+  background: var(--plate); border: 1px solid var(--soft); border-radius: 4px;
+}
+textarea { resize: vertical; }
+
+.page { display: grid; grid-template-columns: 17rem minmax(0, 1fr); min-height: 100vh; }
+.page > nav {
+  padding: 1.5rem 1rem; border-right: 1px solid var(--edge);
+  position: sticky; top: 0; height: 100vh; overflow-y: auto;
+}
+.page > main { padding: 1.5rem 2rem 4rem; min-width: 0; max-width: 78rem; }
+.page > main > section, .run { display: grid; gap: 1.25rem; grid-template-columns: minmax(0, 1fr); }
+.center { display: grid; place-items: center; min-height: 100vh; padding: 1.5rem; }
+.sign-in { width: min(26rem, 100%); display: grid; gap: 1rem; }
+
+nav h1 { padding: 0 0.6rem; }
+nav h1 a { text-decoration: none; }
+nav h2 { font-size: 0.9375rem; color: var(--soft); padding: 0 0.6rem; margin-top: 1.5rem; }
+nav h3 { font-size: 0.875rem; font-weight: 500; color: var(--soft); padding: 0 0.6rem; margin-top: 0.75rem; }
+nav summary { cursor: pointer; }
+nav summary h2 { display: inline-block; padding: 0; }
+nav details .quiet { padding: 0.5rem 0.6rem; }
+nav li a { display: block; padding: 0.4rem 0.6rem; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
+nav li a:hover { background: var(--plate); }
+nav li a[aria-current] { background: var(--plate); box-shadow: inset 4px 0 var(--run); }
+nav li a:has(time) { display: grid; grid-template-columns: 1fr auto; column-gap: 0.5rem; }
+nav time { color: var(--soft); font-size: 0.875rem; }
+nav li .state { font-size: 0.875rem; grid-column: 1 / -1; }
+
+.state { font-weight: 650; color: var(--soft); }
+.state.running { color: var(--run); }
+.state.completed { color: var(--done); }
+.state.held, .state.completed_with_errors { color: var(--held); }
+.state.failed { color: var(--bad); }
+
+.notice { padding: 0.7rem 1rem; background: var(--plate); border-radius: 4px; overflow-wrap: anywhere; }
+.notice.bad { background: var(--bad-plate); }
+main > .notice { margin-bottom: 1rem; }
+.problems { display: grid; gap: 0.75rem; }
+.problems li { padding: 0.75rem 1rem; background: var(--plate); border-left: 6px solid var(--held); overflow-wrap: anywhere; }
+.problems li.error { border-color: var(--bad); }
+.problems .where { color: var(--soft); font-size: 0.875rem; }
+.start { display: grid; gap: 1rem; max-width: 42rem; }
+.start button { justify-self: start; }
+.welcome { max-width: 42rem; }
+
+.run > header { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
+.run > header p { display: flex; flex-wrap: wrap; gap: 0 1.25rem; font-variant-numeric: tabular-nums; }
+.asked { font-size: 1.125rem; max-width: 72ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.answer { padding: 1.25rem; background: var(--plate); border-radius: 4px; display: grid; gap: 0.5rem; }
+
+.approvals { display: grid; gap: 1rem; }
+.approvals .announce { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.approvals article { padding: 1.25rem; background: var(--held-plate); border-left: 10px solid var(--held); display: grid; gap: 0.75rem; }
+.approvals dl { display: grid; gap: 0.6rem; }
+.approvals dt { font-weight: 650; overflow-wrap: anywhere; }
+.approvals .buttons { display: flex; gap: 0.75rem; }
+
+/* The line */
+.graph { margin-inline: -0.25rem; }
+.graph .react-flow { background: none; }
+.graph .react-flow__attribution { background: none; color: var(--soft); }
+.graph .react-flow__attribution a { color: inherit; }
+.graph .react-flow__handle { opacity: 0; min-width: 0; min-height: 0; width: 1px; height: 1px; border: 0; }
+.graph .react-flow__edge-path { stroke: var(--edge); stroke-width: 7; }
+.graph .react-flow__edge.running .react-flow__edge-path { stroke: var(--run); }
+.graph .react-flow__edge.completed .react-flow__edge-path { stroke: var(--done); }
+.graph .react-flow__edge.failed .react-flow__edge-path { stroke: var(--bad); }
+.graph .react-flow__edge.held .react-flow__edge-path { stroke: var(--held); stroke-dasharray: 12 8; }
+.step {
+  width: 100%; height: 100%; display: grid; align-content: center; text-align: left; padding: 0.3rem 0.8rem;
+  background: var(--plate); border: 3px solid var(--edge); border-radius: 4px; line-height: 1.25;
+}
+.step-name, .step-words { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step-name { font-weight: 700; }
+.step-words { font-size: 0.875rem; font-weight: 500; color: var(--soft); }
+.step.running { border-color: var(--run); }
+.step.completed { border-color: var(--done); }
+.step.failed { border-color: var(--bad); }
+.step.held { border-color: var(--held); background: var(--held-plate); }
+.step.held .step-words { color: var(--ink); }
+.step[aria-pressed="true"] { outline: 3px solid var(--ink); outline-offset: 2px; }
+
+.steps { display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: 1.5rem; align-items: start; }
+.steps > ol { display: grid; gap: 0.25rem; }
+.steps > ol button { width: 100%; text-align: left; border-color: transparent; background: none; overflow-wrap: anywhere; }
+.steps > ol button .state { display: block; font-size: 0.875rem; }
+.steps > ol button[aria-pressed="true"] { background: var(--plate); box-shadow: inset 4px 0 var(--ink); }
+.detail { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); }
+.detail header p { color: var(--soft); }
+.detail summary { cursor: pointer; font-weight: 700; }
+.detail details > pre { margin-top: 0.4rem; }
+.activity { display: grid; gap: 0.5rem; justify-items: start; }
+.activity ol { display: grid; gap: 0.75rem; width: 100%; grid-template-columns: minmax(0, 1fr); }
+.said { max-width: 72ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tool { padding: 0.6rem 0.9rem; background: var(--plate); border-radius: 4px; }
+.tool summary { font-weight: 400; overflow-wrap: anywhere; }
+.tool .preview { color: var(--soft); }
+.tool .outcome { font-weight: 650; margin-left: 0.5rem; }
+.tool.failed .outcome { color: var(--bad); }
+.tool.denied .outcome { color: var(--held); }
+.tool.done .outcome { color: var(--done); }
+.tool pre { max-height: 24rem; overflow: auto; }
+
+@media (max-width: 760px) {
+  .page { grid-template-columns: minmax(0, 1fr); align-content: start; }
+  .page > nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--edge); padding: 1rem; }
+  .page > main { padding: 1rem 1rem 3rem; }
+  .steps { grid-template-columns: minmax(0, 1fr); }
+  h2 { font-size: 1.4rem; }
+}

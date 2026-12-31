@@ -1,0 +1,124 @@
+/** What the server sends, and how to ask it. Kept the same as src/agentflow/server/. */
+
+export type Kind = "workflow" | "agent";
+export type RunStatus =
+  | "running" | "completed" | "completed_with_errors" | "failed" | "cancelled" | "interrupted";
+
+export interface Problem {
+  severity: "error" | "warning";
+  message: string;
+  file: string | null;
+  setting: string | null;
+  fix: string | null;
+}
+
+export interface Step {
+  id: string;
+  agent: string | null;
+  handler: string | null;
+  repeats: boolean;
+  next: string[];
+}
+
+export interface Target {
+  name: string;
+  description: string;
+  variables: string[];
+  graph: Step[];
+}
+
+export interface Project {
+  name: string;
+  workflows: Target[];
+  agents: Target[];
+  problems: Problem[];
+  tool_labels: Record<string, string>;
+  restart_needed: string[];
+}
+
+export interface RunSummary {
+  id: string;
+  kind: Kind;
+  target: string;
+  message: string;
+  status: RunStatus;
+  started_at: string;
+  finished_at: string | null;
+  waiting: number;
+}
+
+export interface StepRecord {
+  status: "running" | "completed" | "failed" | "cancelled";
+  input: string;
+  output: string;
+  error: string | null;
+  iterations: { input: string; output: string }[];
+  tokens: Record<string, number>;
+}
+
+export interface Run extends Omit<RunSummary, "waiting"> {
+  variables: Record<string, string>;
+  tokens: Record<string, number>;
+  answer: string;
+  error: string | null;
+  steps: Record<string, StepRecord>;
+  graph: Step[];
+}
+
+export interface Approval {
+  id: string;
+  tool: string;
+  label: string;
+  agent: string;
+  node: string | null;
+  input: unknown;
+  asked_at: string;
+}
+
+export interface RunState {
+  run: Run;
+  approvals: Approval[];
+  /** Whether this server is running it, so it can be stopped here. */
+  mine: boolean;
+}
+
+/** What to run, before it is started. */
+export interface Draft {
+  kind: Kind;
+  target: string;
+  message: string;
+  variables: Record<string, string>;
+}
+
+export class ApiError extends Error {
+  constructor(readonly status: number, message: string, readonly problems: Problem[] = []) {
+    super(message);
+  }
+}
+
+/** Send a request: a GET, or a POST if there is a body. */
+export async function call<Reply = void>(path: string, body?: object): Promise<Reply> {
+  let response: Response;
+  try {
+    response = await fetch(path, body && {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(0, "The server can't be reached. Check that it is still running.");
+  }
+  const text = await response.text();
+  let reply;
+  try {
+    reply = text ? JSON.parse(text) : undefined;
+  } catch {
+    throw new ApiError(response.status, "The server's answer couldn't be read.");
+  }
+  if (!response.ok) throw new ApiError(response.status, reply?.message ?? "That didn't work.", reply?.problems);
+  return reply as Reply;
+}
+
+export const runPath = (id: string, action: string) => `/api/runs/${encodeURIComponent(id)}/${action}`;
+
+export function asApiError(error: unknown): ApiError {
+  return error instanceof ApiError ? error : new ApiError(0, "Something went wrong in the page.");
+}
