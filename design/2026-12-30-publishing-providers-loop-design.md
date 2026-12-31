@@ -138,12 +138,13 @@ GPT-6.1 Sol. Source: https://developers.openai.com/api/docs/guides/reasoning
 
 | Option | Trade-off |
 |---|---|
-| **One local web app, packaged three ways (recommended)** | One codebase for browser, Docker and desktop |
-| Tauri first | Native feel, but must bundle Python and doesn't help cloud hosting |
+| **One web app, shipped as a Docker image (chosen)** | Same image runs locally and in the cloud; needs Docker installed |
+| Tauri desktop app | Ruled out: not needed, and must bundle Python |
 | Hosted service first | Easy to share, but needs accounts, isolation and secret storage from the start |
 
-**Shape:** `agentflow serve` starts a small Python server and opens a browser interface. The existing
-Markdown config files remain the source of truth, so they still work with git and a text editor.
+**Shape:** a Docker image runs `agentflow serve`, a small Python server with a browser interface. The
+project folder is mounted into the container. The existing Markdown config files remain the source of
+truth, so they still work with git and a text editor.
 
 **What is missing today**
 - A project runner that builds providers, tools, agents and workflows from a folder. Applications
@@ -154,19 +155,22 @@ Markdown config files remain the source of truth, so they still work with git an
 | Stage | Result | Main risk |
 |---|---|---|
 | A. Project runner and command line | Run a workflow from a folder | Defining how Python tools are found |
-| B. Browser runner | Start runs, watch progress, approve tools | Reconnecting to a live run |
+| B. Browser runner in Docker | Start runs, watch progress, approve tools, on your own machine | Reconnecting to a live run; installing the packages a project's tools need |
 | C. Visual editor | Edit agents and workflow graphs | Preserving hand-written files |
-| D. Docker | Run locally or in the cloud | Login, secrets and stored data |
-| E. Tauri | Desktop app | Bundling Python, signing and updates |
+| D. Cloud hosting | Run the same image on a server | Login, secrets and stored data |
 
-**Limits:** tools and handlers stay in Python; the interface selects them. The server accepts only
-local connections by default and requires login otherwise. API keys come from the environment and are
-never written to config files. The interface is an optional install.
+**Who it is for:** A and B serve the developer. C is for a technical non-developer who builds and
+configures agents and then watches them run. A and B come first, but must not make C harder: tools need
+readable names and descriptions, and errors must make sense to someone who doesn't read Python.
 
-**Recommendation:** build A and B first, then decide on the editor after using them.
+**Limits:** tools and handlers stay in Python; the interface selects them. The documented local setup
+publishes the container's port to `127.0.0.1` only; any other exposure requires login. API keys come
+from the environment and are never written to config files. The interface is an optional install.
+
+**Decision:** design and build A and B now, building up to C.
 
 ## Order
 
 1. Release 0.12.1: author details and provider fixes.
 2. Release 0.13.0: agentic loop and OpenAI Responses API provider.
-3. Design stages A and B separately, if Keith wants to proceed.
+3. Design stages A and B in their own document, then C.
