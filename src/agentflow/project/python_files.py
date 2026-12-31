@@ -96,6 +96,11 @@ def load_python(folder: Path) -> PythonFiles:
     _forget_loaded_project()
     sys.path[:] = [str(folder), *(path for path in sys.path if path != str(folder))]
     importlib.invalidate_caches()
+    if not (folder / "tools" / "__init__.py").exists():
+        # Otherwise any installed package called "tools" would be used instead
+        package = ModuleType("tools")
+        package.__path__ = [str(folder / "tools")]
+        sys.modules["tools"] = package
 
     found = PythonFiles()
     sources: dict[tuple[str, str], str] = {}

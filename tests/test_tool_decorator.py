@@ -252,3 +252,11 @@ async def test_ordinary_function_that_raises_stop_iteration_does_not_hang():
 
     with pytest.raises(RuntimeError):
         await asyncio.wait_for(odd.__agentflow_tool__.call(), 2)
+
+
+async def test_handler_that_returns_nothing_has_no_text():
+    @handler
+    def save(message, prior_outputs):
+        pass
+
+    assert (await save.__agentflow_handler__.call("m", {})).text == ""

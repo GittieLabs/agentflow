@@ -5,6 +5,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from contextlib import AbstractAsyncContextManager
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from types import TracebackType
@@ -62,6 +63,7 @@ class Project:
         self.folder = Path(folder).resolve()
         self.runs = RunStore(self.folder / ".agentflow" / "runs", ())
         self._env = load_environment(self.folder)
+        self.runs.add_secrets(secret_values(self._env))
         self._python = load_python(self.folder)
         self._setup: ProjectSetup | None = None  # Set while the project is open
         self._setup_context: AbstractAsyncContextManager[Any] | None = None
@@ -82,7 +84,7 @@ class Project:
             except ProjectError:
                 raise
             except Exception as exc:
-                raise _setup_error("starting", exc) from exc
+                raise self._setup_error("starting", exc) from exc
             self._setup_context = context
         self._setup = setup
         return self
@@ -104,7 +106,7 @@ class Project:
                 try:
                     await context.__aexit__(None, None, None)
                 except Exception as error:
-                    raise _setup_error("shutting down", error) from error
+                    raise self._setup_error("shutting down", error) from error
 
     # ── Checking ─────────────────────────────────────────────────────────────
 
@@ -136,15 +138,33 @@ class Project:
     ) -> tuple[ProjectSettings | None, list[Problem]]:
         settings, problems = load_settings(self.folder)
         if settings is None and not (self.folder / "context").is_dir():
-            return None, [*problems, *self._python.problems]
+            return None, self._hide([*problems, *self._python.problems])
+        if settings is not None:
+            # Providers may use keys whose names don't show that they are keys
+            names = {p.api_key_env for p in settings.providers.values() if p.api_key_env}
+            self.runs.add_secrets(secret_values(self._env, names))
         opened = self._setup
-        return settings, problems + check_project(
+        return settings, self._hide(problems + check_project(
             self.folder, settings, self._python, self._env,
             running=running,
             extra_tools=opened.tool_names if opened else None,
             extra_handlers=set(opened.handlers) if opened else None,
             variables=variables,
-        )
+        ))
+
+    def _hide(self, problems: list[Problem]) -> list[Problem]:
+        """Hide secrets, which an error raised by a project's code may contain."""
+        hide = self.runs.hide
+        return [
+            replace(problem, message=hide(problem.message), fix=hide(problem.fix or "") or None)
+            for problem in problems
+        ]
+
+    def _setup_error(self, doing: str, exc: Exception) -> ProjectError:
+        return ProjectError(self._hide([Problem(
+            "error", f"It failed while {doing}: {str(exc) or type(exc).__name__}", SETUP_FILE,
+            fix="Correct the setup function, or what it connects to.",
+        )]))
 
     # ── Running ──────────────────────────────────────────────────────────────
 
@@ -187,8 +207,6 @@ class Project:
             step = WorkflowNode(id=target, agent=target, on_error="abort")
             workflow = WorkflowConfig(name=target, nodes=[step])
 
-        key_names = {p.api_key_env for p in settings.providers.values() if p.api_key_env}
-        self.runs.add_secrets(secret_values(self._env, key_names))
         record = RunRecord.new(kind=kind, target=target, message=message, variables=variables)
         agents = _Agents(self, settings, loader, workflow, record, approve or _nobody_to_ask)
         run = Run(record, self.runs, workflow, agents, self._setup.handlers, on_event)
@@ -370,7 +388,7 @@ class Run:
             while isinstance(cause, WorkflowNodeError):  # Repeated steps wrap it twice
                 cause = cause.original
             reason = str(cause) or type(cause).__name__
-            self._step(exc.node_id)["error"] = reason
+            self._step(exc.node_id)["error"] = self._runs.hide(reason)
             self._end("failed", reason if only else f"The step '{exc.node_id}' failed: {reason}")
         except Exception as exc:
             logger.exception("Run %s failed", self._record.id)
@@ -390,7 +408,7 @@ class Run:
 
     def _end(self, status: Any, error: str | None = None) -> None:
         self._record.status = status
-        self._record.error = error
+        self._record.error = self._runs.hide(error) if error else None
         self._record.finished_at = now()
         for step in self._record.steps.values():
             if step["status"] == "running":
@@ -439,7 +457,7 @@ class Run:
                 {"input": data["input"], "output": data["output"], "messages": None}
             )
         elif event_type == ERROR:
-            step["status"], step["error"] = "failed", data["error"]
+            step["status"], step["error"] = "failed", self._runs.hide(data["error"])
             self._save()
         elif event_type == NODE_COMPLETED:
             step["status"] = "failed" if data["error"] else "completed"
@@ -476,10 +494,3 @@ def _unknown_target(
     if target in agents:
         fix = "It's an agent. To run it by itself, use --agent, or kind='agent' in Python."
     return Problem("error", f"There is no {kind} called '{target}'.", fix=fix)
-
-
-def _setup_error(doing: str, exc: Exception) -> ProjectError:
-    return ProjectError([Problem(
-        "error", f"It failed while {doing}: {str(exc) or type(exc).__name__}", SETUP_FILE,
-        fix="Correct the setup function, or what it connects to.",
-    )])

@@ -574,3 +574,58 @@ async def test_starting_needs_an_open_project(make):
 
 def test_exports():
     assert {"Project", "ProjectError"} <= set(agentflow.__all__)
+
+
+# ── Found in review ──────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("source", ["model", "handler", "tool"])
+async def test_text_that_is_not_valid_unicode_does_not_stop_a_run(make, source):
+    """Such as a file name from ``os.listdir`` that isn't UTF-8."""
+    bad = "caf\udce9"
+    files = {"tools/odd.py": f'''
+from agentflow import handler, tool
+
+@handler
+def odd(message, prior_outputs):
+    return {bad!r}
+
+@tool
+def names() -> str:
+    """Names."""
+    return {bad!r}
+''', "context/agents/sender.prompt.md": "---\nname: sender\ntools: [names]\n---\nSENDER"}
+
+    def reply(system, message, rounds):
+        if source == "tool" and rounds == 0:
+            return ToolCall("c", "names", {})
+        return bad if source == "model" else "ok"
+
+    step = "handler: odd" if source == "handler" else "agent: sender"
+    project = make({**files, **workflow("w", f"id: a, {step}")}, reply=reply)
+    record = await run(project, "w")
+    assert record.status == "completed"
+    saved = project.runs.get(record.id)
+    assert saved.status == "completed"
+    if source == "tool":
+        assert "tool_result" in [event.type for event in project.runs.events(record.id)]
+    else:
+        assert saved.answer == "caf\\udce9"
+
+
+async def test_errors_given_to_the_caller_have_no_keys(make):
+    def reply(system, message, rounds):
+        raise RuntimeError(f"401 for ?key={SECRET}")
+
+    record = await run(make(reply=reply), "writer", kind="agent")
+    assert record.error == "401 for ?key=[hidden]"
+    assert SECRET not in str(record.steps)
+
+
+async def test_problems_have_no_keys(make):
+    project = make({
+        "project.py": SETUP.replace('LOG.append("open")', f"raise OSError({SECRET!r})"),
+        "tools/bad.py": f"raise ValueError({SECRET!r})\n",
+    })
+    text = str(await project.check(setup=True))
+    assert text.count("[hidden]") >= 2 and SECRET not in text

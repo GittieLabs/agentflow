@@ -351,3 +351,15 @@ def test_errors_come_first_and_include_python_and_no_keys(check):
     assert [p.severity for p in problems] == ["error", "error", "warning"]
     assert "tools/bad.py" in {p.file for p in problems}
     assert "secret-gemini-key" not in repr(problems)
+
+
+@pytest.mark.parametrize("condition", [
+    "'hi' in message and tone ~ 3", "tone != 'x' or tone ~ 3", "a == 'x' or b == 'y' and c == 'z'",
+])
+def test_every_part_of_a_condition_is_checked(check, condition):
+    profile = "context/shared/p.context.md"
+    only(check({
+        WRITER: agent("context_files: [shared/p.context.md]"),
+        profile: "---\ntype: profile\nconditionalIncludes:\n"
+                 f"  - {{if: \"{condition}\", include: shared/style.context.md}}\n---\n",
+    }), "error", profile, "conditionalIncludes")

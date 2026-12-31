@@ -21,6 +21,7 @@ from agentflow.agent.tool_runner import ToolApproval, ToolApprovalRequest
 from agentflow.project import Problem, Project, ProjectError, RunEvent, RunRecord
 from agentflow.project.create import create_project
 from agentflow.project.models import KINDS, is_installed
+from agentflow.project.runs import valid_unicode
 from agentflow.project.settings import PROVIDER_TYPES, load_environment
 
 COULD_NOT_START = 2
@@ -168,6 +169,7 @@ def _show_problems(problems: list[Problem], out: TextIO) -> None:
 
 async def _run(args: argparse.Namespace, out: TextIO) -> int:
     variables = dict(args.var)
+    code = COULD_NOT_START  # If closing the project fails, how the run itself ended
     try:
         project = _open(args.project)
         async with project:
@@ -178,19 +180,20 @@ async def _run(args: argparse.Namespace, out: TextIO) -> int:
                 approve=approver(project.tool_label),
                 on_event=_progress(project.tool_label),
             )
+            code = 1
             _show_problems(await project.check(variables=variables), sys.stderr)
             try:
                 record = await run.wait()
             except asyncio.CancelledError:
+                code = CANCELLED
                 _show_outcome(await run.cancel())
                 raise
+            _show_outcome(record)
+            if record.answer:
+                print(valid_unicode(record.answer), file=out, flush=True)
     except ProjectError as exc:
         _show_problems(exc.problems, sys.stderr)
-        return COULD_NOT_START
-
-    _show_outcome(record)
-    if record.answer:
-        print(record.answer, file=out)
+        return code
     return 0 if record.status == "completed" else 1
 
 

@@ -188,3 +188,15 @@ def test_setup_cannot_replace_a_tool_or_handler(project):
     setup.add_handler("save", handle)
     with pytest.raises(ProjectError, match="save"):
         setup.add_handler("save", handle)
+
+
+def test_another_package_called_tools_does_not_get_in_the_way(project, tmp_path, monkeypatch):
+    other = tmp_path / "installed"
+    (other / "tools").mkdir(parents=True)
+    (other / "tools" / "__init__.py").write_text("")
+    monkeypatch.syspath_prepend(str(other))
+    found = load_python(project({
+        "tools/_shared.py": "X = 1\n",
+        "tools/t.py": "from tools._shared import X\n" + TOOL.format(name="mine", result="m"),
+    }))
+    assert found.problems == [] and list(found.tools) == ["mine"]

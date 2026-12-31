@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Any, Literal, get_args
 
 import yaml
 from dotenv import dotenv_values
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from agentflow.project.problems import Problem, closest, listed
 
@@ -24,6 +25,15 @@ class ProviderSettings(BaseModel):
     type: ProviderType
     base_url: str | None = None
     api_key_env: str | None = None  # The variable's name, never the key itself
+
+    @field_validator("api_key_env")
+    @classmethod
+    def _is_a_name(cls, value: str | None) -> str | None:
+        # Keys usually have dashes, or both upper and lower case
+        one_case = value is None or value in (value.upper(), value.lower())
+        if value is not None and not (one_case and re.fullmatch(r"[A-Za-z_]\w*", value)):
+            raise ValueError("it must be a variable's name, such as MY_API_KEY, not the key itself")
+        return value
 
 
 class ProjectSettings(BaseModel):

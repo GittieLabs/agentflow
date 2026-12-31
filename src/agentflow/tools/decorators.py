@@ -103,7 +103,8 @@ def handler(fn: Callable[..., Any] | None = None, *, label: str | None = None) -
             result = await _run(fn, message, prior_outputs)
             if isinstance(result, NodeOutput):
                 return result
-            return NodeOutput(node_id="", agent_id=fn.__name__, text=_to_text(result))
+            text = "" if result is None else _to_text(result)
+            return NodeOutput(node_id="", agent_id=fn.__name__, text=text)
 
         setattr(fn, HANDLER_ATTRIBUTE, HandlerInfo(
             name=fn.__name__,

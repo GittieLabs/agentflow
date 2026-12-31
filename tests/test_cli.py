@@ -349,3 +349,24 @@ def test_approving_at_a_real_terminal(folder):
 def test_module_can_be_run():
     done = subprocess.run([sys.executable, "-m", "agentflow", "--version"], capture_output=True)
     assert done.returncode == 0 and b"0.1" in done.stdout
+
+
+# ── Found in review ──────────────────────────────────────────────────────────
+
+
+def test_failing_shutdown_does_not_lose_the_answer(folder, capsys):
+    write(folder, {"project.py": "from contextlib import asynccontextmanager\n@asynccontextmanager\n"
+                                 "async def setup(project):\n    yield\n    raise OSError('gone')\n"})
+    assert cli.main(["run", "--agent", "writer", "hi"]) == 1
+    out, err = capsys.readouterr()
+    assert out == "WRITER {{topic}}: hi: ['tool-value']\n"
+    assert "Completed" in err and "shutting down: gone" in err
+
+
+def test_answer_that_is_not_valid_unicode_can_be_printed(folder, capsys):
+    write(folder, {
+        "tools/odd.py": "from agentflow import handler\n@handler\ndef odd(m, p):\n    return 'a\\udce9'\n",
+        "context/workflows/odd.workflow.md": "---\nname: odd\nnodes:\n  - {id: a, handler: odd}\n---\n",
+    })
+    assert cli.main(["run", "odd", "hi"]) == 0
+    assert capsys.readouterr().out == "a\\udce9\n"

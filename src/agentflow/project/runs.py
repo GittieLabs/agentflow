@@ -32,6 +32,15 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def valid_unicode(text: str) -> str:
+    """Show characters that can't be written as UTF-8 as codes.
+
+    Python uses them for file names in other encodings, and a model's reply can
+    contain half of an emoji.
+    """
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 @dataclass
 class RunRecord:
     """What is known about a run.
@@ -111,10 +120,10 @@ class RunStore:
         self._secrets = sorted(forms.union(self._secrets), key=len, reverse=True)
 
     def hide(self, text: str) -> str:
-        """Replace secrets in some text."""
+        """Replace secrets in some text, and make sure it can be saved."""
         for secret in self._secrets:
             text = text.replace(secret, HIDDEN)
-        return text
+        return valid_unicode(text)
 
     def _clean(self, value: Any, inside: tuple[int, ...] = ()) -> Any:
         """Return a copy that JSON can hold, with secrets hidden."""

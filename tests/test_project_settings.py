@@ -195,3 +195,14 @@ def test_missing_package_says_what_to_install(monkeypatch):
     with pytest.raises(ProjectError) as caught:
         create_provider("google", "m", PROJECT, {"GEMINI_API_KEY": "k"})
     assert "gittielabs-agentflow[google]" in str(caught.value)
+
+
+@pytest.mark.parametrize("key", ["sk-abc-DEF123", "AIzaSyExample123"])
+def test_key_given_as_a_variable_name_is_refused_without_repeating_it(tmp_path, key):
+    problem = one_error(write(tmp_path, f"""
+name: Helper
+providers:
+  local: {{type: openai, api_key_env: {key}}}
+"""))
+    assert problem.setting == "providers.local.api_key_env"
+    assert key not in repr(problem)

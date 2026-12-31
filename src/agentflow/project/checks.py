@@ -364,7 +364,7 @@ class _Checker:
     def check_profile(self, file: str, profile: ContextProfile) -> None:
         for conditional in profile.conditional_includes:
             try:
-                RuleEvaluator().eval_expr(conditional.condition, {})
+                _check_condition(conditional.condition.strip())
             except RuleConditionError:
                 self.error(
                     f"This condition can't be understood: {conditional.condition}", file,
@@ -433,6 +433,20 @@ class _Checker:
         for problem in keys.values():
             report = self.error if running else self.warn
             report(problem.message, None, problem.setting, problem.fix or "")
+
+
+def _check_condition(condition: str) -> None:
+    """Raise RuleConditionError if any part of a condition can't be understood.
+
+    Evaluating it isn't enough, because that stops as soon as the result is known.
+    """
+    rules = RuleEvaluator()
+    for separator in (" or ", " and "):  # In the order eval_expr looks for them
+        parts = rules._split_compound(condition, separator)
+        if len(parts) > 1:
+            break
+    for part in parts:
+        rules._eval_atomic(part.strip(), {})
 
 
 def _setting_names(kind: type[BaseModel]) -> set[str]:

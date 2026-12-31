@@ -97,10 +97,11 @@ tools: [search_documents]
   using `AgentExecutor` yourself, where it gets all of them.
 - Files that start with `_` aren't searched for tools. Use them for shared code, with
   `from tools._client import connect`.
-- Tools can read keys from `.env` with `os.environ`.
+- With the `agentflow` command, tools can read keys from `.env` with `os.environ`. From Python, load them
+  yourself first, with `dotenv.load_dotenv("my-project/.env")`.
 
 `@handler` marks a function for a workflow's `handler` steps. It takes the message and earlier outputs,
-and returns text or a `NodeOutput`:
+and returns text, a `NodeOutput`, or nothing:
 
 ```python
 from agentflow import handler
@@ -159,7 +160,7 @@ agentflow run article "The history of tea" --var tone=formal --project ../other-
 | Exit code | Meaning |
 |---|---|
 | 0 | Completed |
-| 1 | Failed, or completed with a step that failed |
+| 1 | Failed, or completed with a step that failed, or `project.py` failed while closing |
 | 2 | Didn't start, because of a mistake in the project or the command |
 | 130 | Stopped with Ctrl-C |
 
@@ -220,5 +221,5 @@ raises `ProjectError` if the project has errors. `run.cancel()` stops a run, and
 earlier ones.
 
 Config files are read again for each run. Python files and `.env` are read once, when you create the
-`Project`. Python loads each project's files as `tools` and `project`, so use one project per program if
-its tools import each other while running.
+`Project`. Python loads each project's files as modules called `tools` and `project`, replacing any others with
+those names. If your own program has modules with those names, run the project in a separate process.
