@@ -44,7 +44,13 @@ from agentflow.events import (
     ERROR,
 )
 from agentflow.storage import FileSystemStorage, InMemoryStorage, S3Storage
-from agentflow.tools import HTTPToolDispatcher, LocalToolDispatcher, ToolRegistry
+from agentflow.tools import (
+    HTTPToolDispatcher,
+    LocalToolDispatcher,
+    ToolRegistry,
+    handler,
+    tool,
+)
 from agentflow.providers import (
     AnthropicProvider,
     GoogleGenAIProvider,
@@ -111,6 +117,8 @@ __all__ = [
     "HTTPToolDispatcher",
     "LocalToolDispatcher",
     "ToolRegistry",
+    "handler",
+    "tool",
     # Providers
     "AnthropicProvider",
     "GoogleGenAIProvider",
