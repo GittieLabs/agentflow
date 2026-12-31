@@ -54,8 +54,10 @@ lancedb = ["lancedb>=0.20.0,<1.0.0", "pyarrow>=14.0.0,<20.0.0"]
 chroma = ["chromadb>=1.0.0,<2.0.0"]
 orchestration = ["anthropic>=0.42.0"]
 telemetry = ["langfuse>=4.0"]
-all = ["gittielabs-agentflow[anthropic,openai,google,s3,vector,lancedb,chroma,orchestration,telemetry]"]
+serve = ["starlette>=1.0,<2", "uvicorn>=0.30"]
+all = ["gittielabs-agentflow[anthropic,openai,google,s3,vector,lancedb,chroma,orchestration,telemetry,serve]"]
 dev = [
+    "gittielabs-agentflow[serve]",
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
     "ruff==0.15.5",
