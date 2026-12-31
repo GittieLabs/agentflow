@@ -305,6 +305,7 @@ class AgentExecutor:
             params=self._config.params or None,
         )
 
+        used = {key: (response.usage or {}).get(key) or 0 for key in _USAGE_KEYS}
         elapsed_ms = int((time.monotonic() - t0) * 1000)
         if self._events:
             await self._events.emit(LLM_CALL_COMPLETED, {
@@ -316,6 +317,7 @@ class AgentExecutor:
                 "stop_reason": response.stop_reason,
                 "input_tokens": response.usage.get("input_tokens", 0) if response.usage else 0,
                 "output_tokens": response.usage.get("output_tokens", 0) if response.usage else 0,
+                "usage": {key: count for key, count in used.items() if count},
                 "elapsed_ms": elapsed_ms,
                 "tool_calls": len(response.tool_calls),
                 "text": response.text,
@@ -344,7 +346,6 @@ class AgentExecutor:
 
         run.calls += 1
         run.usage = response.usage
-        used = {key: (response.usage or {}).get(key) or 0 for key in _USAGE_KEYS}
         for key, count in used.items():
             if count:
                 run.total_usage[key] = run.total_usage.get(key, 0) + count

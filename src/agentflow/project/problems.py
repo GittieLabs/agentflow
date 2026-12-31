@@ -45,3 +45,10 @@ def closest(name: str, known: Iterable[str]) -> str | None:
 def listed(names: Iterable[str]) -> str:
     """Join names for a message."""
     return ", ".join(sorted(names)) or "none"
+
+
+def suggest(name: str, known: Iterable[str], what: str) -> str:
+    """Say what a name that doesn't exist should probably have been."""
+    known = list(known)
+    match = closest(name, known)
+    return f"Did you mean '{match}'?" if match else f"The {what} here are: {listed(known)}."

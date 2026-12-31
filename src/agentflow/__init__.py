@@ -65,6 +65,7 @@ from agentflow.router import DomainRouter, RouterEngine, RoutingResult, RuleCond
 from agentflow.workflow import NodeRunner, WorkflowDAG, WorkflowExecutor, WorkflowNodeError
 from agentflow.parsing import JSONResponseError, parse_json_response
 from agentflow.transcript import messages_from_json, messages_to_json
+from agentflow.project import Project, ProjectError
 
 __all__ = [
     # Types
@@ -157,6 +158,9 @@ __all__ = [
     # Parsing
     "JSONResponseError",
     "parse_json_response",
+    # Projects
+    "Project",
+    "ProjectError",
     # Transcripts
     "messages_from_json",
     "messages_to_json",

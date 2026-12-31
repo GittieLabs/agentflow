@@ -91,6 +91,14 @@ class RunStore:
 
     def __init__(self, folder: Path, secrets: Iterable[str]) -> None:
         self.folder = folder
+        self._secrets: list[str] = []
+        self._last_seq: dict[str, int] = {}
+        self.add_secrets(secrets)
+
+    # ── Hiding secrets ───────────────────────────────────────────────────────
+
+    def add_secrets(self, secrets: Iterable[str]) -> None:
+        """Hide these from now on, as well as those already known."""
         # Text that is already JSON, such as a saved conversation, has them escaped
         forms = {
             form
@@ -99,10 +107,7 @@ class RunStore:
                 secret, json.dumps(secret)[1:-1], json.dumps(secret, ensure_ascii=False)[1:-1]
             )
         }
-        self._secrets = sorted(forms, key=len, reverse=True)
-        self._last_seq: dict[str, int] = {}
-
-    # ── Hiding secrets ───────────────────────────────────────────────────────
+        self._secrets = sorted(forms.union(self._secrets), key=len, reverse=True)
 
     def hide(self, text: str) -> str:
         """Replace secrets in some text."""

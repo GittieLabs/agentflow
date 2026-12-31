@@ -1,0 +1,469 @@
+"""Running a project's workflows and agents."""
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable, Collection, Mapping
+from contextlib import AbstractAsyncContextManager
+from datetime import date
+from pathlib import Path
+from types import TracebackType
+from typing import Any
+
+from agentflow.agent.context import ContextAssembler
+from agentflow.agent.runtime import AgentExecutor
+from agentflow.agent.tool_runner import ToolApproval, ToolApprovalRequest, ToolApprover
+from agentflow.config.loader import ConfigLoader
+from agentflow.config.resolver import ContextResolver
+from agentflow.config.schemas import AgentConfig, WorkflowConfig, WorkflowNode
+from agentflow.events import (
+    ALL_EVENTS,
+    ERROR,
+    FOREACH_ITERATION,
+    LLM_CALL_COMPLETED,
+    NODE_COMPLETED,
+    NODE_STARTED,
+    EventBus,
+)
+from agentflow.project.checks import check_project
+from agentflow.project.models import choose_model, create_provider
+from agentflow.project.problems import Problem, ProjectError, suggest
+from agentflow.project.python_files import SETUP_FILE, ProjectSetup, load_python
+from agentflow.project.runs import RunEvent, RunKind, RunRecord, RunStore, now, secret_values
+from agentflow.project.settings import ProjectSettings, load_environment, load_settings
+from agentflow.protocols import LLMProvider
+from agentflow.session.scratchpad import Scratchpad
+from agentflow.storage.filesystem import FileSystemStorage
+from agentflow.tools.registry import ToolRegistry
+from agentflow.transcript import messages_to_json
+from agentflow.types import Message, NodeOutput
+from agentflow.workflow.executor import HandlerFn, WorkflowExecutor, WorkflowNodeError
+from agentflow.workflow.node import NodeRunner
+
+logger = logging.getLogger("agentflow.project")
+
+OnEvent = Callable[[RunEvent], Awaitable[None]]
+UPDATE_EVERY = 5.0  # Seconds. A record left alone for a minute counts as interrupted
+
+
+class Project:
+    """A folder of config files and Python tools that can be checked and run.
+
+    Config files are read again for each run. Python files, and API keys, are
+    read once, here. Opening a folder with mistakes in it doesn't raise;
+    ``check()`` describes them. ::
+
+        async with Project("my-project") as project:
+            run = await project.start("report", "Write about tea")
+            print((await run.wait()).answer)
+    """
+
+    def __init__(self, folder: str | Path) -> None:
+        self.folder = Path(folder).resolve()
+        self.runs = RunStore(self.folder / ".agentflow" / "runs", ())
+        self._env = load_environment(self.folder)
+        self._python = load_python(self.folder)
+        self._setup: ProjectSetup | None = None  # Set while the project is open
+        self._setup_context: AbstractAsyncContextManager[Any] | None = None
+        self._active: set[Run] = set()
+        self._providers: dict[tuple[str, str, str], LLMProvider] = {}
+        self._needs_approval = {
+            info.name for info in self._python.tools.values() if info.needs_approval
+        }
+
+    # ── Opening and closing ──────────────────────────────────────────────────
+
+    async def __aenter__(self) -> Project:
+        setup = ProjectSetup(self._python)
+        if self._python.setup is not None:
+            context = self._python.setup(setup)
+            try:
+                await context.__aenter__()
+            except ProjectError:
+                raise
+            except Exception as exc:
+                raise _setup_error("starting", exc) from exc
+            self._setup_context = context
+        self._setup = setup
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        context, self._setup_context = self._setup_context, None
+        self._setup = None
+        try:
+            await asyncio.gather(*(run.cancel() for run in list(self._active)))
+        finally:
+            if context is not None:
+                # The error isn't passed on: raised at the ``yield``, it would skip
+                # shutdown code that isn't in a ``finally``
+                try:
+                    await context.__aexit__(None, None, None)
+                except Exception as error:
+                    raise _setup_error("shutting down", error) from error
+
+    # ── Checking ─────────────────────────────────────────────────────────────
+
+    async def check(self, setup: bool = False) -> list[Problem]:
+        """Return the project's problems, errors first.
+
+        Args:
+            setup: Run ``project.py`` too, to know what it adds. It may connect
+                to real systems.
+        """
+        if not setup or self._setup is not None:
+            return self._check()[1]
+        try:
+            async with self:
+                return self._check()[1]
+        except ProjectError as exc:
+            return [*exc.problems, *self._check()[1]]
+
+    def _check(
+        self, running: bool = False, variables: Collection[str] = ()
+    ) -> tuple[ProjectSettings | None, list[Problem]]:
+        settings, problems = load_settings(self.folder)
+        if settings is None and not (self.folder / "context").is_dir():
+            return None, [*problems, *self._python.problems]
+        opened = self._setup
+        return settings, problems + check_project(
+            self.folder, settings, self._python, self._env,
+            running=running,
+            extra_tools=opened.tool_names if opened else None,
+            extra_handlers=set(opened.handlers) if opened else None,
+            variables=variables,
+        )
+
+    # ── Running ──────────────────────────────────────────────────────────────
+
+    async def start(
+        self,
+        target: str,
+        message: str,
+        *,
+        kind: RunKind = "workflow",
+        variables: Mapping[str, str] | None = None,
+        approve: ToolApprover | None = None,
+        on_event: OnEvent | None = None,
+    ) -> Run:
+        """Start a workflow, or one agent, and return without waiting for it.
+
+        Args:
+            variables: Values for ``{{names}}`` in prompts and context files.
+            approve: Decides on tools that need approval. Without it they are denied.
+            on_event: Called with each event once it has been saved.
+
+        Raises:
+            ProjectError: if the project has errors, or no such workflow or agent.
+        """
+        if self._setup is None:
+            raise RuntimeError("Open the project first, with 'async with project:'")
+        variables = dict(variables or {})
+        settings, problems = self._check(running=True, variables=variables)
+        errors = [problem for problem in problems if problem.severity == "error"]
+        if errors or settings is None:
+            raise ProjectError(errors)
+
+        loader = _Loader(self.folder / settings.context)
+        loader.load()
+        known = loader.workflows if kind == "workflow" else loader.agents
+        if target not in known:
+            raise ProjectError([Problem(
+                "error", f"There is no {kind} called '{target}'.",
+                fix=suggest(target, known, f"{kind}s"),
+            )])
+        if kind == "workflow":
+            workflow = loader.get_workflow(target)[0]
+        else:
+            step = WorkflowNode(id=target, agent=target, on_error="abort")
+            workflow = WorkflowConfig(name=target, nodes=[step])
+
+        key_names = {p.api_key_env for p in settings.providers.values() if p.api_key_env}
+        self.runs.add_secrets(secret_values(self._env, key_names))
+        record = RunRecord.new(kind=kind, target=target, message=message, variables=variables)
+        agents = _Agents(self, settings, loader, workflow, record, approve or _nobody_to_ask)
+        run = Run(record, self.runs, workflow, agents, self._setup.handlers, on_event)
+        self.runs.create(record)
+        self._active.add(run)
+        run._begin(on_end=self._active.discard)
+        return run
+
+    def _provider(self, name: str, model: str, settings: ProjectSettings) -> LLMProvider:
+        key = (name, model, repr(settings.providers.get(name)))
+        if key not in self._providers:
+            self._providers[key] = create_provider(name, model, settings, self._env)
+        return self._providers[key]
+
+
+class _Loader(ConfigLoader):
+    """Leaves out files that projects don't use, so mistakes in them don't matter."""
+
+    def _load_router(self) -> None: ...
+
+    def _load_domains(self) -> None: ...
+
+    def _load_memory_configs(self) -> None: ...
+
+
+class _HidingStorage(FileSystemStorage):
+    """Hides secrets in everything it writes."""
+
+    def __init__(self, folder: Path, runs: RunStore) -> None:
+        super().__init__(folder)
+        self._runs = runs
+
+    async def write(self, path: str, content: str) -> None:
+        await super().write(path, self._runs.hide(content))
+
+
+class _Agents:
+    """Creates the agents of one run, from the config files as they were when it started."""
+
+    def __init__(
+        self,
+        project: Project,
+        settings: ProjectSettings,
+        loader: ConfigLoader,
+        workflow: WorkflowConfig,
+        record: RunRecord,
+        approve: ToolApprover,
+    ) -> None:
+        assert project._setup is not None
+        self._tools: ToolRegistry = project._setup.registry
+        self._needs_approval = project._needs_approval
+        self._workflow = workflow
+        self._record = record
+        self._approve = approve
+        self._storage = _HidingStorage(
+            project.runs.folder / record.id / "session", project.runs
+        )
+        self.variables = {"date": date.today().isoformat(), **record.variables}
+
+        resolver = ContextResolver(loader)
+        seen = {**self.variables, "message": record.message}  # By conditions in profiles
+        self._steps = {node.id: node for node in workflow.nodes}
+        self._agents: dict[str, tuple[AgentConfig, str, LLMProvider]] = {}
+        for name in {node.agent for node in workflow.nodes if node.agent}:
+            config, prompt = loader.get_agent(name)
+            chosen = choose_model(config, settings)
+            if isinstance(chosen, Problem):
+                raise ProjectError([chosen])
+            context = resolver.resolve(config.context_files, seen)
+            approval = self._needs_approval.intersection(config.tools)
+            self._agents[name] = (
+                config.model_copy(update={
+                    "provider": chosen[0],
+                    "model": chosen[1],
+                    "context_files": [],  # Already part of the prompt
+                    "require_approval": sorted({*config.require_approval, *approval}),
+                }),
+                "\n".join([prompt, *(f"\n---\n{text}" for text in context)]),
+                project._provider(*chosen, settings),
+            )
+
+    def runner(self, node_id: str, events: EventBus) -> NodeRunner:
+        node = self._steps[node_id]
+        config, prompt, provider = self._agents[node.agent or ""]
+        executor = AgentExecutor(
+            config, prompt, provider,
+            # Given tools but listing none, an agent would be offered all of them
+            tools=self._tools if config.tools else None,
+            context_assembler=ContextAssembler(self._storage),
+            event_bus=events,
+            approve_tool=self._approve,
+        )
+        scratchpad = Scratchpad(
+            self._storage, self._record.id, node_id, workflow=self._workflow.name
+        )
+        return NodeRunner(node, executor, scratchpad)
+
+
+class _Executor(WorkflowExecutor):
+    """Reports each step's output as soon as it finishes."""
+
+    def __init__(self, *args: Any, on_output: Callable[[NodeOutput], None], **options: Any) -> None:
+        super().__init__(*args, **options)
+        self._on_output = on_output
+
+    async def _run_node(self, *args: Any, **options: Any) -> NodeOutput:
+        output = await super()._run_node(*args, **options)
+        self._on_output(output)
+        return output
+
+
+class Run:
+    """A workflow or agent that has been started."""
+
+    def __init__(
+        self,
+        record: RunRecord,
+        runs: RunStore,
+        workflow: WorkflowConfig,
+        agents: _Agents,
+        handlers: dict[str, HandlerFn],
+        on_event: OnEvent | None,
+    ) -> None:
+        self._record = record
+        self._runs = runs
+        self._workflow = workflow
+        self._agents = agents
+        self._on_event = on_event
+        self._events = EventBus()
+        for event_type in ALL_EVENTS:
+            self._events.on(event_type, self)
+        self._executor = _Executor(
+            workflow, lambda node_id: agents.runner(node_id, self._events), self._events,
+            dict(handlers), on_output=self._keep_output,
+        )
+        self._task: asyncio.Task[None] | None = None
+        self._cancelling = False
+
+    @property
+    def id(self) -> str:
+        return self._record.id
+
+    async def wait(self) -> RunRecord:
+        """Wait for the run to end. Giving up waiting doesn't stop it."""
+        if self._task is not None and not self._task.done():
+            await asyncio.wait({self._task})
+        if self._task is not None and not self._task.cancelled():
+            self._task.result()  # Raises if the record couldn't be saved
+        return self._record
+
+    async def cancel(self) -> RunRecord:
+        """Stop the run, and wait until it has stopped.
+
+        A tool that isn't ``async`` can't be interrupted, and finishes on its own.
+        """
+        if self._task is not None and not self._task.done() and not self._cancelling:
+            self._cancelling = True
+            self._task.cancel()
+        record = await self.wait()
+        if record.status == "running":  # Cancelled before it had begun
+            self._end("cancelled")
+        return record
+
+    def _begin(self, on_end: Callable[[Run], None]) -> None:
+        self._task = asyncio.create_task(self._execute())
+        self._task.add_done_callback(lambda task: on_end(self))
+
+    async def _execute(self) -> None:
+        updates = asyncio.create_task(self._keep_fresh())
+        try:
+            outputs = await self._executor.run(
+                self._record.message, self._record.id, self._agents.variables
+            )
+        except asyncio.CancelledError:
+            self._end("cancelled")
+        except WorkflowNodeError as exc:
+            only = self._record.kind == "agent"
+            cause = exc.original
+            while isinstance(cause, WorkflowNodeError):  # Repeated steps wrap it twice
+                cause = cause.original
+            reason = str(cause) or type(cause).__name__
+            self._step(exc.node_id)["error"] = reason
+            self._end("failed", reason if only else f"The step '{exc.node_id}' failed: {reason}")
+        except Exception as exc:
+            logger.exception("Run %s failed", self._record.id)
+            self._end("failed", str(exc) or type(exc).__name__)
+        else:
+            self._record.answer = self._answer(outputs)
+            failed = any(step["status"] == "failed" for step in self._record.steps.values())
+            self._end("completed_with_errors" if failed else "completed")
+        finally:
+            updates.cancel()
+
+    def _answer(self, outputs: dict[str, NodeOutput]) -> str:
+        final = [node.id for node in self._workflow.nodes if not node.next_nodes()]
+        if len(final) == 1:
+            return outputs[final[0]].text
+        return "\n\n".join(f"## {step}\n\n{outputs[step].text}" for step in final)
+
+    def _end(self, status: Any, error: str | None = None) -> None:
+        self._record.status = status
+        self._record.error = error
+        self._record.finished_at = now()
+        for step in self._record.steps.values():
+            if step["status"] == "running":
+                step["status"] = "cancelled"
+        self._runs.save(self._record)
+
+    async def _keep_fresh(self) -> None:
+        while True:
+            await asyncio.sleep(UPDATE_EVERY)
+            self._save()
+
+    def _save(self) -> None:
+        try:
+            self._runs.save(self._record)
+        except OSError:
+            logger.warning("Couldn't save run %s", self._record.id, exc_info=True)
+
+    # ── Recording ────────────────────────────────────────────────────────────
+
+    async def on_event(self, event_type: str, data: dict[str, Any]) -> None:
+        """Record an event of this run, then pass it on."""
+        self._update_steps(event_type, data)
+        event = self._runs.append_event(self._record.id, event_type, data)
+        if self._on_event is not None:
+            await self._on_event(event)
+
+    def _step(self, node_id: str) -> dict[str, Any]:
+        return self._record.steps.setdefault(node_id, {
+            "status": "running", "input": "", "output": "", "error": None,
+            "messages": None, "iterations": [], "tokens": {},
+        })
+
+    def _update_steps(self, event_type: str, data: dict[str, Any]) -> None:
+        if not data.get("node"):
+            return
+        step = self._step(data["node"])
+        if event_type == NODE_STARTED:
+            step["input"] = data["input"]
+            self._save()
+        elif event_type == LLM_CALL_COMPLETED:
+            for totals in (step["tokens"], self._record.tokens):
+                for name, count in data["usage"].items():
+                    totals[name] = totals.get(name, 0) + count
+        elif event_type == FOREACH_ITERATION:
+            step["iterations"].append(
+                {"input": data["input"], "output": data["output"], "messages": None}
+            )
+        elif event_type == ERROR:
+            step["status"], step["error"] = "failed", data["error"]
+            self._save()
+        elif event_type == NODE_COMPLETED:
+            step["status"] = "failed" if data["error"] else "completed"
+
+    def _keep_output(self, output: NodeOutput) -> None:
+        step = self._step(output.node_id)
+        step["output"] = output.text
+        step["messages"] = _conversation(output.messages)
+        for kept, iteration in zip(step["iterations"], output.iterations):
+            kept["messages"] = _conversation(iteration.messages)
+        self._save()
+
+
+def _conversation(messages: list[Message]) -> str | None:
+    if not messages:
+        return None
+    try:
+        return messages_to_json(messages)
+    except (TypeError, ValueError):  # A handler can put anything in a message
+        logger.warning("A step's conversation couldn't be saved", exc_info=True)
+        return None
+
+
+async def _nobody_to_ask(request: ToolApprovalRequest) -> ToolApproval:
+    return ToolApproval(False, "this tool needs approval, and nobody was there to give it")
+
+
+def _setup_error(doing: str, exc: Exception) -> ProjectError:
+    return ProjectError([Problem(
+        "error", f"It failed while {doing}: {str(exc) or type(exc).__name__}", SETUP_FILE,
+        fix="Correct the setup function, or what it connects to.",
+    )])

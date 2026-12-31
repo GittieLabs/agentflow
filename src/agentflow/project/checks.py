@@ -17,7 +17,7 @@ from agentflow.agent.prompt import PromptTemplate
 from agentflow.config.parser import parse_prompt_file
 from agentflow.config.schemas import AgentConfig, ContextProfile, WorkflowConfig, WorkflowNode
 from agentflow.project.models import choose_model, key_problem, package_problem
-from agentflow.project.problems import Problem, closest, listed
+from agentflow.project.problems import Problem, closest, listed, suggest
 from agentflow.project.python_files import SETUP_FILE, PythonFiles
 from agentflow.project.settings import (
     SETTINGS_FILE,
@@ -238,7 +238,7 @@ class _Checker:
             if node.agent and node.agent not in self.agents and node.agent not in self.broken:
                 self.error(
                     f"There is no agent called '{node.agent}'.", file, f"nodes.{node.id}.agent",
-                    _suggest(node.agent, self.agents, "agents"),
+                    suggest(node.agent, self.agents, "agents"),
                 )
             if node.handler and node.handler not in self.handlers:
                 self.missing_code(
@@ -249,7 +249,7 @@ class _Checker:
                     graph_is_sound = False
                     self.error(
                         f"There is no step called '{following}'.", file, f"nodes.{node.id}.next",
-                        _suggest(following, steps, "steps"),
+                        suggest(following, steps, "steps"),
                     )
         if not graph_is_sound:
             return
@@ -308,7 +308,7 @@ class _Checker:
         elif step not in dag.nodes:
             self.error(
                 f"There is no step called '{step}'.", file, setting,
-                _suggest(step, dag.nodes, "steps"),
+                suggest(step, dag.nodes, "steps"),
             )
         elif step not in earlier:
             self.error(
@@ -321,7 +321,7 @@ class _Checker:
     def missing_code(
         self, kind: str, name: str, known: Iterable[str], file: str, setting: str
     ) -> None:
-        fix = _suggest(name, known, f"{kind}s")
+        fix = suggest(name, known, f"{kind}s")
         if self.setup_not_run:
             self.warn(
                 f"The {kind} '{name}' isn't in tools/. It may come from {SETUP_FILE}.", file, setting,
@@ -354,7 +354,7 @@ class _Checker:
         if name not in self.context and name not in self.broken:
             self.error(
                 f"There is no context file called '{name}'.", file, setting,
-                _suggest(name, self.context, "context files"),
+                suggest(name, self.context, "context files"),
             )
 
     def check_context(self, file: str, config: AgentConfig) -> None:
@@ -444,12 +444,6 @@ def _setting_names(kind: type[BaseModel]) -> set[str]:
         if isinstance(field.validation_alias, AliasChoices):
             names.update(str(choice) for choice in field.validation_alias.choices)
     return names
-
-
-def _suggest(name: str, known: Iterable[str], what: str) -> str:
-    known = list(known)
-    match = closest(name, known)
-    return f"Did you mean '{match}'?" if match else f"The {what} here are: {listed(known)}."
 
 
 def _all_before(dag: WorkflowDAG, step: str) -> set[str]:
