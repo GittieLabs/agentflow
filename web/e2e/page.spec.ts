@@ -34,7 +34,7 @@ test("start a workflow, watch it and read the answer", async ({ page }) => {
   await expect(graphStep(page, /draft/)).toContainText("Running");
   await expect(graphStep(page, /edit/)).toContainText("Waiting");
   await expect(answer(page)).toContainText("Final article.");
-  await expect(answer(page)).toContainText("<b>Not bold</b> ![](http://evil.example/x.png)");
+  await expect(answer(page)).toContainText("<b>Not bold</b> [Image not shown]");
   await expect(graphStep(page, /edit/)).toContainText("Done");
   await graphStep(page, /draft/).click();
   const detail = page.getByRole("region", { name: "draft" });

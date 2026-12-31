@@ -3,6 +3,7 @@ import { asApiError, call, runPath, type Draft, type Project, type Step } from "
 import { Approvals } from "./Approvals";
 import { Graph, stepState } from "./Graph";
 import { useNow, useRun } from "./live";
+import { Markdown } from "./Markdown";
 import { StepDetail } from "./StepDetail";
 import { duration, STATUS_WORDS } from "./text";
 
@@ -91,7 +92,7 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
         <Graph steps={steps} shown={shown} selected={step?.id} onSelect={setPicked} />
       )}
       {run.answer && (
-        <section aria-label="Answer" className="answer"><h3>Answer</h3><pre className="prose">{run.answer}</pre></section>
+        <section aria-label="Answer" className="answer"><h3>Answer</h3><Markdown text={run.answer} original /></section>
       )}
       <div className="steps">
         <ol aria-label="Steps">

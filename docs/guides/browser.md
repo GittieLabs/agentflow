@@ -47,6 +47,10 @@ shows them, with how to correct them, instead of the button.
 While it runs, each step shows whether it's waiting, running or done. Select a step to see its input, what
 the model said, the tools it used, and its output. Closing the page doesn't stop the run.
 
+Answers and outputs are shown with their Markdown formatting. **Show original** under an answer shows the text
+as the model wrote it. Images aren't loaded, because a model could use an image's address to send private
+information to another website. Links show which website they go to.
+
 - **Stop** ends a run. A tool that is already running may still finish.
 - **Run again** fills in the form with the same message, so you can change it first.
 - Up to 10 runs can be going at once.

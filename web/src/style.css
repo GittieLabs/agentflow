@@ -107,6 +107,7 @@ main > .notice { margin-bottom: 1rem; }
 .run > header button { flex: none; }
 .run > header p { display: flex; flex-wrap: wrap; gap: 0 1.25rem; font-variant-numeric: tabular-nums; }
 .asked { font-size: 1.125rem; max-width: 72ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.answer button { justify-self: start; }
 .answer { padding: 1.25rem; background: var(--plate); border-radius: 4px; display: grid; gap: 0.5rem; }
 
 .approvals { display: grid; gap: 1rem; }
@@ -149,10 +150,29 @@ button.step { pointer-events: all; } /* React Flow turns this off for steps that
 .detail { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); }
 .detail header p { color: var(--soft); }
 .detail summary { cursor: pointer; font-weight: 700; }
-.detail details > pre { margin-top: 0.4rem; }
+.detail details > pre, .detail details > .markdown { margin-top: 0.5rem; }
 .activity { display: grid; gap: 0.5rem; justify-items: start; }
 .activity ol { display: grid; gap: 0.75rem; width: 100%; grid-template-columns: minmax(0, 1fr); }
-.said { max-width: 72ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.markdown { max-width: 72ch; overflow-wrap: anywhere; display: grid; gap: 0.75rem; grid-template-columns: minmax(0, 1fr); }
+.markdown p { white-space: pre-line; } /* Keeps line breaks that Markdown would join */
+.markdown h4 { font-size: 1.125rem; margin-top: 0.5rem; }
+.markdown h4.first { font-size: 1.375rem; line-height: 1.2; }
+.markdown h5 { font-size: 1rem; color: inherit; }
+.markdown h6 { font-size: 1rem; font-weight: 600; margin: 0; }
+.markdown > :first-child { margin-top: 0; }
+.markdown ul { list-style: disc; padding-left: 1.4rem; }
+.markdown ol { list-style: decimal; padding-left: 1.6rem; display: block; }
+.markdown li + li { margin-top: 0.25rem; }
+.markdown li:has(> input) { list-style: none; }
+.markdown li > input { width: auto; }
+.markdown a { color: var(--run); }
+.markdown blockquote { margin: 0; padding-left: 1rem; border-left: 4px solid var(--edge); }
+.markdown pre { padding: 0.75rem; border: 1px solid var(--edge); border-radius: 4px; }
+.markdown hr { width: 100%; border: 0; border-top: 1px solid var(--edge); }
+.markdown .table { overflow-x: auto; }
+.markdown table { border-collapse: collapse; }
+.markdown th, .markdown td { text-align: left; vertical-align: top; padding: 0.35rem 0.75rem; border: 1px solid var(--edge); }
 .tool { padding: 0.6rem 0.9rem; background: var(--plate); border-radius: 4px; }
 .tool summary { font-weight: 400; overflow-wrap: anywhere; }
 .tool .preview { color: var(--soft); }

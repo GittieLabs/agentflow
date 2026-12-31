@@ -1,5 +1,6 @@
 import { memo, useState } from "react";
 import type { Step, StepRecord } from "./api";
+import { Markdown } from "./Markdown";
 import type { Item, Round, ToolItem } from "./run";
 import { asText, duration } from "./text";
 
@@ -15,7 +16,7 @@ interface Props {
 
 export function StepDetail({ step, record, rounds, words, labels }: Props) {
   const [shown, setShown] = useState(AT_FIRST);
-  const all = rounds.flatMap(rowsOf);
+  const all = rounds.flatMap((round, index) => rowsOf(round, index, step.repeats ? round.output : record?.output));
   const items = all.slice(-shown);
   const tokens = Object.values(record?.tokens ?? {}).reduce((sum, count) => sum + count, 0);
   return (
@@ -62,10 +63,15 @@ interface Row {
 }
 
 /** What to show for one repetition: its input, what it did, and its output. */
-function rowsOf(round: Round, index: number): Row[] {
+function rowsOf(round: Round, index: number, output?: string): Row[] {
+  let items = round.items;
+  const last = items.at(-1);
+  if (last?.kind === "said" && output && last.text.trim() === output.trim()) { // Shown as the output
+    items = [...items.slice(0, -1), ...(last.thinking ? [{ ...last, text: "" }] : [])];
+  }
   return [
     ...(round.input ? [{ key: `${index} in`, index, text: { title: "Input", text: round.input } }] : []),
-    ...round.items.map((item) => ({ key: String(item.seq), index, item })),
+    ...items.map((item) => ({ key: String(item.seq), index, item })),
     ...(round.output ? [{ key: `${index} out`, index, text: { title: "Output", text: round.output } }] : []),
   ];
 }
@@ -76,7 +82,7 @@ const Activity = memo(function Activity({ item, label }: { item: Item; label: st
   return (
     <>
       {item.thinking && <Text title="Thinking" text={item.thinking} />}
-      {item.text && <p className="said">{item.text}</p>}
+      {item.text && <Markdown text={item.text} />}
     </>
   );
 });
@@ -114,7 +120,7 @@ export function Text({ title, text, open = false }: { title: string; text: strin
   return (
     <details open={open}>
       <summary>{title}</summary>
-      <pre className="prose">{text}</pre>
+      <Markdown text={text} />
     </details>
   );
 }

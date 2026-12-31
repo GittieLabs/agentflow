@@ -35,7 +35,7 @@ async function watch(run = {}, approvals: object[] = [], mine = true) {
   send("state", { run: { ...RUN, ...run }, approvals, mine });
 }
 const send = (type: string, data: unknown) => act(() => FakeEventSource.open[0]!.send(type, data));
-const ended = { status: "completed", finished_at: new Date().toISOString(), answer: "The answer" };
+const ended = { status: "completed", finished_at: new Date().toISOString(), answer: "The **answer**" };
 
 test("a running run", async () => {
   await watch();
@@ -60,6 +60,7 @@ test("a run started in a terminal can't be stopped here", async () => {
 test("a finished run can be run again, after looking at the form", async () => {
   await watch(ended);
   expect((await screen.findByRole("region", { name: "Answer" })).textContent).toContain("The answer");
+  expect(document.querySelector(".answer strong")!.textContent).toBe("answer");
   expect(FakeEventSource.open).toHaveLength(0); // Nothing more will come
   expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Run again" }));
@@ -70,7 +71,7 @@ test("a finished run can be run again, after looking at the form", async () => {
 });
 
 test("text from a model is never treated as HTML", async () => {
-  const text = '<img src=x onerror="alert(1)"> **bold**';
+  const text = '<img src=x onerror="alert(1)">';
   await watch({ ...ended, answer: text });
   expect((await screen.findByRole("region", { name: "Answer" })).textContent).toContain(text);
   expect(document.querySelector("img[src=x]")).toBeNull();
@@ -114,6 +115,17 @@ test("each item of a repeated step", async () => {
   const order = ["Item 1", "given 0;", "made 0;", "Item 2", "given 1;", "made 1;"].map((text) => detail.indexOf(text));
   expect(order).toEqual([...order].sort((a, b) => a - b));
   expect(order).not.toContain(-1);
+});
+
+test("a step's last reply isn't shown again above its output", async () => {
+  await watch({ steps: { check: progress("completed", { output: "The end" }) } });
+  await userEvent.click(within(await screen.findByRole("list", { name: "Steps" })).getByRole("button", { name: /check/ }));
+  send("events", ["Looking", "The end"].map((text, index) => ({
+    seq: index + 1, time: "", type: "llm_call_completed", data: { node: "check", text, thinking: `thought ${index}` },
+  })));
+  const detail = screen.getByRole("region", { name: "check" }).textContent!;
+  expect(detail.split("The end")).toHaveLength(2);
+  for (const text of ["Looking", "thought 0", "thought 1"]) expect(detail).toContain(text);
 });
 
 test("only the latest activity is shown at first", async () => {

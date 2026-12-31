@@ -18,7 +18,9 @@
     "@fontsource-variable/overpass-mono": "^6.0.2",
     "@xyflow/react": "^13.1.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
