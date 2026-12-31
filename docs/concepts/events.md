@@ -63,6 +63,21 @@ AgentFlow defines these event type constants:
 | `MEMORY_STORED` | `"memory_stored"` | A memory entry is stored |
 | `ERROR` | `"error"` | An error occurs during execution |
 
+`agentflow.events.ALL_EVENTS` lists every type, for a handler that wants all of them.
+
+Some of what events contain:
+
+| Event | Data |
+|-------|------|
+| `NODE_STARTED` | `node`, `input`, and `total` for a `foreach` step |
+| `NODE_COMPLETED` | `node`, `agent`, and `error`, which is `True` if the step failed |
+| `FOREACH_ITERATION` | `node`, `index`, `total`, `input`, `output` |
+| `LLM_CALL_COMPLETED` | `agent`, `node`, `model`, `usage`, `text`, `thinking`, `elapsed_ms` |
+| `TOOL_CALLED`, `TOOL_RESULT`, `TOOL_APPROVAL` | the tool call, and its `agent`, `node` and `session_id` |
+
+Events include prompts, replies and tool results. Consider that before logging them or sending them
+elsewhere.
+
 Import constants directly:
 
 ```python
@@ -91,7 +106,7 @@ No inheritance required -- just implement the method.
 
 ### LoggingEventHandler
 
-Logs all events at INFO level using Python's standard logging:
+Logs events, with all their data, at INFO level using Python's standard logging:
 
 ```python
 from agentflow.events import LoggingEventHandler

@@ -35,6 +35,24 @@ tools.add_tool(
 )
 ```
 
+### Using `@tool`
+
+`@tool` works out the description and input schema from a function's docstring and type hints, and checks
+inputs before the function runs:
+
+```python
+from typing import Annotated
+
+from agentflow import tool
+
+@tool
+def web_search(query: Annotated[str, "Search query"]) -> str:
+    """Search the web for information."""
+    return f"Results for: {query}"
+```
+
+In a [project](../guides/projects.md), decorated functions in `tools/` are registered for you.
+
 ### Registering Dispatchers
 
 For groups of tools served by the same backend, register a dispatcher:
@@ -203,3 +221,5 @@ Tool calls emit events through the `EventBus`:
 | `TOOL_APPROVAL` | Tool name, input, whether it was approved, and the reason |
 | `TOOL_CALLED` | Call ID, tool name and input. Not sent for refused calls |
 | `TOOL_RESULT` | Call ID, tool name, result content, error status |
+
+Each also has the `agent`, `node` and `session_id` it belongs to.

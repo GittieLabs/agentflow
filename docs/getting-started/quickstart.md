@@ -1,5 +1,10 @@
 # Quick Start
 
+!!! tip "The shortest way to start"
+
+    `agentflow init my-project` creates a working project that you run from the command line, without
+    writing any setup code. See [Projects and the Command Line](../guides/projects.md).
+
 This tutorial walks you through creating your first agent, defining a workflow, setting up routing, and executing everything with AgentFlow.
 
 ## Prerequisites
@@ -199,6 +204,7 @@ asyncio.run(main())
 
 ## Next Steps
 
+- Run a folder of agents [from the command line](../guides/projects.md)
 - Learn about [context file formats](../concepts/context-files.md) in depth
 - Set up [multiple LLM providers](../concepts/providers.md)
 - Build a [multi-agent pipeline](../guides/multi-agent-pipeline.md)
