@@ -55,7 +55,7 @@ def test_new_project_is_correct_and_runs(capsys, monkeypatch):
     assert capsys.readouterr().out == "An article\n"
     assert used == ["3"]
     for name in files_in("."):
-        assert "the-secret-key" not in Path(name).read_text()
+        assert b"the-secret-key" not in Path(name).read_bytes()  # Some are compiled Python
 
 
 def test_files_that_keep_secrets_and_history_out_of_git():
