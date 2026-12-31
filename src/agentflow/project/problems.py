@@ -1,0 +1,46 @@
+"""Mistakes in a project, described for the person who has to fix them."""
+from __future__ import annotations
+
+import difflib
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Literal
+
+
+@dataclass(frozen=True)
+class Problem:
+    """One mistake, in words that don't need Python knowledge to act on."""
+
+    severity: Literal["error", "warning"]
+    message: str
+    file: str | None = None  # Relative to the project folder
+    setting: str | None = None
+    fix: str | None = None
+
+    def __str__(self) -> str:
+        where = f"{self.file}: " if self.file else ""
+        fix = f" {self.fix}" if self.fix else ""
+        return f"{where}{self.message}{fix}"
+
+
+class ProjectError(Exception):
+    """A project can't be run. ``problems`` says why."""
+
+    def __init__(self, problems: list[Problem]) -> None:
+        super().__init__("\n".join(str(problem) for problem in problems))
+        self.problems = problems
+
+
+def closest(name: str, known: Iterable[str]) -> str | None:
+    """Return the known name this one is probably a misspelling of."""
+    def plain(text: str) -> str:
+        return text.replace("_", "").replace("-", "").lower()
+
+    by_plain = {plain(option): option for option in known}
+    match = difflib.get_close_matches(plain(name), by_plain, n=1, cutoff=0.8)
+    return by_plain[match[0]] if match else None
+
+
+def listed(names: Iterable[str]) -> str:
+    """Join names for a message."""
+    return ", ".join(sorted(names)) or "none"
