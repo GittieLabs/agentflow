@@ -1,6 +1,7 @@
 """Run limits and the final answer they lead to."""
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import pytest
@@ -10,6 +11,7 @@ from agentflow.agent import runtime
 from agentflow.agent.runtime import AgentExecutor
 from agentflow.config.schemas import AgentConfig
 from agentflow.events import LOOP_LIMIT_REACHED, EventBus
+from agentflow.providers.mock import MockLLMProvider
 from agentflow.tools.registry import ToolRegistry
 from agentflow.types import AgentResponse, Message, Role, ToolCall, ToolResult
 
@@ -174,3 +176,31 @@ async def test_unusable_usage_also_warns(caplog):
     with caplog.at_level(logging.WARNING, logger="agentflow.agent"):
         await _run(LLM(usage={"input_tokens": None, "tokens": 9}), max_total_tokens=5, max_tool_rounds=2)
     assert "max_total_tokens has no effect" in caplog.text
+
+
+# ── Waiting for approval ─────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+@pytest.mark.parametrize("slow, stopped", [("approval", False), ("tool", True)])
+async def test_only_waiting_for_approval_is_left_out_of_max_seconds(slow, stopped, parallel):
+    async def lookup():
+        await asyncio.sleep(0.3 if slow == "tool" else 0)
+        return "found"
+
+    async def approve(request):
+        await asyncio.sleep(0.3 if slow == "approval" else 0)
+        return True
+
+    tools = ToolRegistry()
+    tools.add_tool("lookup", lookup)
+    call = ToolCall(id="c", name="lookup", input={})
+    llm = MockLLMProvider([
+        AgentResponse(text="", tool_calls=[call], stop_reason="tool_use"),
+        AgentResponse(text="done"),
+    ])
+    config = AgentConfig(
+        name="a", max_seconds=0.2, require_approval=["lookup"], parallel_tool_calls=parallel
+    )
+    output = await AgentExecutor(config, "s", llm, tools, approve_tool=approve).run("go")
+    assert (output.metadata["stop_reason"] == "max_seconds") is stopped

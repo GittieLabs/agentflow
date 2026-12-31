@@ -1,0 +1,466 @@
+"""Finding a project's mistakes before it runs.
+
+``ConfigLoader`` stops at the first unreadable file, ignores settings it doesn't
+know, and keeps the last of two agents with one name. Existing applications may
+rely on that, so projects are checked here instead.
+"""
+from __future__ import annotations
+
+import os
+from collections.abc import Collection, Iterable, Mapping
+from pathlib import Path
+from typing import Any, TypeVar
+
+from pydantic import AliasChoices, BaseModel, ValidationError
+
+from agentflow.agent.prompt import PromptTemplate
+from agentflow.config.parser import parse_prompt_file
+from agentflow.config.schemas import AgentConfig, ContextProfile, WorkflowConfig, WorkflowNode
+from agentflow.project.models import choose_model, key_problem, package_problem
+from agentflow.project.problems import Problem, closest, listed, suggest
+from agentflow.project.python_files import SETUP_FILE, PythonFiles
+from agentflow.project.settings import (
+    SETTINGS_FILE,
+    ProjectSettings,
+    unreadable,
+    value_problem,
+)
+from agentflow.router.rules import RuleConditionError, RuleEvaluator
+from agentflow.workflow.dag import WorkflowDAG
+from agentflow.workflow.node import is_plain_text
+
+Config = TypeVar("Config", bound=BaseModel)
+
+ALWAYS_FILLED_IN = frozenset({"date"})
+LOOP_NAMES = frozenset({"loop_item", "loop_index", "loop_total", "loop_prior_results"})
+_LOOP_STEPS = ("__loop__", "__loop_accumulator__")
+
+
+def check_project(
+    folder: Path,
+    settings: ProjectSettings | None,
+    python: PythonFiles,
+    env: Mapping[str, str],
+    *,
+    running: bool,
+    extra_tools: Collection[str] | None,
+    extra_handlers: Collection[str] | None,
+    variables: Collection[str] = (),
+) -> list[Problem]:
+    """Return a project's problems, errors first.
+
+    Args:
+        running: Whether a run is about to start. A missing key is then an error.
+        extra_tools: Tools added by ``project.py``, or None if it wasn't run.
+        extra_handlers: The same for handlers.
+        variables: Names given with ``--var``.
+    """
+    checker = _Checker(folder, settings or ProjectSettings(name=""), python)
+    checker.setup_not_run = python.setup is not None and extra_tools is None
+    checker.tools |= set(extra_tools or ())
+    checker.handlers |= set(extra_handlers or ())
+    checker.filled_in = ALWAYS_FILLED_IN | set(variables)
+    checker.check(settings, env, running)
+    return sorted(checker.problems, key=lambda problem: problem.severity != "error")
+
+
+class _Checker:
+    def __init__(self, folder: Path, settings: ProjectSettings, python: PythonFiles) -> None:
+        self.folder = folder
+        self.root = folder / settings.context
+        self.settings = settings
+        self.problems = list(python.problems)
+        self.tools = set(python.tools)
+        self.handlers = set(python.handlers)
+        self.setup_not_run = False
+        self.filled_in: Collection[str] = ALWAYS_FILLED_IN
+        self.agents: dict[str, tuple[str, AgentConfig, str]] = {}  # name: file, config, prompt
+        self.broken: set[str] = set()  # Agents and context files that exist but have errors
+        self.context: dict[str, str] = {}  # Text by the name agents use for it
+        self.profiles: dict[str, ContextProfile] = {}
+
+    def check(self, settings: ProjectSettings | None, env: Mapping[str, str], running: bool) -> None:
+        if not self.root.is_dir():
+            self.error(
+                f"There is no folder called '{self.settings.context}'.", SETTINGS_FILE, "context",
+                "Create it, or set context to the folder holding agents/ and workflows/.",
+            )
+            return
+        self.read_context()
+        self.read_agents()
+        repeated = self.check_workflows()
+        for file, config, prompt in self.agents.values():
+            self.check_tools(file, config)
+            self.check_context(file, config)
+            self.check_prompt(file, config, prompt, repeated)
+        self.report_unused()
+        if settings is not None:
+            self.check_models(settings, env, running)
+
+    # ── Reporting ────────────────────────────────────────────────────────────
+
+    def error(self, message: str, file: str | None, setting: str | None, fix: str) -> None:
+        self.problems.append(Problem("error", message, file, setting, fix))
+
+    def warn(self, message: str, file: str | None, setting: str | None, fix: str) -> None:
+        self.problems.append(Problem("warning", message, file, setting, fix))
+
+    def show(self, path: Path) -> str:
+        return Path(os.path.relpath(path, self.folder)).as_posix()
+
+    # ── Reading files ────────────────────────────────────────────────────────
+
+    def read(self, path: Path) -> tuple[dict[str, Any], str] | None:
+        try:
+            return parse_prompt_file(path)
+        except Exception as exc:  # Whatever is wrong, the other files still matter
+            self.error(unreadable(exc)[0], self.show(path), None, unreadable(exc)[1])
+            return None
+
+    def parse(self, path: Path, meta: dict[str, Any], kind: type[Config]) -> Config | None:
+        file = self.show(path)
+        self.check_names(meta, kind, file)
+        try:
+            return kind(**{str(key): value for key, value in meta.items()})
+        except ValidationError as exc:
+            for detail in exc.errors():
+                message, fix = value_problem(detail)
+                self.error(message, file, ".".join(str(part) for part in detail["loc"]), fix)
+            return None
+
+    def check_names(
+        self, meta: dict[str, Any], kind: type[BaseModel], file: str, inside: str = ""
+    ) -> None:
+        """Report settings that would be silently ignored."""
+        known = _setting_names(kind)
+        for name in map(str, meta):
+            if name in known:
+                continue
+            match = closest(name, known)
+            if match:
+                self.error(
+                    f"'{name}' isn't a setting, so it would be ignored.", file, inside + name,
+                    f"Did you mean '{match}'?",
+                )
+            else:
+                self.warn(
+                    f"'{name}' isn't a setting AgentFlow uses.", file, inside + name,
+                    f"Remove it, or ignore this if it's a note. Settings are: {listed(known)}.",
+                )
+
+    def read_context(self) -> None:
+        folders = [path for path in sorted(self.root.iterdir()) if path.is_dir()]
+        for folder in folders:
+            if folder.name == "workflows" or folder.name.startswith("."):
+                continue
+            for path in sorted(folder.glob("*.context.md")):
+                name = path.name if folder.name == "agents" else f"{folder.name}/{path.name}"
+                found = self.read(path)
+                if found is None:
+                    self.broken.add(name)
+                    continue
+                meta, self.context[name] = found
+                if meta.get("type") == "profile":
+                    profile = self.parse(path, meta, ContextProfile)
+                    if profile:
+                        self.profiles[name] = profile
+                        self.check_profile(self.show(path), profile)
+        for name, profile in self.profiles.items():
+            file = self.show(self.context_path(name))
+            for conditional in profile.conditional_includes:
+                for included in conditional.include_list():
+                    self.check_context_name(included, file, "conditionalIncludes")
+            for included in profile.includes:
+                self.check_context_name(included, file, "includes")
+
+    def context_path(self, name: str) -> Path:
+        return self.root / name if "/" in name else self.root / "agents" / name
+
+    def read_agents(self) -> None:
+        for path in sorted((self.root / "agents").glob("*.prompt.md")):
+            file = self.show(path)
+            found = self.read(path)
+            config = self.parse(path, found[0], AgentConfig) if found else None
+            if found is None or config is None:
+                self.broken.add(path.name.removesuffix(".prompt.md"))
+                self.broken.add(str(found[0].get("name")) if found else "")
+                continue
+            if config.name in self.agents:
+                self.error(
+                    f"The agent '{config.name}' is also defined in {self.agents[config.name][0]}.",
+                    file, "name", "Rename one of them.",
+                )
+                continue
+            self.agents[config.name] = (file, config, found[1])
+
+    # ── Workflows ────────────────────────────────────────────────────────────
+
+    def check_workflows(self) -> set[str]:
+        """Check every workflow, and return the agents used in repeated steps."""
+        files: dict[str, str] = {}
+        repeated: set[str] = set()
+        for path in sorted((self.root / "workflows").glob("*.workflow.md")):
+            file = self.show(path)
+            found = self.read(path)
+            if found is None:
+                continue
+            nodes = found[0].get("nodes")
+            for node in nodes if isinstance(nodes, list) else []:
+                if isinstance(node, dict):
+                    self.check_names(node, WorkflowNode, file, f"nodes.{node.get('id', '?')}.")
+            config = self.parse(path, found[0], WorkflowConfig)
+            if config is None:
+                continue
+            if config.name in files:
+                self.error(
+                    f"The workflow '{config.name}' is also defined in {files[config.name]}.",
+                    file, "name", "Rename one of them.",
+                )
+            files.setdefault(config.name, file)
+            repeated |= {node.agent for node in config.nodes if node.foreach and node.agent}
+            self.check_steps(file, config)
+        return repeated
+
+    def check_steps(self, file: str, config: WorkflowConfig) -> None:
+        if not config.nodes:
+            self.error("This workflow has no steps.", file, "nodes", "Add at least one step.")
+            return
+        steps = {node.id for node in config.nodes}
+        graph_is_sound = True
+        seen: set[str] = set()
+        for node in config.nodes:
+            if node.id in seen:
+                graph_is_sound = False
+                self.error(
+                    f"Two steps are called '{node.id}'.", file, f"nodes.{node.id}.id",
+                    "Rename one of them.",
+                )
+            seen.add(node.id)
+            if node.agent and node.agent not in self.agents and node.agent not in self.broken:
+                self.error(
+                    f"There is no agent called '{node.agent}'.", file, f"nodes.{node.id}.agent",
+                    suggest(node.agent, self.agents, "agents"),
+                )
+            if node.handler and node.handler not in self.handlers:
+                self.missing_code(
+                    "handler", node.handler, self.handlers, file, f"nodes.{node.id}.handler"
+                )
+            for following in node.next_nodes():
+                if following not in steps:
+                    graph_is_sound = False
+                    self.error(
+                        f"There is no step called '{following}'.", file, f"nodes.{node.id}.next",
+                        suggest(following, steps, "steps"),
+                    )
+        if not graph_is_sound:
+            return
+
+        dag = WorkflowDAG(config)
+        try:
+            dag.topological_order()
+        except ValueError:
+            self.error(
+                "These steps lead back to each other, so the workflow would never finish.",
+                file, "nodes", "Remove one of the 'next' settings.",
+            )
+            return
+        for node in config.nodes:
+            self.check_inputs(file, node, dag)
+
+    def check_inputs(self, file: str, node: WorkflowNode, dag: WorkflowDAG) -> None:
+        earlier = _all_before(dag, node.id)
+        if node.foreach:
+            self.check_reference(file, f"nodes.{node.id}.foreach", node.foreach, node, dag, earlier)
+        for name, reference in node.inputs.items():
+            if not is_plain_text(reference):
+                setting = f"nodes.{node.id}.inputs.{name}"
+                self.check_reference(file, setting, reference, node, dag, earlier)
+        if node.agent and not node.inputs and not node.foreach and earlier:
+            self.warn(
+                f"The step '{node.id}' would be given an empty message.", file,
+                f"nodes.{node.id}.inputs",
+                f"Say what it should receive, such as inputs: {{message: {sorted(earlier)[0]}.text}}.",
+            )
+
+    def check_reference(
+        self, file: str, setting: str, reference: str, node: WorkflowNode, dag: WorkflowDAG,
+        earlier: set[str],
+    ) -> None:
+        step = reference.split(".")[0]
+        if step in _LOOP_STEPS:
+            if not node.foreach or setting.endswith(".foreach"):
+                self.error(
+                    f"'{step}' only exists in a repeated step.", file, setting,
+                    "Add foreach to this step, or use another step's output.",
+                )
+        elif step == "__initial__":
+            if earlier:
+                self.error(
+                    "Only a workflow's first steps can use '__initial__'.", file, setting,
+                    "Use an earlier step's output.",
+                )
+        elif step not in dag.nodes:
+            self.error(
+                f"There is no step called '{step}'.", file, setting,
+                suggest(step, dag.nodes, "steps"),
+            )
+        elif step not in earlier:
+            self.error(
+                f"The step '{step}' may not have finished before '{node.id}' starts.", file, setting,
+                f"Connect them by adding '{node.id}' to a 'next' setting that follows from '{step}'.",
+            )
+
+    # ── Agents ───────────────────────────────────────────────────────────────
+
+    def missing_code(
+        self, kind: str, name: str, known: Iterable[str], file: str, setting: str
+    ) -> None:
+        fix = suggest(name, known, f"{kind}s")
+        if self.setup_not_run:
+            self.warn(
+                f"The {kind} '{name}' isn't in tools/. It may come from {SETUP_FILE}.", file, setting,
+                f"{fix} To check {SETUP_FILE} too, add --setup.",
+            )
+        else:
+            self.error(f"There is no {kind} called '{name}'.", file, setting, fix)
+
+    def check_tools(self, file: str, config: AgentConfig) -> None:
+        for name in config.tools:
+            if name not in self.tools:
+                self.missing_code("tool", name, self.tools, file, "tools")
+        for name in config.require_approval:
+            if name in config.tools:
+                continue  # Already checked above
+            if name in self.tools:
+                self.error(
+                    f"'{name}' needs approval, but this agent doesn't use it.", file,
+                    "require_approval", "Add it to tools, or remove it here.",
+                )
+            else:
+                self.missing_code("tool", name, self.tools, file, "require_approval")
+        if config.tool_definitions:
+            self.warn(
+                "tool_definitions isn't used. Tools are described by their Python functions.", file,
+                "tool_definitions", "Remove it.",
+            )
+
+    def check_context_name(self, name: str, file: str, setting: str) -> None:
+        if name not in self.context and name not in self.broken:
+            self.error(
+                f"There is no context file called '{name}'.", file, setting,
+                suggest(name, self.context, "context files"),
+            )
+
+    def check_context(self, file: str, config: AgentConfig) -> None:
+        for name in config.context_files:
+            self.check_context_name(name, file, "context_files")
+
+    def check_profile(self, file: str, profile: ContextProfile) -> None:
+        for conditional in profile.conditional_includes:
+            try:
+                _check_condition(conditional.condition.strip())
+            except RuleConditionError:
+                self.error(
+                    f"This condition can't be understood: {conditional.condition}", file,
+                    "conditionalIncludes", "Write it like: 'word' in message",
+                )
+
+    def check_prompt(
+        self, file: str, config: AgentConfig, prompt: str, repeated: Collection[str]
+    ) -> None:
+        texts = [prompt]
+        waiting, included = list(config.context_files), set()
+        while waiting:
+            name = waiting.pop()
+            if name in included:
+                continue
+            included.add(name)
+            texts.append(self.context.get(name, ""))
+            if profile := self.profiles.get(name):
+                waiting += profile.includes
+                waiting += [n for c in profile.conditional_includes for n in c.include_list()]
+        used = {name for text in texts for name in PromptTemplate(text).variables()}
+        unfilled = used - set(self.filled_in)
+        if config.name in repeated:
+            unfilled -= LOOP_NAMES
+        for name in sorted(unfilled):
+            fix = (
+                "It only works in a step with foreach."
+                if name in LOOP_NAMES else f"Give it a value when you run, with --var {name}=..."
+            )
+            self.warn(
+                f"Nothing fills in {{{{{name}}}}}, so the model would see it as written.",
+                file, None, fix,
+            )
+
+    # ── The rest ─────────────────────────────────────────────────────────────
+
+    def report_unused(self) -> None:
+        unused = [
+            *self.root.glob("router.prompt.md"),
+            *self.root.glob("domains/*.domain.md"),
+            *self.root.glob("agents/*.memory.md"),
+        ]
+        for path in sorted(unused):
+            self.warn(
+                "This file isn't used when running a project.", self.show(path), None,
+                "You can leave it if another application reads it.",
+            )
+
+    def check_models(
+        self, settings: ProjectSettings, env: Mapping[str, str], running: bool
+    ) -> None:
+        providers: set[str] = set()
+        for file, config, _ in self.agents.values():
+            chosen = choose_model(config, settings)
+            if isinstance(chosen, Problem):
+                self.error(chosen.message, file, chosen.setting, chosen.fix or "")
+            else:
+                providers.add(chosen[0])
+        packages, keys = {}, {}
+        for name in sorted(providers):
+            if problem := package_problem(name, settings):
+                packages[problem.fix] = problem
+            if problem := key_problem(name, settings, env):
+                keys[problem.setting] = problem
+        self.problems += packages.values()
+        for problem in keys.values():
+            report = self.error if running else self.warn
+            report(problem.message, None, problem.setting, problem.fix or "")
+
+
+def _check_condition(condition: str) -> None:
+    """Raise RuleConditionError if any part of a condition can't be understood.
+
+    Evaluating it isn't enough, because that stops as soon as the result is known.
+    """
+    rules = RuleEvaluator()
+    for separator in (" or ", " and "):  # In the order eval_expr looks for them
+        parts = rules._split_compound(condition, separator)
+        if len(parts) > 1:
+            break
+    for part in parts:
+        rules._eval_atomic(part.strip(), {})
+
+
+def _setting_names(kind: type[BaseModel]) -> set[str]:
+    names = set()
+    for name, field in kind.model_fields.items():
+        names.add(name)
+        if field.alias:
+            names.add(field.alias)
+        if isinstance(field.validation_alias, AliasChoices):
+            names.update(str(choice) for choice in field.validation_alias.choices)
+    return names
+
+
+def _all_before(dag: WorkflowDAG, step: str) -> set[str]:
+    """Return every step that has always finished before this one starts."""
+    before: set[str] = set()
+    waiting = list(dag.predecessors(step))
+    while waiting:
+        found = waiting.pop()
+        if found not in before:
+            before.add(found)
+            waiting += dag.predecessors(found)
+    return before

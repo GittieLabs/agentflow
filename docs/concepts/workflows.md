@@ -197,7 +197,7 @@ for example: *"You receive two labeled sections: [analysis] and [summary]..."*
 ### Pattern 3 — No inputs defined
 
 The node receives the workflow's initial message.  Use this only for the
-**first node** in a pipeline.  Non-entry nodes with no `inputs` defined will
+**first nodes** in a pipeline.  If there are several, each one receives it.  Non-entry nodes with no `inputs` defined will
 receive an empty message.
 
 ```yaml
@@ -208,7 +208,7 @@ receive an empty message.
 
 ### Reference syntax
 
-All input values use dot notation to reference prior node outputs:
+Input values use dot notation to reference prior node outputs:
 
 ```yaml
 inputs:
@@ -226,6 +226,15 @@ predecessor.  The executor passes all completed outputs to each node, so you
 can reference a grandparent or sibling node directly.  That said, always add
 the corresponding DAG edge (`next:` entry) so the execution order is
 guaranteed.
+
+An input can also be plain text, such as
+`task: "Compare these. Then summarize."`, which reaches the agent unchanged.
+
+> **Important:** a single word with a full stop inside it, such as
+> `report.pdf` or `https://example.com`, is still read as a reference and
+> reaches the agent blank. So is text with `.text` or `.artifacts` straight
+> after its first word or words. `agentflow check` reports both. Before
+> 0.14.0, any text containing a full stop reached the agent blank.
 
 ## Code Handler Nodes
 

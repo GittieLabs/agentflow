@@ -21,6 +21,7 @@ AgentFlow is a framework-agnostic toolkit for building multi-agent workflows usi
 - **Foreach iteration** -- Run any node (agent or handler) once per item in a list artifact
 - **Session management** -- Scratchpads, multi-user history, and artifact storage
 - **Memory system** -- File-based and vector search (embedding-agnostic)
+- **Projects** -- Check and run a folder of agents with the `agentflow` command, with approvals and run history
 - **Tool registry** -- Local and HTTP tool dispatchers with structured `raw_result` in events
 - **Event-driven observability** -- EventBus with Langfuse telemetry (session, trace context, resource attributes)
 
@@ -38,7 +39,21 @@ pip install "gittielabs-agentflow[openai]"       # OpenAI / compatible
 pip install "gittielabs-agentflow[all]"
 ```
 
-## Quick Start
+## Start a Project
+
+```bash
+pip install "gittielabs-agentflow[anthropic]"
+export ANTHROPIC_API_KEY="sk-ant-..."
+
+agentflow init my-project && cd my-project
+agentflow check
+agentflow run article "The history of tea"
+```
+
+Add Python functions to `tools/` with `@tool`, and agents and workflows to `context/`. See the
+[project guide](https://gittielabs.github.io/agentflow/guides/projects/).
+
+## Quick Start: Using the Library
 
 ### 1. Define an agent (`context/agents/researcher.prompt.md`)
 
@@ -163,6 +178,7 @@ See [Context Files](https://gittielabs.github.io/agentflow/concepts/context-file
 
 Full documentation is available at **[gittielabs.github.io/agentflow](https://gittielabs.github.io/agentflow/)**, including:
 
+- [Projects and the command line](https://gittielabs.github.io/agentflow/guides/projects/)
 - [Installation & setup](https://gittielabs.github.io/agentflow/getting-started/installation/)
 - [Context file reference](https://gittielabs.github.io/agentflow/concepts/context-files/)
 - [Provider configuration](https://gittielabs.github.io/agentflow/concepts/providers/)

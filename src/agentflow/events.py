@@ -33,6 +33,28 @@ FOREACH_ITERATION = "foreach_iteration"
 HANDLER_RESULT = "handler_result"
 LOOP_LIMIT_REACHED = "loop_limit_reached"
 
+# For handlers that want everything, since ``EventBus.on`` takes one type
+ALL_EVENTS: tuple[str, ...] = (
+    NODE_STARTED,
+    NODE_COMPLETED,
+    TOOL_CALLED,
+    TOOL_RESULT,
+    TOOL_APPROVAL,
+    ROUTER_DECISION,
+    SESSION_CREATED,
+    WORKFLOW_STARTED,
+    WORKFLOW_COMPLETED,
+    MEMORY_STORED,
+    DOMAIN_ROUTED,
+    ERROR,
+    LLM_CALL_STARTED,
+    LLM_CALL_COMPLETED,
+    FOREACH_ITERATION,
+    HANDLER_RESULT,
+    LOOP_LIMIT_REACHED,
+    "thinking",
+)
+
 
 class EventBus:
     """Pub/sub event system. Observer errors never break execution."""

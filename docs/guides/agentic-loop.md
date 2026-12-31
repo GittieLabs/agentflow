@@ -105,7 +105,7 @@ reason if you gave one, and carries on.
 
 - Creating an executor that sets `require_approval` without `approve_tool` raises `ValueError`.
 - A name in `require_approval` that isn't a registered tool raises `ValueError` when the run starts.
-- `max_seconds` includes time spent waiting for a person.
+- Time spent waiting for a person doesn't count toward `max_seconds`.
 - A pending approval doesn't survive a restart. If your application stops while waiting, start the
   run again.
 

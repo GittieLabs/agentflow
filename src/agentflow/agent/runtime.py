@@ -54,12 +54,16 @@ class _Run:
     node_id: str | None
     session_id: str | None
     started: float = field(default_factory=lambda: _now())
+    waited: float = 0.0  # Seconds spent waiting for approvals
     calls: int = 0
     usage: dict[str, Any] = field(default_factory=dict)  # Last call
     total_usage: dict[str, int] = field(default_factory=lambda: {
         "input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0,
     })
     warned_no_usage: bool = False
+
+    def add_wait(self, seconds: float) -> None:
+        self.waited += seconds
 
 
 def _assistant_message(response: AgentResponse) -> Message:
@@ -168,7 +172,8 @@ class AgentExecutor:
             if response.stop_reason == "tool_use" and response.tool_calls and self._tools:
                 messages.append(assistant)
                 results = await self._runner.run_all(
-                    response.tool_calls, tool_defs, run.calls - 1, node_id, session_id
+                    response.tool_calls, tool_defs, run.calls - 1, node_id, session_id,
+                    on_waited=run.add_wait,
                 )
                 tool_calls_log.extend(
                     {
@@ -205,7 +210,7 @@ class AgentExecutor:
         if max_tokens is not None and sum(run.total_usage.values()) >= max_tokens:
             return "max_total_tokens"
         max_seconds = self._config.max_seconds
-        if max_seconds is not None and _now() - run.started >= max_seconds:
+        if max_seconds is not None and _now() - run.started - run.waited >= max_seconds:
             return "max_seconds"
         return None
 
@@ -300,6 +305,7 @@ class AgentExecutor:
             params=self._config.params or None,
         )
 
+        used = {key: (response.usage or {}).get(key) or 0 for key in _USAGE_KEYS}
         elapsed_ms = int((time.monotonic() - t0) * 1000)
         if self._events:
             await self._events.emit(LLM_CALL_COMPLETED, {
@@ -311,8 +317,11 @@ class AgentExecutor:
                 "stop_reason": response.stop_reason,
                 "input_tokens": response.usage.get("input_tokens", 0) if response.usage else 0,
                 "output_tokens": response.usage.get("output_tokens", 0) if response.usage else 0,
+                "usage": {key: count for key, count in used.items() if count},
                 "elapsed_ms": elapsed_ms,
                 "tool_calls": len(response.tool_calls),
+                "text": response.text,
+                "thinking": response.metadata.get("thinking") or "",
             })
 
         # Emit thinking text as a trace event (Gemini thinking models only).
@@ -337,7 +346,6 @@ class AgentExecutor:
 
         run.calls += 1
         run.usage = response.usage
-        used = {key: (response.usage or {}).get(key) or 0 for key in _USAGE_KEYS}
         for key, count in used.items():
             if count:
                 run.total_usage[key] = run.total_usage.get(key, 0) + count

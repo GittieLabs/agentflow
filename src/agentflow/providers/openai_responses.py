@@ -15,7 +15,7 @@ from typing import Any
 
 from agentflow.providers._openai import TemperatureSupport, parse_arguments
 from agentflow.providers._params import merge_params
-from agentflow.providers._replay import dump_all, make_replay, saved_content
+from agentflow.providers._replay import dump_all, make_replay, saved_content, thinking_metadata
 from agentflow.types import AgentResponse, Message, Role, ToolCall
 
 logger = logging.getLogger("agentflow.providers.openai_responses")
@@ -160,6 +160,7 @@ class OpenAIResponsesProvider:
             raise RuntimeError(f"OpenAI response failed: {detail}")
 
         text_parts: list[str] = []
+        thinking_parts: list[str] = []
         refusals: list[str] = []
         tool_calls: list[ToolCall] = []
         for item in response.output:
@@ -169,6 +170,8 @@ class OpenAIResponsesProvider:
                         text_parts.append(part.text)
                     elif part.type == "refusal":
                         refusals.append(part.refusal)
+            elif item.type == "reasoning":
+                thinking_parts.extend(part.text for part in item.summary or [])
             elif item.type == "function_call":
                 arguments, error = parse_arguments(item.arguments)
                 if item.status == "incomplete":
@@ -197,5 +200,6 @@ class OpenAIResponsesProvider:
             stop_reason=stop_reason,
             usage=usage,
             raw=response,
+            metadata=thinking_metadata("\n\n".join(thinking_parts)),
             replay=make_replay(_PROVIDER, self._model, dump_all(response.output)),
         )

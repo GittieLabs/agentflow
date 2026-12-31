@@ -18,6 +18,8 @@ AgentFlow is a framework-agnostic toolkit for building multi-agent workflows whe
 
 - **Sessions and memory** -- Per-node scratchpads, session history, multi-user support, file-based memory, and vector search via Qdrant.
 
+- **Projects** -- Check and run a folder of agents with the [`agentflow` command](guides/projects.md), with approvals and run history.
+
 - **Tool registry** -- Register tools with local Python handlers or HTTP endpoints. Agents call tools automatically during execution.
 
 - **Event-driven observability** -- Pub/sub event bus with built-in support for Langfuse telemetry. Hook into every framework event without coupling.

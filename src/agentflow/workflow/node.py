@@ -17,6 +17,22 @@ from agentflow.types import NodeOutput
 logger = logging.getLogger("agentflow.workflow.node")
 
 
+def is_plain_text(value: str) -> bool:
+    """Whether an input is text for the agent, not a reference to a step's output.
+
+    A value with a full stop is still text if it has several words or ends at the
+    full stop, unless ``text`` or ``artifacts`` follows the first full stop. Those
+    are always references, because step names and artifact keys may contain spaces.
+    """
+    parts = value.split(".")
+    if len(parts) < 2:
+        return True
+    field = parts[1].strip()
+    if field in ("text", "artifacts"):
+        return False
+    return not field or len(value.split()) > 1
+
+
 class NodeRunner:
     """
     Executes a single node within a workflow.
@@ -184,11 +200,14 @@ class NodeRunner:
         Supported forms:
         - ``"node_id.text"``             — the node's full text response
         - ``"node_id.artifacts.key"``    — a named artifact from the node
+
+        Plain text, such as an instruction, is returned unchanged. A reference
+        to a step that hasn't run gives an empty string.
         """
-        parts = ref.split(".")
-        if len(parts) < 2:
+        if is_plain_text(ref):
             return ref
 
+        parts = ref.split(".")
         node_id = parts[0]
         output = prior_outputs.get(node_id)
         if not output:
@@ -208,12 +227,13 @@ class NodeRunner:
 
         Unlike :meth:`resolve_ref`, this does **not** stringify the result.
         Used by foreach expansion to obtain the actual list from an
-        ``artifacts`` reference.
+        ``artifacts`` reference.  A reference to a step that hasn't run gives
+        ``None``.
         """
-        parts = ref.split(".")
-        if len(parts) < 2:
+        if is_plain_text(ref):
             return ref
 
+        parts = ref.split(".")
         node_id = parts[0]
         output = prior_outputs.get(node_id)
         if not output:

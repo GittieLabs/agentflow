@@ -58,6 +58,19 @@ HandlerFn = Callable[
 ]
 
 
+def _combined_metadata(outputs: list[NodeOutput]) -> dict[str, Any]:
+    """Total the tokens and tool calls of a step's repetitions, if it ran an agent."""
+    usages = [o.metadata["total_usage"] for o in outputs if "total_usage" in o.metadata]
+    if not usages:
+        return {}
+    total: dict[str, int] = {}
+    for usage in usages:
+        for key, count in usage.items():
+            total[key] = total.get(key, 0) + count
+    calls = [call for o in outputs for call in o.metadata.get("tool_calls", [])]
+    return {"total_usage": total, "tool_calls": calls}
+
+
 class WorkflowExecutor:
     """
     Executes a workflow DAG by walking nodes in dependency order.
@@ -111,18 +124,32 @@ class WorkflowExecutor:
         if errors:
             raise ValueError(f"Invalid workflow: {'; '.join(errors)}")
 
+        # Nodes with mode: async that are running in the background, dispatched
+        # without the wave loop waiting on them. Drained (results merged into
+        # outputs/completed) either when the loop runs out of graph-ready work
+        # or once the whole DAG is otherwise done.
+        background: dict[str, asyncio.Task] = {}
+        try:
+            return await self._run_waves(background, initial_message, session_id, variables)
+        finally:
+            # Left only if the workflow was cancelled or aborted. Never return
+            # with a background task still in flight.
+            for task in background.values():
+                task.cancel()
+            await asyncio.gather(*background.values(), return_exceptions=True)
+
+    async def _run_waves(
+        self,
+        background: dict[str, asyncio.Task],
+        initial_message: str,
+        session_id: str | None,
+        variables: dict[str, Any] | None,
+    ) -> dict[str, NodeOutput]:
         outputs: dict[str, NodeOutput] = {}
         completed: set[str] = set()
 
         # Seed entry nodes with the initial message
         entry_nodes = set(self._dag.entry_nodes())
-
-        # Nodes with mode: async that are running in the background, dispatched
-        # without the wave loop waiting on them. Drained (results merged into
-        # outputs/completed) either when the loop runs out of graph-ready work
-        # or once the whole DAG is otherwise done — run() never returns with a
-        # background task still in flight.
-        background: dict[str, asyncio.Task] = {}
 
         # Process nodes in waves until all are complete
         while True:
@@ -179,8 +206,6 @@ class WorkflowExecutor:
                         if self._events:
                             await self._events.emit(ERROR, {"node": nid, "error": str(result)})
                         if self._dag.nodes[nid].on_error == "abort":
-                            for task in background.values():
-                                task.cancel()
                             raise WorkflowNodeError(nid, result) from result
                         outputs[nid] = NodeOutput(
                             node_id=nid,
@@ -204,8 +229,6 @@ class WorkflowExecutor:
                     if self._events:
                         await self._events.emit(ERROR, {"node": nid, "error": str(exc)})
                     if self._dag.nodes[nid].on_error == "abort":
-                        for task in background.values():
-                            task.cancel()
                         raise WorkflowNodeError(nid, exc) from exc
                     outputs[nid] = NodeOutput(
                         node_id=nid,
@@ -254,11 +277,6 @@ class WorkflowExecutor:
                 if self._events:
                     await self._events.emit(ERROR, {"node": nid, "error": str(exc)})
                 if self._dag.nodes[nid].on_error == "abort":
-                    # Cancel other still-running background tasks before
-                    # propagating — otherwise they'd be left dangling once
-                    # this exception unwinds run().
-                    for other in background.values():
-                        other.cancel()
                     raise WorkflowNodeError(nid, exc) from exc
                 result = NodeOutput(
                     node_id=nid,
@@ -279,19 +297,26 @@ class WorkflowExecutor:
         variables: dict[str, Any] | None,
     ) -> NodeOutput:
         """Execute a single node — dispatches to handler, foreach, or LLM path."""
-        if self._events:
-            await self._events.emit(NODE_STARTED, {"node": node_id})
-
         node = self._dag.nodes[node_id]
 
-        # For entry nodes with no prior outputs, inject the initial message
+        # Every entry node gets the initial message, whichever runs first
         effective_outputs = dict(prior_outputs)
-        if node_id in entry_nodes and not prior_outputs:
+        if node_id in entry_nodes:
             effective_outputs["__initial__"] = NodeOutput(
                 node_id="__initial__",
                 agent_id="",
                 text=initial_message,
             )
+
+        if self._events:
+            started: dict[str, Any] = {"node": node_id}
+            if node.foreach:
+                items = NodeRunner.resolve_ref_raw(node.foreach, effective_outputs)
+                started["input"] = ""  # Each repetition has its own
+                started["total"] = len(items) if isinstance(items, list) else 0
+            else:
+                started["input"] = NodeRunner.resolve_message(node.inputs, effective_outputs)
+            await self._events.emit(NODE_STARTED, started)
 
         # Dispatch based on node type
         if node.foreach:
@@ -311,6 +336,7 @@ class WorkflowExecutor:
             await self._events.emit(NODE_COMPLETED, {
                 "node": node_id,
                 "agent": result.agent_id,
+                "error": bool(result.metadata.get("error")),
             })
 
         return result
@@ -366,6 +392,8 @@ class WorkflowExecutor:
                 text=result.text,
                 artifacts=result.artifacts,
                 metadata=result.metadata,
+                messages=result.messages,
+                iterations=result.iterations,
             )
 
         # Emit handler result so observers can react to handler outputs
@@ -426,6 +454,7 @@ class WorkflowExecutor:
 
         total = len(items)
         iteration_results: list[str] = []
+        outputs: list[NodeOutput] = []
 
         for i, item in enumerate(items):
             # Serialize item for text representation
@@ -483,12 +512,15 @@ class WorkflowExecutor:
                         variables=iter_vars,
                     )
                 iteration_results.append(result.text)
+                outputs.append(result)
             except Exception as exc:
                 logger.error(
                     "Foreach %s: iteration %d failed: %s", node_id, i, exc
                 )
                 if node.on_error == "abort":
                     raise WorkflowNodeError(node_id, exc) from exc
+                if self._events:
+                    await self._events.emit(ERROR, {"node": node_id, "error": str(exc)})
                 return NodeOutput(
                     node_id=node_id,
                     agent_id=node.agent or node.handler or "",
@@ -503,7 +535,9 @@ class WorkflowExecutor:
                         "failed_index": i,
                         "completed": i,
                         "total": total,
+                        **_combined_metadata(outputs),
                     },
+                    iterations=outputs,
                 )
 
             if self._events:
@@ -511,6 +545,8 @@ class WorkflowExecutor:
                     "node": node_id,
                     "index": i,
                     "total": total,
+                    "input": NodeRunner.resolve_message(node.inputs, effective),
+                    "output": result.text,
                 })
 
         # Merge all iteration results
@@ -522,5 +558,7 @@ class WorkflowExecutor:
             metadata={
                 "foreach": True,
                 "iterations": total,
+                **_combined_metadata(outputs),
             },
+            iterations=outputs,
         )

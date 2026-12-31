@@ -1,0 +1,631 @@
+"""Running projects."""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from datetime import date
+
+import pytest
+
+import agentflow
+from agentflow import Project, ProjectError, events
+from agentflow.project import models, project as project_module
+from agentflow.transcript import messages_from_json
+from agentflow.types import AgentResponse, ToolCall
+
+SECRET = "sk-very-secret-value"
+
+FILES = {
+    "agentflow.yaml": "name: Helper\nprovider: google\nmodel: gemini-x\n",
+    "tools/work.py": '''
+from agentflow import NodeOutput, handler, tool
+
+SENT = []
+
+@tool
+def search(query: str) -> str:
+    """Search."""
+    return f"found {query}"
+
+@tool(needs_approval=True)
+def send(to: str) -> str:
+    """Send."""
+    SENT.append(to)
+    return "sent"
+
+@handler
+def split(message, prior_outputs):
+    return NodeOutput(node_id="split", agent_id="", text=message,
+                      artifacts={"items": message.split(",")})
+
+@handler
+def broken(message, prior_outputs):
+    raise RuntimeError("it broke")
+''',
+    "context/agents/writer.prompt.md":
+        "---\nname: writer\ntools: [search]\ncontext_files: [shared/style.context.md]\n---\n"
+        "WRITER on {{date}} about {{topic}}.",
+    "context/agents/checker.prompt.md":
+        "---\nname: checker\ncontext_files: [shared/when.context.md]\n---\nCHECKER",
+    "context/agents/sender.prompt.md": "---\nname: sender\ntools: [send, search]\n---\nSENDER",
+    "context/shared/style.context.md": "STYLE {{topic}} {{date}}",
+    "context/shared/blog.context.md": "BLOG RULES",
+    "context/shared/formal.context.md": "FORMAL RULES",
+    "context/shared/when.context.md": "---\ntype: profile\nconditionalIncludes:\n"
+        "  - {if: \"'blog' in message\", include: shared/blog.context.md}\n"
+        "  - {if: \"tone == 'formal'\", include: shared/formal.context.md}\n---\n",
+}
+
+
+def workflow(name, *nodes):
+    return {f"context/workflows/{name}.workflow.md":
+            f"---\nname: {name}\nnodes:\n" + "".join(f"  - {{{n}}}\n" for n in nodes) + "---\n"}
+
+
+REPORT = workflow(
+    "report", "id: draft, agent: writer, next: check",
+    "id: check, agent: checker, inputs: {message: draft.text}",
+)
+
+
+class FakeModel:
+    """Answers with ``reply(system, message, round)``, and remembers what it was sent."""
+
+    def __init__(self, reply):
+        self.reply = reply
+        self.calls = []
+
+    async def chat(self, messages, system="", tools=None, **options):
+        asked = next(m.content for m in messages if m.role.value == "user")
+        rounds = sum(m.role.value == "assistant" for m in messages)
+        self.calls.append({"system": system, "message": asked, "messages": messages,
+                           "tools": [t["name"] for t in tools or []]})
+        answer = self.reply(system, asked, rounds)
+        if asyncio.iscoroutine(answer):
+            answer = await answer
+        if isinstance(answer, ToolCall):
+            answer = AgentResponse(text="", tool_calls=[answer], stop_reason="tool_use")
+        elif isinstance(answer, str):
+            answer = AgentResponse(text=answer, stop_reason="end_turn")
+        answer.usage = {"input_tokens": 10, "output_tokens": 2, "thinking_tokens": 1}
+        return answer
+
+    def sent_to(self, name):
+        return [call for call in self.calls if call["system"].startswith(name)]
+
+
+def plainly(system, message, rounds):
+    return f"{system.split()[0].lower()}({message})"
+
+
+@pytest.fixture(autouse=True)
+def outside(monkeypatch):
+    monkeypatch.setattr(models, "is_installed", lambda provider_type: True)
+    monkeypatch.setenv("GEMINI_API_KEY", SECRET)
+
+
+@pytest.fixture
+def make(tmp_path, monkeypatch):
+    """Create a project whose models all reply with a function."""
+    def build(files=None, reply=plainly):
+        for name, text in {**FILES, **REPORT, **(files or {})}.items():
+            path = tmp_path / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        fake = FakeModel(reply)
+        fake.created = []
+
+        def create(provider, model, settings, env):
+            fake.created.append((provider, model))
+            return fake
+
+        monkeypatch.setattr(project_module, "create_provider", create)
+        project = Project(tmp_path)
+        project.fake = fake
+        return project
+
+    return build
+
+
+async def run(project, target="report", message="hi", **options):
+    async with project:
+        return await (await project.start(target, message, **options)).wait()
+
+
+# ── A whole run ──────────────────────────────────────────────────────────────
+
+
+async def test_workflow_runs_and_is_recorded(make):
+    def reply(system, message, rounds):
+        if system.startswith("WRITER") and rounds == 0:
+            return ToolCall("c1", "search", {"query": "x"})
+        return plainly(system, message, rounds)
+
+    project = make(reply=reply)
+    record = await run(project)
+    assert (record.status, record.answer, record.error) == ("completed", "checker(writer(hi))", None)
+    assert record.tokens == {"input_tokens": 30, "output_tokens": 6, "thinking_tokens": 3}
+    assert record.finished_at
+
+    saved = project.runs.get(record.id)
+    assert saved.answer == record.answer
+    draft = saved.steps["draft"]
+    assert (draft["status"], draft["input"], draft["output"]) == ("completed", "hi", "writer(hi)")
+    assert draft["tokens"]["input_tokens"] == 20
+    assert messages_from_json(draft["messages"])[2].tool_results[0].content == "found x"
+
+
+async def test_several_final_steps_are_each_given_a_heading(make):
+    project = make(workflow("two", "id: a, agent: writer, next: [b, c]",
+                            "id: b, agent: checker, inputs: {message: a.text}",
+                            "id: c, agent: sender, inputs: {message: a.text}"))
+    answer = (await run(project, "two")).answer
+    assert answer == "## b\n\nchecker(writer(hi))\n\n## c\n\nsender(writer(hi))"
+
+
+async def test_one_agent_by_itself(make):
+    record = await run(make(), "writer", kind="agent")
+    assert (record.kind, record.status, record.answer) == ("agent", "completed", "writer(hi)")
+    assert list(record.steps) == ["writer"]
+
+
+async def test_repeated_steps_are_recorded(make):
+    project = make(workflow(
+        "each", "id: list, handler: split, next: go",
+        "id: go, agent: checker, foreach: list.artifacts.items, inputs: {message: __loop__.text}",
+    ))
+    record = await run(project, "each", "a,b")
+    step = record.steps["go"]
+    assert [(i["input"], i["output"]) for i in step["iterations"]] == [
+        ("a", "checker(a)"), ("b", "checker(b)"),
+    ]
+    assert messages_from_json(step["iterations"][1]["messages"])[0].content == "b"
+    assert step["tokens"]["input_tokens"] == 20
+    assert record.steps["list"]["output"] == "a,b"
+
+
+# ── What agents are given ────────────────────────────────────────────────────
+
+
+async def test_agents_get_only_the_tools_they_list(make):
+    project = make()
+    await run(project)
+    assert project.fake.sent_to("WRITER")[0]["tools"] == ["search"]
+    assert project.fake.sent_to("CHECKER")[0]["tools"] == []
+
+
+async def test_names_are_filled_in_everywhere(make):
+    project = make()
+    await run(project, variables={"topic": "tea"})
+    today = date.today().isoformat()
+    system = project.fake.sent_to("WRITER")[0]["system"]
+    assert system == f"WRITER on {today} about tea.\n\n---\nSTYLE tea {today}"
+
+
+async def test_conditional_context_sees_the_original_message_and_variables(make):
+    project = make(reply=lambda system, message, rounds: "unrelated")
+    await run(project, message="write a blog post", variables={"tone": "formal"})
+    system = project.fake.sent_to("CHECKER")[0]["system"]
+    assert "BLOG RULES" in system and "FORMAL RULES" in system
+
+
+async def test_later_steps_see_earlier_summaries(make):
+    project = make()
+    await run(project)
+    assert "## Session Context\nwriter(hi)" in project.fake.sent_to("CHECKER")[0]["system"]
+
+
+async def test_one_connection_per_model(make):
+    project = make({
+        "context/agents/checker.prompt.md": "---\nname: checker\nmodel: gemini-y\n---\nCHECKER",
+    })
+    async with project:
+        for _ in range(2):
+            await (await project.start("report", "hi")).wait()
+        await (await project.start("sender", "hi", kind="agent")).wait()
+    assert sorted(project.fake.created) == [("google", "gemini-x"), ("google", "gemini-y")]
+
+
+# ── Approval ─────────────────────────────────────────────────────────────────
+
+
+def send_once(system, message, rounds):
+    return ToolCall("c1", "send", {"to": "me"}) if rounds == 0 else "done"
+
+
+async def test_tool_that_needs_approval_always_asks(make):
+    asked = []
+
+    async def approve(request):
+        asked.append((request.call.name, request.call.input))
+        return True
+
+    project = make(reply=send_once)
+    record = await run(project, "sender", kind="agent", approve=approve)
+    assert asked == [("send", {"to": "me"})]
+    assert messages_from_json(record.steps["sender"]["messages"])[2].tool_results[0].content == "sent"
+
+
+async def test_without_anyone_to_ask_the_tool_is_denied(make):
+    record = await run(make(reply=send_once), "sender", kind="agent")
+    result = messages_from_json(record.steps["sender"]["messages"])[2].tool_results[0]
+    assert result.is_error and "Denied" in result.content
+    assert record.status == "completed"
+
+
+# ── Secrets ──────────────────────────────────────────────────────────────────
+
+
+async def test_secrets_reach_the_next_step_but_not_the_disk(make, tmp_path):
+    def reply(system, message, rounds):
+        return f"key {SECRET}" if system.startswith("WRITER") else "ok"
+
+    project = make(reply=reply)
+    record = await run(project)
+    assert project.fake.sent_to("CHECKER")[0]["message"] == f"key {SECRET}"
+    files = [path for path in (tmp_path / ".agentflow").rglob("*") if path.is_file()]
+    assert any(path.name.endswith("_summary.md") for path in files)
+    assert not [path for path in files if SECRET in path.read_text()]
+    assert project.runs.get(record.id).steps["draft"]["output"] == "key [hidden]"
+
+
+async def test_key_with_an_unusual_name_is_hidden(make, monkeypatch):
+    monkeypatch.setenv("ODD", "another-secret")
+    project = make({"agentflow.yaml": FILES["agentflow.yaml"]
+                    + "providers:\n  x: {type: openai, api_key_env: ODD}\n"},
+                   reply=lambda *_: "another-secret")
+    record = await run(project)
+    assert project.runs.get(record.id).answer == "[hidden]"
+
+
+# ── How runs end ─────────────────────────────────────────────────────────────
+
+
+async def test_failed_step_that_does_not_stop_the_workflow(make):
+    project = make(workflow("w", "id: a, handler: broken, next: b",
+                            "id: b, agent: checker, inputs: {message: a.text}"))
+    record = await run(project, "w")
+    assert record.status == "completed_with_errors"
+    assert (record.steps["a"]["status"], record.steps["a"]["error"]) == ("failed", "it broke")
+    assert record.steps["b"]["status"] == "completed"
+
+
+async def test_failed_step_that_stops_the_workflow(make):
+    project = make(workflow("w", "id: a, agent: writer, next: b",
+                            "id: b, handler: broken, on_error: abort, inputs: {message: a.text}"))
+    record = await run(project, "w")
+    assert (record.status, record.answer) == ("failed", "")
+    assert record.error == "The step 'b' failed: it broke"
+    # What finished before it is kept
+    assert record.steps["a"]["output"] == "writer(hi)"
+
+
+async def test_repeated_step_that_stops_the_workflow(make):
+    project = make(workflow("w", "id: a, handler: split, next: b",
+                            "id: b, handler: broken, on_error: abort, foreach: a.artifacts.items"))
+    record = await run(project, "w")
+    assert record.error == "The step 'b' failed: it broke"
+    assert record.steps["b"]["error"] == "it broke"
+
+
+async def test_failed_agent(make):
+    def reply(system, message, rounds):
+        raise RuntimeError("no such model")
+
+    record = await run(make(reply=reply), "writer", kind="agent")
+    assert (record.status, record.error) == ("failed", "no such model")
+    assert record.steps["writer"]["status"] == "failed"
+
+
+async def test_cancelled_run(make):
+    started = asyncio.Event()
+
+    async def wait_forever():
+        started.set()
+        await asyncio.Event().wait()
+
+    def reply(system, message, rounds):
+        return wait_forever() if system.startswith("CHECKER") else "text"
+
+    project = make(reply=reply)
+    async with project:
+        current = await project.start("report", "hi")
+        await started.wait()
+        record = await current.cancel()
+        assert (await current.wait()) is record
+        assert (await current.cancel()) is record
+    assert record.status == "cancelled" and record.finished_at
+    assert (record.steps["draft"]["output"], record.steps["check"]["status"]) == ("text", "cancelled")
+    assert project.runs.get(record.id).status == "cancelled"
+
+
+async def test_run_cancelled_before_it_begins(make):
+    project = make()
+    async with project:
+        record = await (await project.start("report", "hi")).cancel()
+    assert record.status == "cancelled"
+    assert project.runs.get(record.id).status == "cancelled"
+
+
+async def test_giving_up_waiting_does_not_stop_the_run(make):
+    release = asyncio.Event()
+
+    async def slow():
+        await release.wait()
+        return "late"
+
+    project = make(reply=lambda *_: slow())
+    async with project:
+        current = await project.start("report", "hi")
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(current.wait(), 0.01)
+        release.set()
+        assert (await current.wait()).answer == "late"
+
+
+async def test_long_run_keeps_its_record_fresh(make, monkeypatch):
+    monkeypatch.setattr(project_module, "UPDATE_EVERY", 0.01)
+    release = asyncio.Event()
+
+    async def slow():
+        await release.wait()
+        return "x"
+
+    project = make(reply=lambda *_: slow())
+    async with project:
+        current = await project.start("writer", "hi", kind="agent")
+        await asyncio.sleep(0.05)
+        first = project.runs.get(current.id).updated_at
+        await asyncio.sleep(0.05)
+        assert project.runs.get(current.id).updated_at > first
+        release.set()
+        await current.wait()
+
+
+# ── Events ───────────────────────────────────────────────────────────────────
+
+
+async def test_events_are_saved_before_they_are_announced(make):
+    project = make()
+    seen = []
+
+    async def on_event(event):
+        [run_id] = [run.id for run in project.runs.list()]
+        assert project.runs.events(run_id)[-1] == event
+        seen.append(event)
+
+    record = await run(project, on_event=on_event)
+    assert [event.seq for event in seen] == list(range(1, len(seen) + 1))
+    assert seen == project.runs.events(record.id)
+    types = [event.type for event in seen]
+    assert types[0] == "workflow_started" and types[-1] == "workflow_completed"
+    assert types.count("node_completed") == 2
+
+
+async def test_failing_listener_does_not_stop_the_run(make):
+    async def on_event(event):
+        raise RuntimeError("listener")
+
+    assert (await run(make(), on_event=on_event)).status == "completed"
+
+
+def test_every_event_is_listed():
+    names = {value for name, value in vars(events).items()
+             if re.fullmatch(r"[A-Z_]+", name) and isinstance(value, str)}
+    assert set(events.ALL_EVENTS) == names | {"thinking"}
+
+
+async def test_two_runs_at_once_are_separate(make):
+    async def pause(text):
+        await asyncio.sleep(0.01)
+        return text
+
+    project = make(reply=lambda system, message, rounds: pause(plainly(system, message, rounds)))
+    async with project:
+        runs = [await project.start("report", text) for text in ("one", "two")]
+        records = [await current.wait() for current in runs]
+    assert [record.answer for record in records] == ["checker(writer(one))", "checker(writer(two))"]
+    for record, other in zip(records, ("two", "one")):
+        assert other not in json.dumps([event.data for event in project.runs.events(record.id)])
+    for call in project.fake.sent_to("CHECKER"):
+        assert ("one" in call["system"]) != ("two" in call["system"])
+
+
+# ── Files that change ────────────────────────────────────────────────────────
+
+
+async def test_edits_apply_to_the_next_run(make, tmp_path):
+    release = asyncio.Event()
+
+    async def slow(text):
+        await release.wait()
+        return text
+
+    project = make(reply=lambda system, message, rounds: slow(system.split()[0]))
+    async with project:
+        first = await project.start("report", "hi")
+        (tmp_path / "context/agents/checker.prompt.md").write_text("---\nname: checker\n---\nEDITED")
+        release.set()
+        assert (await first.wait()).answer == "CHECKER"
+        assert (await (await project.start("report", "hi")).wait()).answer == "EDITED"
+
+
+# ── Problems ─────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("target, kind, named", [
+    ("reprt", "workflow", "'report'"), ("writr", "agent", "'writer'"),
+])
+async def test_unknown_target(make, target, kind, named):
+    async with make() as project:
+        with pytest.raises(ProjectError) as caught:
+            await project.start(target, "hi", kind=kind)
+    assert target in str(caught.value) and named in str(caught.value)
+
+
+async def test_broken_project_can_be_opened_but_not_run(make):
+    project = make({"context/agents/z.prompt.md": "---\nname: [z\n---\n"})
+    assert [p.severity for p in await project.check()][0] == "error"
+    async with project:
+        with pytest.raises(ProjectError) as caught:
+            await project.start("report", "hi")
+    assert {p.severity for p in caught.value.problems} == {"error"}
+    assert project.runs.list() == []
+
+
+async def test_folder_that_is_not_a_project(tmp_path):
+    [problem] = await Project(tmp_path / "nowhere").check()
+    assert problem.file == "agentflow.yaml"
+
+
+async def test_unused_files_cannot_stop_a_run(make):
+    project = make({"context/router.prompt.md": "---\nrules: 7\n---\n",
+                    "context/domains/x.domain.md": "---\nbad: [\n---\n"})
+    assert (await run(project)).status == "completed"
+
+
+async def test_warnings_do_not_stop_a_run(make):
+    project = make()
+    assert "{{topic}}" in (await project.check())[0].message
+    assert (await run(project)).status == "completed"
+
+
+# ── project.py ───────────────────────────────────────────────────────────────
+
+SETUP = '''
+from contextlib import asynccontextmanager
+from agentflow import ToolRegistry
+
+LOG = []
+
+async def ping() -> str:
+    return "pong"
+
+@asynccontextmanager
+async def setup(project):
+    LOG.append("open")
+    tools = ToolRegistry()
+    tools.add_tool("ping", ping)
+    project.add_tools(tools)
+    project.add_handler("added", lambda message, prior: "added " + message)
+    yield
+    LOG.append("closed")
+'''
+WITH_SETUP = {
+    "project.py": SETUP,
+    "context/agents/sender.prompt.md": "---\nname: sender\ntools: [ping]\n---\nSENDER",
+    **workflow("w", "id: a, agent: sender, next: b", "id: b, handler: added, inputs: {message: a.text}"),
+}
+
+
+def log():
+    import project
+    return project.LOG
+
+
+async def test_setup_adds_to_the_project(make):
+    record = await run(make(WITH_SETUP), "w")
+    assert (record.status, record.answer) == ("completed", "added sender(hi)")
+    assert log() == ["open", "closed"]
+
+
+async def test_check_runs_setup_only_when_asked(make):
+    project = make(WITH_SETUP)
+    assert "project.py" in str(await project.check())
+    assert log() == []
+    assert "project.py" not in str(await project.check(setup=True))
+    assert log() == ["open", "closed"]
+
+
+async def test_shutdown_happens_after_an_error_and_after_cancelling(make):
+    project = make(WITH_SETUP)
+    with pytest.raises(ZeroDivisionError):
+        async with project:
+            1 / 0
+    assert log() == ["open", "closed"]
+
+
+async def test_closing_the_project_stops_its_runs_first(make):
+    async def wait_forever():
+        await asyncio.Event().wait()
+
+    project = make(WITH_SETUP, reply=lambda *_: wait_forever())
+    async with project:
+        current = await project.start("w", "hi")
+        await asyncio.sleep(0)
+    assert (await current.wait()).status == "cancelled"
+    assert log() == ["open", "closed"]
+
+
+async def test_setup_that_fails_is_a_problem(make):
+    project = make({"project.py": SETUP.replace('LOG.append("open")', "1 / 0")})
+    [problem] = [p for p in await project.check(setup=True) if p.severity == "error"]
+    assert problem.file == "project.py" and "division by zero" in problem.message
+    with pytest.raises(ProjectError, match="division by zero"):
+        async with project:
+            pass
+
+
+async def test_starting_needs_an_open_project(make):
+    with pytest.raises(RuntimeError, match="async with"):
+        await make().start("report", "hi")
+
+
+def test_exports():
+    assert {"Project", "ProjectError"} <= set(agentflow.__all__)
+
+
+# ── Found in review ──────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("source", ["model", "handler", "tool"])
+async def test_text_that_is_not_valid_unicode_does_not_stop_a_run(make, source):
+    """Such as a file name from ``os.listdir`` that isn't UTF-8."""
+    bad = "caf\udce9"
+    files = {"tools/odd.py": f'''
+from agentflow import handler, tool
+
+@handler
+def odd(message, prior_outputs):
+    return {bad!r}
+
+@tool
+def names() -> str:
+    """Names."""
+    return {bad!r}
+''', "context/agents/sender.prompt.md": "---\nname: sender\ntools: [names]\n---\nSENDER"}
+
+    def reply(system, message, rounds):
+        if source == "tool" and rounds == 0:
+            return ToolCall("c", "names", {})
+        return bad if source == "model" else "ok"
+
+    step = "handler: odd" if source == "handler" else "agent: sender"
+    project = make({**files, **workflow("w", f"id: a, {step}")}, reply=reply)
+    record = await run(project, "w")
+    assert record.status == "completed"
+    saved = project.runs.get(record.id)
+    assert saved.status == "completed"
+    if source == "tool":
+        assert "tool_result" in [event.type for event in project.runs.events(record.id)]
+    else:
+        assert saved.answer == "caf\\udce9"
+
+
+async def test_errors_given_to_the_caller_have_no_keys(make):
+    def reply(system, message, rounds):
+        raise RuntimeError(f"401 for ?key={SECRET}")
+
+    record = await run(make(reply=reply), "writer", kind="agent")
+    assert record.error == "401 for ?key=[hidden]"
+    assert SECRET not in str(record.steps)
+
+
+async def test_problems_have_no_keys(make):
+    project = make({
+        "project.py": SETUP.replace('LOG.append("open")', f"raise OSError({SECRET!r})"),
+        "tools/bad.py": f"raise ValueError({SECRET!r})\n",
+    })
+    text = str(await project.check(setup=True))
+    assert text.count("[hidden]") >= 2 and SECRET not in text

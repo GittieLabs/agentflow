@@ -45,3 +45,8 @@ def saved_content(message: Message, provider: str, model: str) -> Any | None:
     if not replay or replay.get("provider") != provider or replay.get("model") != model:
         return None
     return replay.get("content")
+
+
+def thinking_metadata(text: Any) -> dict[str, Any]:
+    """Return response metadata holding a model's readable thinking, if it sent any."""
+    return {"thinking": text} if isinstance(text, str) and text else {}

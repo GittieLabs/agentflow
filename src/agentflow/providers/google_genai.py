@@ -17,7 +17,7 @@ import uuid
 from typing import Any
 
 from agentflow.providers._params import merge_params
-from agentflow.providers._replay import dump, make_replay, saved_content
+from agentflow.providers._replay import dump, make_replay, saved_content, thinking_metadata
 from agentflow.types import AgentResponse, Message, Role, ToolCall
 
 logger = logging.getLogger("agentflow.providers.google_genai")
@@ -235,16 +235,12 @@ class GoogleGenAIProvider:
                 "thinking_tokens": getattr(um, "thoughts_token_count", 0),
             }
 
-        metadata: dict[str, Any] = {}
-        if thinking_parts:
-            metadata["thinking"] = "".join(thinking_parts)
-
         return AgentResponse(
             text="".join(text_parts),
             tool_calls=tool_calls,
             stop_reason=stop_reason,
             usage=usage,
             raw=response,
-            metadata=metadata,
+            metadata=thinking_metadata("".join(thinking_parts)),
             replay=replay,
         )

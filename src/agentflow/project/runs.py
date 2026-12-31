@@ -1,0 +1,249 @@
+"""Run history: what each run did, kept as files in the project."""
+from __future__ import annotations
+
+import json
+import logging
+import math
+import os
+import re
+import secrets as random
+from collections.abc import Iterable, Mapping
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Literal
+
+logger = logging.getLogger("agentflow.project")
+
+RunKind = Literal["workflow", "agent"]
+RunStatus = Literal[
+    "running", "completed", "completed_with_errors", "failed", "cancelled", "interrupted"
+]
+HIDDEN = "[hidden]"
+IGNORE_HISTORY = "*\n!.gitignore\n"  # Contents of .agentflow/.gitignore
+SILENT_AFTER = timedelta(seconds=60)  # A live run updates its record every few seconds
+
+_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
+_SECRET_ENDINGS = ("_KEY", "_TOKEN", "_SECRET", "_PASSWORD")
+_SHORTEST_SECRET = 8  # Hiding shorter values would blank out ordinary text
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def valid_unicode(text: str) -> str:
+    """Show characters that can't be written as UTF-8 as codes.
+
+    Python uses them for file names in other encodings, and a model's reply can
+    contain half of an emoji.
+    """
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+@dataclass
+class RunRecord:
+    """What is known about a run.
+
+    Each of ``steps`` has a status, input, output, messages, iterations and tokens.
+    """
+
+    id: str
+    kind: RunKind
+    target: str
+    message: str
+    variables: dict[str, str]
+    started_at: str
+    updated_at: str
+    status: RunStatus = "running"
+    finished_at: str | None = None
+    tokens: dict[str, int] = field(default_factory=dict)
+    answer: str = ""
+    error: str | None = None
+    steps: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    @classmethod
+    def new(
+        cls, *, kind: RunKind, target: str, message: str, variables: Mapping[str, str]
+    ) -> RunRecord:
+        started = now()
+        stamp = datetime.fromisoformat(started).strftime("%Y%m%d-%H%M%S")
+        return cls(
+            id=f"{stamp}-{random.token_hex(3)}", kind=kind, target=target, message=message,
+            variables=dict(variables), started_at=started, updated_at=started,
+        )
+
+
+@dataclass(frozen=True)
+class RunEvent:
+    seq: int  # Starts at 1
+    time: str
+    type: str
+    data: dict[str, Any]
+
+
+def secret_values(env: Mapping[str, str], names: Iterable[str] = ()) -> set[str]:
+    """Return the values that must not be written to disk.
+
+    Args:
+        names: Variables known to hold keys, whatever they are called.
+    """
+    known = set(names)
+    return {
+        value for name, value in env.items()
+        if len(value) >= _SHORTEST_SECRET
+        and (name in known or name.upper().endswith(_SECRET_ENDINGS))
+    }
+
+
+class RunStore:
+    """Reads and writes ``.agentflow/runs/``. Secrets are hidden in everything written."""
+
+    def __init__(self, folder: Path, secrets: Iterable[str]) -> None:
+        self.folder = folder
+        self._secrets: list[str] = []
+        self._last_seq: dict[str, int] = {}
+        self.add_secrets(secrets)
+
+    # ── Hiding secrets ───────────────────────────────────────────────────────
+
+    def add_secrets(self, secrets: Iterable[str]) -> None:
+        """Hide these from now on, as well as those already known."""
+        # Text that is already JSON, such as a saved conversation, has them escaped
+        forms = {
+            form
+            for secret in secrets
+            for form in (
+                secret, json.dumps(secret)[1:-1], json.dumps(secret, ensure_ascii=False)[1:-1]
+            )
+        }
+        self._secrets = sorted(forms.union(self._secrets), key=len, reverse=True)
+
+    def hide(self, text: str) -> str:
+        """Replace secrets in some text, and make sure it can be saved."""
+        for secret in self._secrets:
+            text = text.replace(secret, HIDDEN)
+        return valid_unicode(text)
+
+    def _clean(self, value: Any, inside: tuple[int, ...] = ()) -> Any:
+        """Return a copy that JSON can hold, with secrets hidden."""
+        if value is None or isinstance(value, (bool, int)):
+            return value
+        if isinstance(value, float) and math.isfinite(value):
+            return value
+        if isinstance(value, str):
+            return self.hide(value)
+        if isinstance(value, (Mapping, list, tuple, set, frozenset)):
+            if id(value) in inside:
+                return "[contains itself]"
+            inside = (*inside, id(value))
+            if isinstance(value, Mapping):
+                return {self.hide(str(k)): self._clean(v, inside) for k, v in value.items()}
+            return [self._clean(item, inside) for item in value]
+        try:
+            return self.hide(repr(value))
+        except Exception:
+            return f"[{type(value).__name__}]"
+
+    # ── Runs ─────────────────────────────────────────────────────────────────
+
+    def create(self, record: RunRecord) -> None:
+        """Start a run's folder."""
+        home = self.folder.parent
+        home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        ignore = home / ".gitignore"
+        if not ignore.exists():
+            ignore.write_text(IGNORE_HISTORY, encoding="utf-8")
+        self.folder.mkdir(mode=0o700, exist_ok=True)
+        (self.folder / record.id).mkdir(mode=0o700)
+        self._last_seq[record.id] = 0
+        self.save(record)
+
+    def save(self, record: RunRecord) -> None:
+        """Write a run's record, replacing the old one in a single step."""
+        record.updated_at = now()
+        data = asdict(record)
+        for name in ("target", "message", "variables", "answer", "error", "steps"):
+            data[name] = self._clean(data[name])
+        path = self._path(record.id) / "run.json"
+        temporary = path.with_name("run.json.tmp")
+        try:
+            with open(temporary, "w", encoding="utf-8", opener=_private) as file:
+                json.dump(data, file, ensure_ascii=False, indent=2)
+            os.replace(temporary, path)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+
+    def get(self, run_id: str) -> RunRecord:
+        """Read a run.
+
+        Raises:
+            KeyError: if there is no such run, or its record can't be read.
+        """
+        try:
+            text = (self._path(run_id) / "run.json").read_text(encoding="utf-8")
+            record = RunRecord(**json.loads(text))
+            silent = datetime.now(timezone.utc) - datetime.fromisoformat(record.updated_at)
+        except (OSError, ValueError, TypeError) as exc:
+            raise KeyError(run_id) from exc
+        if record.status == "running" and silent > SILENT_AFTER:
+            record.status = "interrupted"
+        return record
+
+    def list(self) -> list[RunRecord]:
+        """Return every readable run, newest first."""
+        records = []
+        for path in self.folder.iterdir() if self.folder.is_dir() else ():
+            try:
+                records.append(self.get(path.name))
+            except KeyError:
+                logger.debug("Skipping %s, which isn't a readable run", path)
+        return sorted(records, key=lambda record: record.started_at, reverse=True)
+
+    def _path(self, run_id: str) -> Path:
+        if not _ID.fullmatch(run_id):  # Also keeps paths inside the folder
+            raise KeyError(run_id)
+        return self.folder / run_id
+
+    # ── Events ───────────────────────────────────────────────────────────────
+
+    def append_event(self, run_id: str, event_type: str, data: Mapping[str, Any]) -> RunEvent:
+        """Add an event to a run, and return it as written."""
+        path = self._path(run_id) / "events.jsonl"
+        if run_id not in self._last_seq:
+            earlier = self.events(run_id)
+            self._last_seq[run_id] = earlier[-1].seq if earlier else 0
+        event = RunEvent(self._last_seq[run_id] + 1, now(), event_type, self._clean(data))
+        with open(path, "a", encoding="utf-8", opener=_private) as file:
+            file.write(json.dumps(asdict(event), ensure_ascii=False) + "\n")
+        self._last_seq[run_id] = event.seq
+        return event
+
+    def events(self, run_id: str, after: int = 0) -> list[RunEvent]:
+        """Return a run's events that come after a given one.
+
+        Raises:
+            KeyError: if there is no such run.
+        """
+        folder = self._path(run_id)
+        if not folder.is_dir():
+            raise KeyError(run_id)
+        try:
+            text = (folder / "events.jsonl").read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            return []
+        events = []
+        # Not splitlines(), which also splits at characters that JSON leaves unescaped
+        for line in text.split("\n"):
+            try:
+                event = RunEvent(**json.loads(line))
+            except (ValueError, TypeError):
+                continue  # The end of the file, or a line cut short by a crash
+            if event.seq > after:
+                events.append(event)
+        return events
+
+
+def _private(path: str, flags: int) -> int:
+    return os.open(path, flags, 0o600)

@@ -10,7 +10,7 @@ The core package includes config loading, routing, workflow execution, session m
 pip install gittielabs-agentflow
 ```
 
-Core dependencies are minimal: `pydantic`, `python-frontmatter`, `pyyaml`, and `httpx`.
+Core dependencies are minimal: `pydantic`, `python-frontmatter`, `pyyaml`, `httpx`, and `python-dotenv`.
 
 ## Provider Extras
 

@@ -2,6 +2,45 @@
 
 All notable changes to AgentFlow are documented here.
 
+## 0.14.0
+
+See the [Projects and the Command Line](guides/projects.md) guide.
+
+### Added
+
+- **An `agentflow` command.** `init` creates a working project, `check` finds mistakes without calling a
+  model, and `run` runs a workflow or one agent, asks for approvals, and keeps a history of runs.
+- **`Project`** does the same from Python.
+- **`@tool` and `@handler`** turn functions into tools and workflow handlers. `@tool` works out the input
+  schema, checks inputs, and can require approval.
+- **More data in events:** which agent and step a tool call belongs to, step inputs, model replies,
+  thinking text and token usage, and each `foreach` repetition's input and output.
+  `events.ALL_EVENTS` lists every type.
+- `NodeOutput.iterations` has each repetition of a `foreach` step. The step's metadata now has their
+  combined `total_usage` and `tool_calls`.
+- AgentFlow now depends on `python-dotenv`.
+
+### Changed
+
+- **`LoggingEventHandler` logs more,** because it logs all event data. That now includes model replies
+  and step inputs. Check this if your logs are shared.
+- Langfuse traces now show the names of tools. Step inputs are not sent.
+- **Agents may receive instructions they never saw before,** because of the first fix below. Look for
+  workflow inputs that contain sentences, and check that you still want them. They can change an
+  agent's answers and use more tokens.
+
+### Fixed
+
+- **Plain text with a full stop in it reaches the agent.** A step input such as
+  `task: "Compare these. Then summarize."` was read as a reference to a step's output and arrived
+  blank. References such as `research.text` work as before. See
+  [Reference syntax](concepts/workflows.md#reference-syntax).
+- **Every starting step gets the initial message.** With several, only the first to run did.
+- **A failed `foreach` step is reported as failed,** with an `ERROR` event and `error` in
+  `NODE_COMPLETED`.
+- **Cancelling a workflow stops its `mode: async` steps.** They previously carried on.
+- **Waiting for approval no longer uses up `max_seconds`.**
+
 ## 0.13.0
 
 See the [Agentic Loop](guides/agentic-loop.md) guide.

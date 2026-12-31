@@ -1,0 +1,2 @@
+# Packages your tools need go here too
+gittielabs-agentflow[$extra]
