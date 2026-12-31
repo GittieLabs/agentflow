@@ -11,13 +11,16 @@ from string import Template
 from agentflow.project.models import KINDS
 from agentflow.project.problems import Problem, ProjectError
 from agentflow.project.runs import IGNORE_HISTORY
+from agentflow.project.settings import load_settings
 
 # The OpenAI providers have none, since the right one depends on the account.
 # Keep these the same as in examples/live_check.py, which tests them.
 DEFAULT_MODELS = {"anthropic": "claude-sonnet-5-6", "google": "gemini-flash-latest"}
 
 # Named without the dot in the package, where build tools would act on them
-_DOTTED = {"gitignore": ".gitignore", "env.example": ".env.example"}
+_DOTTED = {
+    "gitignore": ".gitignore", "env.example": ".env.example", "dockerignore": ".dockerignore",
+}
 
 
 def create_project(
@@ -41,16 +44,44 @@ def create_project(
         "name": json.dumps(folder.resolve().name, ensure_ascii=False),  # Quoted, for YAML
         "provider": provider, "model": model, "extra": kind.extra, "key": kind.key_variable,
     }
+    template = files("agentflow.project") / "template"
     contents = {
-        name: Template(text).substitute(values)
-        for name, text in _template(files("agentflow.project") / "template").items()
+        name: Template(text).substitute(values) for name, text in _template(template).items()
     }
+    contents |= _template(template / "docker")
     contents[".agentflow/.gitignore"] = IGNORE_HISTORY
+    _write(folder, contents)
+    return provider
 
+
+def add_docker(folder: Path) -> None:
+    """Add what an existing project needs to run in Docker.
+
+    Raises:
+        ProjectError: if the folder isn't a project, or a file is in the way.
+    """
+    settings, problems = load_settings(folder)
+    if settings is None or any(problem.severity == "error" for problem in problems):
+        raise ProjectError(problems)
+    template = files("agentflow.project") / "template"
+    contents = _template(template / "docker")
+    if not (folder / "requirements.txt").exists():
+        named = settings.providers.get(settings.provider or "")
+        kind = KINDS.get(named.type if named else settings.provider or "")
+        extra = kind.extra if kind else "all"  # Without one, agents choose their own
+        text = (template / "requirements.txt").read_text(encoding="utf-8")
+        contents["requirements.txt"] = Template(text).substitute(extra=extra)
+    if not (folder / ".agentflow/.gitignore").exists():
+        contents[".agentflow/.gitignore"] = IGNORE_HISTORY
+    _write(folder, contents)
+
+
+def _write(folder: Path, contents: Mapping[str, str]) -> None:
+    """Write new files, or none if any of them exists."""
     if existing := sorted(name for name in contents if (folder / name).exists()):
         raise ProjectError([Problem(
             "error", f"These files already exist: {', '.join(existing)}. Nothing was changed.",
-            fix="Choose another folder.",
+            fix="Choose another folder, or move them first.",
         )])
     (folder / ".agentflow").mkdir(mode=0o700, parents=True, exist_ok=True)
     for name, text in contents.items():
@@ -58,7 +89,6 @@ def create_project(
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "x", encoding="utf-8") as file:
             file.write(text)
-    return provider
 
 
 def _only_provider_with_a_key(env: Mapping[str, str]) -> str:
@@ -77,7 +107,7 @@ def _template(folder: Traversable, inside: str = "") -> dict[str, str]:
     found = {}
     for item in folder.iterdir():
         if item.is_dir():
-            if item.name != "__pycache__":
+            if item.name not in ("__pycache__", "docker"):  # Docker's files contain $
                 found.update(_template(item, f"{inside}{item.name}/"))
         else:
             name = _DOTTED.get(item.name, item.name)

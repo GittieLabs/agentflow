@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import os
+import re
 import runpy
 from pathlib import Path
 
 import pytest
+import yaml
 
 from agentflow import cli
 from agentflow.project import models, project as project_module
@@ -62,8 +64,8 @@ def test_files_that_keep_secrets_and_history_out_of_git():
     assert cli.main(["init", "p", "--provider", "google"]) == 0
     assert ".env" in Path("p/.gitignore").read_text().splitlines()
     assert Path("p/.agentflow/.gitignore").read_text() == "*\n!.gitignore\n"
-    assert Path("p/.env.example").read_text().strip().endswith("GEMINI_API_KEY=")
-    assert "gittielabs-agentflow[google]" in Path("p/requirements.txt").read_text()
+    assert Path("p/.env.example").read_text().splitlines()[1] == "GEMINI_API_KEY="
+    assert "gittielabs-agentflow[serve,google]" in Path("p/requirements.txt").read_text()
 
 
 @pytest.mark.parametrize("key, provider", [
@@ -92,7 +94,7 @@ def test_openai_needs_a_model(capsys, provider):
     assert not Path("p").exists()
     assert cli.main(["init", "p", "--provider", provider, "--model", "some-model"]) == 0
     assert "model: some-model" in Path("p/agentflow.yaml").read_text()
-    assert "[openai]" in Path("p/requirements.txt").read_text()
+    assert "[serve,openai]" in Path("p/requirements.txt").read_text()
 
 
 def test_nothing_is_overwritten(capsys):
@@ -123,3 +125,79 @@ def test_default_models_match_the_live_check():
     assert DEFAULT_MODELS == {
         names.get(name, name): model for name, (_, _, model) in providers.items() if model
     }
+
+
+# ── Docker ───────────────────────────────────────────────────────────────────
+
+DOCKER = {"Dockerfile", "compose.yaml", ".dockerignore"}
+
+
+def test_new_project_can_run_in_docker():
+    assert cli.main(["init", "p", "--provider", "google"]) == 0
+    assert DOCKER <= files_in("p")
+    compose = yaml.safe_load(Path("p/compose.yaml").read_text())
+    [service] = compose["services"].values()
+    assert service["ports"] == ["127.0.0.1:${AGENTFLOW_PORT:-8400}:8400"]  # This computer only
+    assert service["user"] == "${AGENTFLOW_UID:-1000}:${AGENTFLOW_GID:-1000}"
+    assert service["volumes"] == [".:/project:ro", "./.agentflow:/project/.agentflow"]
+    assert Path("p/.dockerignore").read_text().split() == ["*", "!requirements.txt"]  # So never .env
+    dockerfile = Path("p/Dockerfile").read_text()
+    [oldest] = re.findall(r"gittielabs-agentflow\[serve\]>=([\d.]+)", dockerfile)
+    assert oldest == "0.15"  # The first with a browser page
+
+
+def test_docker_files_for_an_existing_project(capsys, monkeypatch):
+    Path("agentflow.yaml").write_text("name: p\nprovider: google\nmodel: m\n")
+    assert cli.main(["init", "--docker"]) == 0
+    assert "docker compose up" in capsys.readouterr().out
+    assert files_in(".") == {"agentflow.yaml", "requirements.txt", ".agentflow/.gitignore"} | DOCKER
+    assert "[serve,google]" in Path("requirements.txt").read_text()
+
+
+def test_docker_requirements_for_other_providers():
+    for settings, extras in [
+        ("", "all"),  # Agents choose their own
+        ("provider: local\nproviders:\n  local: {type: openai, base_url: 'http://x'}\n", "openai"),
+    ]:
+        folder = Path(extras)
+        folder.mkdir()
+        (folder / "agentflow.yaml").write_text(f"name: p\n{settings}")
+        assert cli.main(["init", extras, "--docker"]) == 0
+        assert f"[serve,{extras}]" in (folder / "requirements.txt").read_text()
+
+
+def test_docker_files_leave_other_files_alone():
+    Path("p/.agentflow").mkdir(parents=True)
+    Path("p/agentflow.yaml").write_text("name: p\nprovider: google\nmodel: m\n")
+    Path("p/requirements.txt").write_text("mine")
+    Path("p/.agentflow/.gitignore").write_text("mine")
+    assert cli.main(["init", "p", "--docker"]) == 0
+    assert DOCKER <= files_in("p")
+    assert Path("p/requirements.txt").read_text() == "mine"
+    assert Path("p/.agentflow/.gitignore").read_text() == "mine"
+
+
+def test_docker_files_are_not_overwritten(capsys):
+    Path("agentflow.yaml").write_text("name: p\nprovider: google\nmodel: m\n")
+    Path("compose.yaml").write_text("mine")
+    assert cli.main(["init", ".", "--docker"]) == 2
+    assert "compose.yaml" in capsys.readouterr().err
+    assert files_in(".") == {"agentflow.yaml", "compose.yaml"}
+    assert Path("compose.yaml").read_text() == "mine"
+
+
+@pytest.mark.parametrize("settings", [None, "name: [", "name: p\nprovider: nothing"])
+def test_docker_files_need_a_working_project(capsys, settings):
+    if settings:
+        Path("agentflow.yaml").write_text(settings)
+    before = files_in(".")
+    assert cli.main(["init", "--docker"]) == 2
+    err = capsys.readouterr().err
+    assert "agentflow.yaml" in err and "Traceback" not in err
+    assert files_in(".") == before
+
+
+@pytest.mark.parametrize("options", [[], ["--docker", "--provider", "google"], ["--docker", "--model", "m"]])
+def test_options_that_do_not_belong_together(capsys, options):
+    assert cli.main(["init", *options]) == 2
+    assert files_in(".") == set()

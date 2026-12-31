@@ -1,0 +1,20 @@
+# Start with: docker compose up --build
+# Then open the link it shows.
+services:
+  agentflow:
+    build: .
+    init: true
+    # On Linux, set these in .env if `id -u` or `id -g` doesn't show 1000
+    user: "${AGENTFLOW_UID:-1000}:${AGENTFLOW_GID:-1000}"
+    ports:
+      # Only this computer can connect. Set AGENTFLOW_PORT in .env if 8400 is in use.
+      - "127.0.0.1:${AGENTFLOW_PORT:-8400}:8400"
+    environment:
+      AGENTFLOW_PORT: "${AGENTFLOW_PORT:-8400}"  # For the link it shows
+    volumes:
+      # Agents can read the project, but only change its history
+      - .:/project:ro
+      - ./.agentflow:/project/.agentflow
+    extra_hosts:
+      # Reaches programs on this computer, such as a local model, as host.docker.internal
+      - "host.docker.internal:host-gateway"

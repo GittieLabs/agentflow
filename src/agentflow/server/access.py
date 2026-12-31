@@ -19,6 +19,7 @@ from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from agentflow.project.problems import Problem, ProjectError
 from agentflow.project.runs import IGNORE_HISTORY
 
 logger = logging.getLogger("agentflow.server")
@@ -44,6 +45,17 @@ def load_token(folder: Path) -> str:
             return token
     except FileNotFoundError:
         pass
+    try:
+        return _create_token(home, path)
+    except PermissionError as exc:
+        raise ProjectError([Problem(
+            "error", f"The project's history can't be written to {home}.",
+            fix="Make sure that you own that folder. With Docker on Linux, also set AGENTFLOW_UID "
+            "and AGENTFLOW_GID in .env to the numbers that `id -u` and `id -g` show.",
+        )]) from exc
+
+
+def _create_token(home: Path, path: Path) -> str:
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     ignore = home / ".gitignore"
     if not ignore.exists():

@@ -20,7 +20,7 @@ from agentflow import __version__, events
 from agentflow._threads import in_thread
 from agentflow.agent.tool_runner import ToolApproval, ToolApprovalRequest
 from agentflow.project import Problem, Project, ProjectError, RunEvent, RunRecord
-from agentflow.project.create import create_project
+from agentflow.project.create import add_docker, create_project
 from agentflow.project.models import KINDS, is_installed
 from agentflow.project.runs import valid_unicode
 from agentflow.project.settings import PROVIDER_TYPES, load_environment
@@ -40,6 +40,11 @@ def main(argv: list[str] | None = None) -> int:
     """Run the command, and return its exit code."""
     try:
         args = _parser().parse_args(argv)
+        if args.command is _init:
+            if args.docker and (args.provider or args.model):
+                args.usage_error("--docker uses the project's own provider and model")
+            if not args.docker and not args.folder:
+                args.usage_error("say which folder to create the project in")
     except SystemExit as exc:  # argparse has already said what is wrong
         return exc.code if isinstance(exc.code, int) else COULD_NOT_START
 
@@ -72,12 +77,16 @@ def _parser() -> argparse.ArgumentParser:
     )
 
     init = commands.add_parser("init", help="create a small working project")
-    init.add_argument("folder", type=Path, help="where to create it")
+    init.add_argument("folder", type=Path, nargs="?", help="where to create it")
+    init.add_argument(
+        "--docker", action="store_true",
+        help="only add the files for Docker, to a project that already exists",
+    )
     init.add_argument(
         "--provider", choices=PROVIDER_TYPES, help="by default, the one whose key is set"
     )
     init.add_argument("--model", help="required for the OpenAI providers")
-    init.set_defaults(command=_init)
+    init.set_defaults(command=_init, usage_error=init.error)
 
     check = commands.add_parser(
         "check", parents=[project], help="report problems without calling a model"
@@ -133,6 +142,10 @@ def _open(folder: Path) -> Project:
 
 async def _init(args: argparse.Namespace, out: TextIO) -> int:
     try:
+        if args.docker:
+            add_docker(args.folder or Path())
+            print("Added the files for Docker. Next:\n\n  docker compose up --build", file=out)
+            return 0
         provider = create_project(args.folder, args.provider, args.model, os.environ)
     except ProjectError as exc:
         _show_problems(exc.problems, sys.stderr)
@@ -147,6 +160,7 @@ async def _init(args: argparse.Namespace, out: TextIO) -> int:
     if not os.environ.get(key):
         steps.append(f"cp .env.example .env    # then add your {key}")
     steps += ["agentflow check", 'agentflow run article "The history of tea"']
+    steps.append("agentflow serve         # the same, in your browser")
     print("Created a project that writes short articles. Next:\n", file=out)
     for step in steps:
         print(f"  {step}", file=out)

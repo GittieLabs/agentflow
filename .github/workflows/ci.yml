@@ -111,6 +111,9 @@ jobs:
           curl -fsS "http://127.0.0.1:8400$(curl -s http://127.0.0.1:8400/ | grep -o '/assets/[^"]*\.js')" > /dev/null
           kill %1
 
+      - name: Run a project in Docker
+        run: scripts/check_docker.sh dist/*.whl
+
   lint:
     runs-on: ubuntu-latest
     steps:

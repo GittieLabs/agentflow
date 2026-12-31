@@ -1,6 +1,7 @@
 """Who may use the server."""
 from __future__ import annotations
 
+import os
 import stat
 import subprocess
 import sys
@@ -10,7 +11,7 @@ import pytest
 pytest.importorskip("starlette")
 import httpx  # noqa: E402
 
-from agentflow import Project  # noqa: E402
+from agentflow import Project, ProjectError  # noqa: E402
 from agentflow.project.create import create_project  # noqa: E402
 from agentflow.project import models  # noqa: E402
 from agentflow.server import app as app_module  # noqa: E402
@@ -185,6 +186,15 @@ def test_library_works_without_the_server_packages():
     code = ("import sys; sys.modules['starlette'] = sys.modules['uvicorn'] = None\n"
             "import agentflow, agentflow.cli")
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs folders it can't write to")
+def test_history_folder_that_cannot_be_written(tmp_path):
+    (tmp_path / ".agentflow").mkdir(mode=0o500)
+    with pytest.raises(ProjectError) as caught:
+        load_token(tmp_path)
+    [problem] = caught.value.problems
+    assert ".agentflow" in problem.message and "AGENTFLOW_UID" in problem.fix
 
 
 # ── The page's own files ─────────────────────────────────────────────────────
