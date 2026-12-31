@@ -25,9 +25,16 @@ See the [Projects and the Command Line](guides/projects.md) guide.
 - **`LoggingEventHandler` logs more,** because it logs all event data. That now includes model replies
   and step inputs. Check this if your logs are shared.
 - Langfuse traces now show the names of tools. Step inputs are not sent.
+- **Agents may receive instructions they never saw before,** because of the first fix below. Look for
+  workflow inputs that contain sentences, and check that you still want them. They can change an
+  agent's answers and use more tokens.
 
 ### Fixed
 
+- **Plain text with a full stop in it reaches the agent.** A step input such as
+  `task: "Compare these. Then summarize."` was read as a reference to a step's output and arrived
+  blank. References such as `research.text` work as before. See
+  [Reference syntax](concepts/workflows.md#reference-syntax).
 - **Every starting step gets the initial message.** With several, only the first to run did.
 - **A failed `foreach` step is reported as failed,** with an `ERROR` event and `error` in
   `NODE_COMPLETED`.

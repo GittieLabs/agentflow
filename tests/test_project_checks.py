@@ -205,17 +205,15 @@ def test_step_using_a_step_that_does_not_run_before_it(check):
     assert "'b'" in problem.message and "next" in problem.fix
 
 
-def test_plain_text_as_an_input_is_fine(check):
-    assert check({WORKFLOW: steps("id: a, agent: writer, inputs: {message: Hello}")}) == []
+@pytest.mark.parametrize("text", ["Hello", "Compare the two. Then stop.", "Summarize. Be brief."])
+def test_plain_text_as_an_input_is_fine(check, text):
+    assert check({WORKFLOW: steps(f"id: a, agent: writer, inputs: {{task: '{text}'}}")}) == []
 
 
-def test_text_that_a_full_stop_would_turn_blank(check):
-    problem = only(
-        check({WORKFLOW: steps("id: a, agent: writer, inputs: {task: Compare the two. Then stop}")}),
-        "error", WORKFLOW, "nodes.a.inputs.task",
-    )
-    assert "blank" in problem.message and "full stop" in problem.message
-    assert "prompt" in problem.fix
+def test_plain_text_cannot_be_repeated_over(check):
+    problem = only(check({WORKFLOW: steps("id: a, agent: writer, foreach: Compare the two. Then stop")}),
+                   "error", WORKFLOW, "nodes.a.foreach")
+    assert "no step called" in problem.message
 
 
 def test_workflow_that_loops_or_is_empty(check):

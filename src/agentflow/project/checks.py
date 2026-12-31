@@ -27,6 +27,7 @@ from agentflow.project.settings import (
 )
 from agentflow.router.rules import RuleConditionError, RuleEvaluator
 from agentflow.workflow.dag import WorkflowDAG
+from agentflow.workflow.node import is_plain_text
 
 Config = TypeVar("Config", bound=BaseModel)
 
@@ -271,8 +272,7 @@ class _Checker:
         if node.foreach:
             self.check_reference(file, f"nodes.{node.id}.foreach", node.foreach, node, dag, earlier)
         for name, reference in node.inputs.items():
-            # Without a dot it's used as plain text
-            if "." in reference:
+            if not is_plain_text(reference):
                 setting = f"nodes.{node.id}.inputs.{name}"
                 self.check_reference(file, setting, reference, node, dag, earlier)
         if node.agent and not node.inputs and not node.foreach and earlier:
@@ -299,12 +299,6 @@ class _Checker:
                     "Only a workflow's first steps can use '__initial__'.", file, setting,
                     "Use an earlier step's output.",
                 )
-        elif step not in dag.nodes and " " in step:
-            self.error(
-                "This text would reach the agent blank, because a full stop makes AgentFlow look "
-                "for a step's output.", file, setting,
-                "Move the instruction to the agent's prompt, or remove the full stops.",
-            )
         elif step not in dag.nodes:
             self.error(
                 f"There is no step called '{step}'.", file, setting,

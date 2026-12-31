@@ -208,7 +208,7 @@ receive an empty message.
 
 ### Reference syntax
 
-All input values use dot notation to reference prior node outputs:
+Input values use dot notation to reference prior node outputs:
 
 ```yaml
 inputs:
@@ -227,10 +227,14 @@ can reference a grandparent or sibling node directly.  That said, always add
 the corresponding DAG edge (`next:` entry) so the execution order is
 guaranteed.
 
-> **Important:** a value with no full stop in it is passed on as plain text.
-> One that has a full stop is always read as a reference, so an instruction
-> such as `task: "Compare these. Then summarize."` reaches the agent blank.
-> Put instructions in the agent's prompt instead.
+An input can also be plain text, such as
+`task: "Compare these. Then summarize."`, which reaches the agent unchanged.
+
+> **Important:** a single word with a full stop inside it, such as
+> `report.pdf` or `https://example.com`, is still read as a reference and
+> reaches the agent blank. So is text with `.text` or `.artifacts` straight
+> after its first word or words. `agentflow check` reports both. Before
+> 0.14.0, any text containing a full stop reached the agent blank.
 
 ## Code Handler Nodes
 
