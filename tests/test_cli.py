@@ -254,8 +254,11 @@ def test_without_a_terminal_the_tool_is_denied(folder, capsys, monkeypatch):
 
 # ── Ctrl-C ───────────────────────────────────────────────────────────────────
 
+# Shells make background jobs ignore Ctrl-C, and programs they start inherit that
 DRIVER = """
+import signal
 import sys
+signal.signal(signal.SIGINT, signal.default_int_handler)
 sys.path.insert(0, {tests!r})
 from test_cli import FakeModel
 from agentflow import cli
