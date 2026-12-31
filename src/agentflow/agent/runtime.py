@@ -54,12 +54,16 @@ class _Run:
     node_id: str | None
     session_id: str | None
     started: float = field(default_factory=lambda: _now())
+    waited: float = 0.0  # Seconds spent waiting for approvals
     calls: int = 0
     usage: dict[str, Any] = field(default_factory=dict)  # Last call
     total_usage: dict[str, int] = field(default_factory=lambda: {
         "input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0,
     })
     warned_no_usage: bool = False
+
+    def add_wait(self, seconds: float) -> None:
+        self.waited += seconds
 
 
 def _assistant_message(response: AgentResponse) -> Message:
@@ -168,7 +172,8 @@ class AgentExecutor:
             if response.stop_reason == "tool_use" and response.tool_calls and self._tools:
                 messages.append(assistant)
                 results = await self._runner.run_all(
-                    response.tool_calls, tool_defs, run.calls - 1, node_id, session_id
+                    response.tool_calls, tool_defs, run.calls - 1, node_id, session_id,
+                    on_waited=run.add_wait,
                 )
                 tool_calls_log.extend(
                     {
@@ -205,7 +210,7 @@ class AgentExecutor:
         if max_tokens is not None and sum(run.total_usage.values()) >= max_tokens:
             return "max_total_tokens"
         max_seconds = self._config.max_seconds
-        if max_seconds is not None and _now() - run.started >= max_seconds:
+        if max_seconds is not None and _now() - run.started - run.waited >= max_seconds:
             return "max_seconds"
         return None
 

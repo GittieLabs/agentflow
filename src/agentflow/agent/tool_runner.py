@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -105,10 +106,12 @@ class ToolRunner:
         round_num: int,
         node_id: str | None,
         session_id: str | None,
+        on_waited: Callable[[float], None] = lambda seconds: None,
     ) -> list[ToolResult]:
         """Run every call and return their results in the same order.
 
-        `definitions` are the tools the model was offered.
+        `definitions` are the tools the model was offered. `on_waited` is told
+        how long each approval took.
         """
         # Approvers and event handlers get copies, so what was approved is what runs
         calls = copy.deepcopy(calls)
@@ -116,7 +119,7 @@ class ToolRunner:
         if self._config.parallel_tool_calls:
             # Ask one at a time, so a person never sees overlapping requests
             refusals = [
-                await self._refusal(call, offered, node_id, session_id) for call in calls
+                await self._refusal(call, offered, node_id, session_id, on_waited) for call in calls
             ]
             tasks = [
                 asyncio.create_task(self._run(call, refusal, round_num, node_id, session_id))
@@ -132,7 +135,7 @@ class ToolRunner:
         return [
             await self._run(
                 call,
-                await self._refusal(call, offered, node_id, session_id),
+                await self._refusal(call, offered, node_id, session_id, on_waited),
                 round_num, node_id, session_id,
             )
             for call in calls
@@ -144,6 +147,7 @@ class ToolRunner:
         offered: set[str] | None,
         node_id: str | None,
         session_id: str | None,
+        on_waited: Callable[[float], None],
     ) -> str | None:
         """Return why a call must not run, or None if it may."""
         if call.error:
@@ -157,11 +161,13 @@ class ToolRunner:
             copy.deepcopy(call), self._config.name, node_id, session_id
         )
         reason = ""
+        asked = time.monotonic()
         try:
             answer = await self._approve(request)  # type: ignore[misc]
         except Exception:
             logger.exception("Approval for %s failed; denying it", call.name)
             answer, reason = False, "the approval request failed"
+        on_waited(time.monotonic() - asked)
         if isinstance(answer, ToolApproval):
             answer, reason = answer.approved, answer.reason
         approved = answer is True  # Anything unclear is a denial

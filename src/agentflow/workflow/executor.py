@@ -124,18 +124,32 @@ class WorkflowExecutor:
         if errors:
             raise ValueError(f"Invalid workflow: {'; '.join(errors)}")
 
+        # Nodes with mode: async that are running in the background, dispatched
+        # without the wave loop waiting on them. Drained (results merged into
+        # outputs/completed) either when the loop runs out of graph-ready work
+        # or once the whole DAG is otherwise done.
+        background: dict[str, asyncio.Task] = {}
+        try:
+            return await self._run_waves(background, initial_message, session_id, variables)
+        finally:
+            # Left only if the workflow was cancelled or aborted. Never return
+            # with a background task still in flight.
+            for task in background.values():
+                task.cancel()
+            await asyncio.gather(*background.values(), return_exceptions=True)
+
+    async def _run_waves(
+        self,
+        background: dict[str, asyncio.Task],
+        initial_message: str,
+        session_id: str | None,
+        variables: dict[str, Any] | None,
+    ) -> dict[str, NodeOutput]:
         outputs: dict[str, NodeOutput] = {}
         completed: set[str] = set()
 
         # Seed entry nodes with the initial message
         entry_nodes = set(self._dag.entry_nodes())
-
-        # Nodes with mode: async that are running in the background, dispatched
-        # without the wave loop waiting on them. Drained (results merged into
-        # outputs/completed) either when the loop runs out of graph-ready work
-        # or once the whole DAG is otherwise done — run() never returns with a
-        # background task still in flight.
-        background: dict[str, asyncio.Task] = {}
 
         # Process nodes in waves until all are complete
         while True:
@@ -192,8 +206,6 @@ class WorkflowExecutor:
                         if self._events:
                             await self._events.emit(ERROR, {"node": nid, "error": str(result)})
                         if self._dag.nodes[nid].on_error == "abort":
-                            for task in background.values():
-                                task.cancel()
                             raise WorkflowNodeError(nid, result) from result
                         outputs[nid] = NodeOutput(
                             node_id=nid,
@@ -217,8 +229,6 @@ class WorkflowExecutor:
                     if self._events:
                         await self._events.emit(ERROR, {"node": nid, "error": str(exc)})
                     if self._dag.nodes[nid].on_error == "abort":
-                        for task in background.values():
-                            task.cancel()
                         raise WorkflowNodeError(nid, exc) from exc
                     outputs[nid] = NodeOutput(
                         node_id=nid,
@@ -267,11 +277,6 @@ class WorkflowExecutor:
                 if self._events:
                     await self._events.emit(ERROR, {"node": nid, "error": str(exc)})
                 if self._dag.nodes[nid].on_error == "abort":
-                    # Cancel other still-running background tasks before
-                    # propagating — otherwise they'd be left dangling once
-                    # this exception unwinds run().
-                    for other in background.values():
-                        other.cancel()
                     raise WorkflowNodeError(nid, exc) from exc
                 result = NodeOutput(
                     node_id=nid,
@@ -294,9 +299,9 @@ class WorkflowExecutor:
         """Execute a single node — dispatches to handler, foreach, or LLM path."""
         node = self._dag.nodes[node_id]
 
-        # For entry nodes with no prior outputs, inject the initial message
+        # Every entry node gets the initial message, whichever runs first
         effective_outputs = dict(prior_outputs)
-        if node_id in entry_nodes and not prior_outputs:
+        if node_id in entry_nodes:
             effective_outputs["__initial__"] = NodeOutput(
                 node_id="__initial__",
                 agent_id="",
@@ -331,6 +336,7 @@ class WorkflowExecutor:
             await self._events.emit(NODE_COMPLETED, {
                 "node": node_id,
                 "agent": result.agent_id,
+                "error": bool(result.metadata.get("error")),
             })
 
         return result
@@ -513,6 +519,8 @@ class WorkflowExecutor:
                 )
                 if node.on_error == "abort":
                     raise WorkflowNodeError(node_id, exc) from exc
+                if self._events:
+                    await self._events.emit(ERROR, {"node": node_id, "error": str(exc)})
                 return NodeOutput(
                     node_id=node_id,
                     agent_id=node.agent or node.handler or "",
