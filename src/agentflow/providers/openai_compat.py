@@ -18,6 +18,7 @@ from typing import Any
 
 from agentflow.providers._openai import TemperatureSupport, is_unsupported, parse_arguments
 from agentflow.providers._params import merge_params
+from agentflow.providers._replay import thinking_metadata
 from agentflow.types import AgentResponse, Message, Role, ToolCall
 
 logger = logging.getLogger("agentflow.providers.openai_compat")
@@ -220,6 +221,8 @@ class OpenAICompatProvider:
             stop_reason=stop_reason,
             usage=usage,
             raw=response,
+            # Not part of OpenAI's API, but several compatible servers send it
+            metadata=thinking_metadata(getattr(msg, "reasoning_content", None)),
         )
 
 

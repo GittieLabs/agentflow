@@ -86,3 +86,5 @@ class NodeOutput:
     metadata: dict[str, Any] = field(default_factory=dict)
     # The conversation behind an agent's answer, to pass as `history` later.
     messages: list[Message] = field(default_factory=list)
+    # For a ``foreach`` step, each repetition's own output, in order.
+    iterations: list[NodeOutput] = field(default_factory=list)

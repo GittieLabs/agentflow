@@ -58,6 +58,19 @@ HandlerFn = Callable[
 ]
 
 
+def _combined_metadata(outputs: list[NodeOutput]) -> dict[str, Any]:
+    """Total the tokens and tool calls of a step's repetitions, if it ran an agent."""
+    usages = [o.metadata["total_usage"] for o in outputs if "total_usage" in o.metadata]
+    if not usages:
+        return {}
+    total: dict[str, int] = {}
+    for usage in usages:
+        for key, count in usage.items():
+            total[key] = total.get(key, 0) + count
+    calls = [call for o in outputs for call in o.metadata.get("tool_calls", [])]
+    return {"total_usage": total, "tool_calls": calls}
+
+
 class WorkflowExecutor:
     """
     Executes a workflow DAG by walking nodes in dependency order.
@@ -279,9 +292,6 @@ class WorkflowExecutor:
         variables: dict[str, Any] | None,
     ) -> NodeOutput:
         """Execute a single node — dispatches to handler, foreach, or LLM path."""
-        if self._events:
-            await self._events.emit(NODE_STARTED, {"node": node_id})
-
         node = self._dag.nodes[node_id]
 
         # For entry nodes with no prior outputs, inject the initial message
@@ -292,6 +302,16 @@ class WorkflowExecutor:
                 agent_id="",
                 text=initial_message,
             )
+
+        if self._events:
+            started: dict[str, Any] = {"node": node_id}
+            if node.foreach:
+                items = NodeRunner.resolve_ref_raw(node.foreach, effective_outputs)
+                started["input"] = ""  # Each repetition has its own
+                started["total"] = len(items) if isinstance(items, list) else 0
+            else:
+                started["input"] = NodeRunner.resolve_message(node.inputs, effective_outputs)
+            await self._events.emit(NODE_STARTED, started)
 
         # Dispatch based on node type
         if node.foreach:
@@ -366,6 +386,8 @@ class WorkflowExecutor:
                 text=result.text,
                 artifacts=result.artifacts,
                 metadata=result.metadata,
+                messages=result.messages,
+                iterations=result.iterations,
             )
 
         # Emit handler result so observers can react to handler outputs
@@ -426,6 +448,7 @@ class WorkflowExecutor:
 
         total = len(items)
         iteration_results: list[str] = []
+        outputs: list[NodeOutput] = []
 
         for i, item in enumerate(items):
             # Serialize item for text representation
@@ -483,6 +506,7 @@ class WorkflowExecutor:
                         variables=iter_vars,
                     )
                 iteration_results.append(result.text)
+                outputs.append(result)
             except Exception as exc:
                 logger.error(
                     "Foreach %s: iteration %d failed: %s", node_id, i, exc
@@ -503,7 +527,9 @@ class WorkflowExecutor:
                         "failed_index": i,
                         "completed": i,
                         "total": total,
+                        **_combined_metadata(outputs),
                     },
+                    iterations=outputs,
                 )
 
             if self._events:
@@ -511,6 +537,8 @@ class WorkflowExecutor:
                     "node": node_id,
                     "index": i,
                     "total": total,
+                    "input": NodeRunner.resolve_message(node.inputs, effective),
+                    "output": result.text,
                 })
 
         # Merge all iteration results
@@ -522,5 +550,7 @@ class WorkflowExecutor:
             metadata={
                 "foreach": True,
                 "iterations": total,
+                **_combined_metadata(outputs),
             },
+            iterations=outputs,
         )

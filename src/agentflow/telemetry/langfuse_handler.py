@@ -240,7 +240,7 @@ class LangfuseEventHandler:
             node_span = root_span.start_observation(
                 name=node,
                 as_type="span",
-                input=data,
+                input={"node": node},  # Not the step's input, which may be private
             )
             self._node_spans[node] = node_span
             logger.debug("Langfuse node span created: %s", node)
@@ -296,7 +296,6 @@ class LangfuseEventHandler:
             tool_span = node_span.start_observation(
                 name=f"tool:{tool_name}",
                 as_type="tool",
-                input=data.get("input"),
                 metadata={"round": data.get("round")},
             )
             # Tool spans are fire-and-forget for now — end immediately

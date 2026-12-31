@@ -119,7 +119,7 @@ class ToolRunner:
                 await self._refusal(call, offered, node_id, session_id) for call in calls
             ]
             tasks = [
-                asyncio.create_task(self._run(call, refusal, round_num))
+                asyncio.create_task(self._run(call, refusal, round_num, node_id, session_id))
                 for call, refusal in zip(calls, refusals)
             ]
             try:
@@ -131,7 +131,9 @@ class ToolRunner:
                 await asyncio.gather(*tasks, return_exceptions=True)
         return [
             await self._run(
-                call, await self._refusal(call, offered, node_id, session_id), round_num
+                call,
+                await self._refusal(call, offered, node_id, session_id),
+                round_num, node_id, session_id,
             )
             for call in calls
         ]
@@ -165,22 +167,35 @@ class ToolRunner:
         approved = answer is True  # Anything unclear is a denial
         if self._events:
             await self._events.emit(TOOL_APPROVAL, {
+                "id": call.id,
                 "tool": call.name,
                 "input": copy.deepcopy(call.input),
                 "approved": approved,
                 "reason": reason,
+                "agent": self._config.name,
+                "node": node_id,
+                "session_id": session_id,
             })
         if approved:
             return None
         return f"Denied: {reason}" if reason else "Denied"
 
-    async def _run(self, call: ToolCall, refusal: str | None, round_num: int) -> ToolResult:
+    async def _run(
+        self,
+        call: ToolCall,
+        refusal: str | None,
+        round_num: int,
+        node_id: str | None,
+        session_id: str | None,
+    ) -> ToolResult:
+        source = {"agent": self._config.name, "node": node_id, "session_id": session_id}
         if self._events and refusal is None:
             await self._events.emit(TOOL_CALLED, {
                 "id": call.id,
                 "tool": call.name,
                 "input": copy.deepcopy(call.input),
                 "round": round_num,
+                **source,
             })
 
         # Set and read here, inside one task, so parallel calls can't mix results
@@ -197,6 +212,7 @@ class ToolRunner:
         except Exception as exc:
             content, is_error = f"Tool error: {exc}", True
             if self._events:
+                # Names no node: listeners take that to mean the whole node failed
                 await self._events.emit(ERROR, {"tool": call.name, "error": str(exc)})
         raw = last_raw_tool_result.get()
         last_raw_tool_result.set(None)
@@ -210,6 +226,7 @@ class ToolRunner:
                 "raw_result": raw,
                 "result_length": len(content),
                 "is_error": is_error,
+                **source,
             })
         return ToolResult(
             tool_call_id=call.id, content=content, is_error=is_error, name=call.name

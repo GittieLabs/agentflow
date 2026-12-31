@@ -313,6 +313,8 @@ class AgentExecutor:
                 "output_tokens": response.usage.get("output_tokens", 0) if response.usage else 0,
                 "elapsed_ms": elapsed_ms,
                 "tool_calls": len(response.tool_calls),
+                "text": response.text,
+                "thinking": response.metadata.get("thinking") or "",
             })
 
         # Emit thinking text as a trace event (Gemini thinking models only).

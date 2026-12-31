@@ -11,7 +11,13 @@ import inspect
 from typing import Any
 
 from agentflow.providers._params import merge_params
-from agentflow.providers._replay import CONTINUES_TURN, dump_all, make_replay, saved_content
+from agentflow.providers._replay import (
+    CONTINUES_TURN,
+    dump_all,
+    make_replay,
+    saved_content,
+    thinking_metadata,
+)
 from agentflow.types import AgentResponse, Message, Role, ToolCall
 
 logger = logging.getLogger("agentflow.providers.anthropic")
@@ -193,11 +199,14 @@ class AnthropicProvider:
     def _from_api_response(self, response: Any) -> AgentResponse:
         """Convert Anthropic API response to AgentResponse."""
         text_parts: list[str] = []
+        thinking_parts: list[str] = []
         tool_calls: list[ToolCall] = []
 
         for block in response.content:
             if block.type == "text":
                 text_parts.append(block.text)
+            elif block.type == "thinking":
+                thinking_parts.append(block.thinking)
             elif block.type == "tool_use":
                 tool_calls.append(
                     ToolCall(id=block.id, name=block.name, input=block.input)
@@ -226,5 +235,6 @@ class AnthropicProvider:
             stop_reason=stop_reason,
             usage=usage,
             raw=response,
+            metadata=thinking_metadata("".join(thinking_parts)),
             replay=make_replay("anthropic", self._model, dump_all(response.content)),
         )
