@@ -20,6 +20,7 @@ RunStatus = Literal[
     "running", "completed", "completed_with_errors", "failed", "cancelled", "interrupted"
 ]
 HIDDEN = "[hidden]"
+IGNORE_HISTORY = "*\n!.gitignore\n"  # Contents of .agentflow/.gitignore
 SILENT_AFTER = timedelta(seconds=60)  # A live run updates its record every few seconds
 
 _ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
@@ -143,7 +144,7 @@ class RunStore:
         home.mkdir(mode=0o700, parents=True, exist_ok=True)
         ignore = home / ".gitignore"
         if not ignore.exists():
-            ignore.write_text("*\n!.gitignore\n", encoding="utf-8")
+            ignore.write_text(IGNORE_HISTORY, encoding="utf-8")
         self.folder.mkdir(mode=0o700, exist_ok=True)
         (self.folder / record.id).mkdir(mode=0o700)
         self._last_seq[record.id] = 0

@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import sys
 from collections.abc import Awaitable, Callable
 from contextlib import redirect_stdout
@@ -18,7 +19,9 @@ from agentflow import __version__, events
 from agentflow._threads import in_thread
 from agentflow.agent.tool_runner import ToolApproval, ToolApprovalRequest
 from agentflow.project import Problem, Project, ProjectError, RunEvent, RunRecord
-from agentflow.project.settings import load_environment
+from agentflow.project.create import create_project
+from agentflow.project.models import KINDS, is_installed
+from agentflow.project.settings import PROVIDER_TYPES, load_environment
 
 COULD_NOT_START = 2
 CANCELLED = 130  # What shells use for Ctrl-C
@@ -55,7 +58,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="agentflow", description="Check and run AgentFlow projects."
+        prog="agentflow", description="Create, check and run AgentFlow projects."
     )
     parser.add_argument("--version", action="version", version=f"agentflow {__version__}")
     commands = parser.add_subparsers(title="commands", required=True, metavar="COMMAND")
@@ -65,6 +68,14 @@ def _parser() -> argparse.ArgumentParser:
         "--project", type=Path, default=Path("."), metavar="FOLDER",
         help="the project's folder, if it isn't the current one",
     )
+
+    init = commands.add_parser("init", help="create a small working project")
+    init.add_argument("folder", type=Path, help="where to create it")
+    init.add_argument(
+        "--provider", choices=PROVIDER_TYPES, help="by default, the one whose key is set"
+    )
+    init.add_argument("--model", help="required for the OpenAI providers")
+    init.set_defaults(command=_init)
 
     check = commands.add_parser(
         "check", parents=[project], help="report problems without calling a model"
@@ -99,6 +110,31 @@ def _open(folder: Path) -> Project:
     for name, value in load_environment(folder).items():
         os.environ.setdefault(name, value)
     return Project(folder)
+
+
+# ── init ─────────────────────────────────────────────────────────────────────
+
+
+async def _init(args: argparse.Namespace, out: TextIO) -> int:
+    try:
+        provider = create_project(args.folder, args.provider, args.model, os.environ)
+    except ProjectError as exc:
+        _show_problems(exc.problems, sys.stderr)
+        return COULD_NOT_START
+
+    key = KINDS[provider].key_variable
+    steps = []
+    if args.folder.resolve() != Path.cwd():
+        steps.append(f"cd {shlex.quote(str(args.folder))}")
+    if not is_installed(provider):
+        steps.append("pip install -r requirements.txt")
+    if not os.environ.get(key):
+        steps.append(f"cp .env.example .env    # then add your {key}")
+    steps += ["agentflow check", 'agentflow run article "The history of tea"']
+    print("Created a project that writes short articles. Next:\n", file=out)
+    for step in steps:
+        print(f"  {step}", file=out)
+    return 0
 
 
 # ── check ────────────────────────────────────────────────────────────────────

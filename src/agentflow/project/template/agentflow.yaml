@@ -1,0 +1,4 @@
+# Settings for the whole project. Guide: https://gittielabs.github.io/agentflow/guides/projects/
+name: $name
+provider: $provider  # For agents that don't choose their own
+model: $model
