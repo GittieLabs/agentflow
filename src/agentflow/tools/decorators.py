@@ -5,7 +5,6 @@ so there is no separate definition to keep in step with the code.
 """
 from __future__ import annotations
 
-import asyncio
 import inspect
 import json
 from collections.abc import Awaitable, Callable
@@ -15,6 +14,7 @@ from typing import Any, get_type_hints
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 from pydantic_core import to_jsonable_python
 
+from agentflow._threads import in_thread
 from agentflow.types import NodeOutput
 
 TOOL_ATTRIBUTE = "__agentflow_tool__"
@@ -177,7 +177,7 @@ async def _run(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
     if inspect.iscoroutinefunction(fn):
         return await fn(*args, **kwargs)
     # In a thread, so a slow function doesn't hold up everything else
-    result = await asyncio.to_thread(fn, *args, **kwargs)
+    result = await in_thread(fn, *args, **kwargs)
     return await result if inspect.isawaitable(result) else result
 
 

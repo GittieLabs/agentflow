@@ -212,3 +212,43 @@ async def test_handler_may_return_an_output_and_needs_no_docstring():
     described = items.__agentflow_handler__
     assert (described.label, described.description) == ("Make a list", "")
     assert await described.call("", {}) is expected
+
+
+async def test_ordinary_function_left_running_does_not_hold_up_exit():
+    """Python waits for ``asyncio.to_thread`` at exit, however long it takes."""
+    import subprocess
+    import sys
+    import time
+
+    script = '''
+import asyncio, time
+from agentflow import tool
+
+@tool
+def slow() -> str:
+    """Slow."""
+    time.sleep(30)
+
+async def main():
+    task = asyncio.create_task(slow.__agentflow_tool__.call())
+    await asyncio.sleep(0.2)
+    task.cancel()
+
+asyncio.run(main())
+'''
+    started = time.monotonic()
+    done = subprocess.run([sys.executable, "-c", script], timeout=20, capture_output=True)
+    assert (done.returncode, done.stderr) == (0, b"")
+    assert time.monotonic() - started < 15
+
+
+async def test_ordinary_function_that_raises_stop_iteration_does_not_hang():
+    import asyncio
+
+    @tool
+    def odd() -> str:
+        """Odd."""
+        raise StopIteration
+
+    with pytest.raises(RuntimeError):
+        await asyncio.wait_for(odd.__agentflow_tool__.call(), 2)

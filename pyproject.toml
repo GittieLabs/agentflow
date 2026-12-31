@@ -35,6 +35,9 @@ dependencies = [
     "python-dotenv>=1.0",
 ]
 
+[project.scripts]
+agentflow = "agentflow.cli:main"
+
 [project.urls]
 Homepage = "https://github.com/GittieLabs/agentflow"
 Documentation = "https://gittielabs.github.io/agentflow/"

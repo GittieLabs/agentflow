@@ -27,7 +27,7 @@ from agentflow.events import (
 )
 from agentflow.project.checks import check_project
 from agentflow.project.models import choose_model, create_provider
-from agentflow.project.problems import Problem, ProjectError, suggest
+from agentflow.project.problems import Problem, ProjectError, closest, listed
 from agentflow.project.python_files import SETUP_FILE, ProjectSetup, load_python
 from agentflow.project.runs import RunEvent, RunKind, RunRecord, RunStore, now, secret_values
 from agentflow.project.settings import ProjectSettings, load_environment, load_settings
@@ -108,20 +108,28 @@ class Project:
 
     # ── Checking ─────────────────────────────────────────────────────────────
 
-    async def check(self, setup: bool = False) -> list[Problem]:
+    def tool_label(self, name: str) -> str:
+        """Return what to call a tool when showing it to a person."""
+        info = self._python.tools.get(name)
+        return info.label if info else name
+
+    async def check(
+        self, setup: bool = False, variables: Collection[str] = ()
+    ) -> list[Problem]:
         """Return the project's problems, errors first.
 
         Args:
+            variables: Names that will be given values when running.
             setup: Run ``project.py`` too, to know what it adds. It may connect
                 to real systems.
         """
         if not setup or self._setup is not None:
-            return self._check()[1]
+            return self._check(variables=variables)[1]
         try:
             async with self:
-                return self._check()[1]
+                return self._check(variables=variables)[1]
         except ProjectError as exc:
-            return [*exc.problems, *self._check()[1]]
+            return [*exc.problems, *self._check(variables=variables)[1]]
 
     def _check(
         self, running: bool = False, variables: Collection[str] = ()
@@ -172,10 +180,7 @@ class Project:
         loader.load()
         known = loader.workflows if kind == "workflow" else loader.agents
         if target not in known:
-            raise ProjectError([Problem(
-                "error", f"There is no {kind} called '{target}'.",
-                fix=suggest(target, known, f"{kind}s"),
-            )])
+            raise ProjectError([_unknown_target(target, kind, known, loader.agents)])
         if kind == "workflow":
             workflow = loader.get_workflow(target)[0]
         else:
@@ -460,6 +465,17 @@ def _conversation(messages: list[Message]) -> str | None:
 
 async def _nobody_to_ask(request: ToolApprovalRequest) -> ToolApproval:
     return ToolApproval(False, "this tool needs approval, and nobody was there to give it")
+
+
+def _unknown_target(
+    target: str, kind: str, known: Collection[str], agents: Collection[str]
+) -> Problem:
+    fix = f"The {kind}s here are: {listed(known)}."
+    if match := closest(target, known):
+        fix = f"Did you mean '{match}'? {fix}"
+    if target in agents:
+        fix = "It's an agent. To run it by itself, use --agent, or kind='agent' in Python."
+    return Problem("error", f"There is no {kind} called '{target}'.", fix=fix)
 
 
 def _setup_error(doing: str, exc: Exception) -> ProjectError:
