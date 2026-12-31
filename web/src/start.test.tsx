@@ -92,6 +92,16 @@ test("changed tool files need a restart", async () => {
   expect((await screen.findByText(/restart/i)).closest("[role=status]")!.textContent).toMatch(/\.env.*tools\/a\.py|tools\/a\.py.*\.env/);
 });
 
+test("past runs are updated as soon as the run being watched changes", async () => {
+  const made = open("#/run/1", {}, {}, [run("1", { status: "running" })]);
+  await waitFor(() => expect(FakeEventSource.open).toHaveLength(1));
+  const asked = () => made.filter(([, path]) => path === "/api/runs").length;
+  const before = asked();
+  const state = { ...run("1"), variables: {}, tokens: {}, answer: "", error: null, steps: {}, graph: [step("draft")] };
+  act(() => FakeEventSource.open[0]!.send("state", { run: state, approvals: [], mine: true }));
+  await waitFor(() => expect(asked()).toBe(before + 1));
+});
+
 test("something that no longer exists", async () => {
   open("#/workflow/gone");
   expect(await screen.findByText(/no workflow called “gone”/i)).toBeTruthy();

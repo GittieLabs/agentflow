@@ -73,7 +73,7 @@ function Tool({ item, label }: { item: ToolItem; label: string }) {
       <summary>
         <strong>{label}</strong> <span className="preview">{preview(item.input)}</span>
         <span className="outcome">
-          {outcome}{item.endedAt && ` ${duration(item.startedAt, item.endedAt)}`}
+          {outcome}{item.endedAt && item.endedAt !== item.startedAt && ` ${duration(item.startedAt, item.endedAt)}`}
         </span>
       </summary>
       {item.decision && (

@@ -1,11 +1,12 @@
 import dagre from "@dagrejs/dagre";
 import { Handle, Position, ReactFlow, useReactFlow, type Edge, type Node, type NodeProps } from "@xyflow/react";
 import "@xyflow/react/dist/base.css";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef, type RefObject } from "react";
 import type { Approval, Run, Step } from "./api";
 
 const WIDTH = 180;
 const HEIGHT = 64;
+const EDGE = 6; // Room for the outline of a selected step
 
 export type State = "waiting" | "running" | "held" | "completed" | "failed" | "cancelled" | "skipped";
 
@@ -85,6 +86,7 @@ interface Props {
 }
 
 export function Graph({ steps, shown, selected, onSelect }: Props) {
+  const frame = useRef<HTMLDivElement>(null);
   // Polling brings an equal graph each time, and arranging it is the slow part
   const shape = JSON.stringify(steps);
   const places = useMemo(() => arrange(JSON.parse(shape)), [shape]);
@@ -99,28 +101,32 @@ export function Graph({ steps, shown, selected, onSelect }: Props) {
       className: reached === "skipped" ? "waiting" : reached,
     };
   }));
-  const rows = Math.max(...places.map(({ y }) => y)) - Math.min(...places.map(({ y }) => y)) + HEIGHT;
+  const width = Math.max(...places.map(({ x }) => x)) + WIDTH;
+  const height = Math.max(...places.map(({ y }) => y)) + HEIGHT;
   return (
-    <div className="graph" style={{ height: Math.min(Math.max(rows + 48, 130), 420) }}>
+    <div className="graph" ref={frame} style={{ height: Math.min(height + 4 * EDGE, 420) }}>
       <ReactFlow
-        nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} fitView fitViewOptions={{ maxZoom: 1, padding: 0.08 }}
-        minZoom={0.2} nodesDraggable={false} nodesConnectable={false} nodesFocusable={false} edgesFocusable={false}
+        nodes={nodes} edges={edges} nodeTypes={NODE_TYPES}
+        minZoom={0.6} nodesDraggable={false} nodesConnectable={false} nodesFocusable={false} edgesFocusable={false}
         elementsSelectable={false} zoomOnScroll={false} preventScrolling={false} zoomOnDoubleClick={false}
       >
-        <KeepInView shape={shape} />
+        <KeepInView frame={frame} width={width} height={height} />
       </ReactFlow>
     </div>
   );
 }
 
-/** Fit the graph again when it, or the window, changes. */
-function KeepInView({ shape }: { shape: string }) {
-  const { fitView } = useReactFlow();
+/** Keep the graph on the left, smaller if it is wide, but never too small to read. */
+function KeepInView({ frame, width, height }: { frame: RefObject<HTMLDivElement | null>; width: number; height: number }) {
+  const { setViewport } = useReactFlow();
   useEffect(() => {
-    const fit = () => void fitView({ maxZoom: 1, padding: 0.08 });
-    fit();
-    addEventListener("resize", fit);
-    return () => removeEventListener("resize", fit);
-  }, [fitView, shape]);
+    const observer = new ResizeObserver(([entry]) => {
+      const space = entry!.contentRect;
+      const zoom = Math.max(0.6, Math.min(1, (space.width - 2 * EDGE) / width, (space.height - 2 * EDGE) / height));
+      void setViewport({ x: EDGE, y: Math.max(EDGE, (space.height - height * zoom) / 2), zoom });
+    });
+    observer.observe(frame.current!);
+    return () => observer.disconnect();
+  }, [setViewport, frame, width, height]);
   return null;
 }

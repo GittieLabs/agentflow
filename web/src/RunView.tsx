@@ -10,10 +10,11 @@ interface Props {
   id: string;
   project: Project;
   onRunAgain: (draft: Draft) => void;
+  onChanged: () => void;
   onSignedOut: () => void;
 }
 
-export function RunView({ id, project, onRunAgain, onSignedOut }: Props) {
+export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Props) {
   const { state, activity, totals, connection } = useRun(id, onSignedOut);
   const [picked, setPicked] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
@@ -28,6 +29,11 @@ export function RunView({ id, project, onRunAgain, onSignedOut }: Props) {
       document.title = project.name;
     };
   }, [waiting, project.name]);
+
+  const status = state?.run.status;
+  useEffect(() => {
+    if (status) onChanged();
+  }, [status, waiting, onChanged]);
 
   if (connection === "missing") {
     return <section><h2>This run isn't here any more</h2><p>Its files may have been deleted.</p></section>;

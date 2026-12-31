@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { asApiError, call, type Draft, type Kind, type Project, type RunSummary } from "./api";
 import { usePolling } from "./live";
 import { RunView } from "./RunView";
-import { Sidebar } from "./Sidebar";
+import { isNarrow, Sidebar } from "./Sidebar";
 import { SignIn, tokenIn } from "./SignIn";
 import { StartForm } from "./StartForm";
 
@@ -24,6 +24,7 @@ export function App() {
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [offline, setOffline] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
+  const main = useRef<HTMLElement>(null);
   const signOut = useCallback(() => setSignedIn(false), []);
 
   useEffect(() => {
@@ -54,6 +55,12 @@ export function App() {
   }, [signOut]);
   usePolling(refresh, signedIn === true);
 
+  const ready = project !== null;
+  useEffect(() => {
+    // On a narrow screen the list is above, and long
+    if (ready && place && isNarrow()) main.current?.scrollIntoView();
+  }, [ready, place]);
+
   if (signedIn === false) return <SignIn onSignedIn={() => setSignedIn(true)} />;
   if (!signedIn || !project) {
     return <main className="center">{offline ? <p role="alert">{offline}</p> : <p>Loading…</p>}</main>;
@@ -67,7 +74,7 @@ export function App() {
   return (
     <div className="page">
       <Sidebar project={project} runs={runs} place={location.hash} />
-      <main>
+      <main ref={main}>
         {offline && <p className="notice bad" role="status">{offline}</p>}
         {project.restart_needed.length > 0 && (
           <p className="notice" role="status">
@@ -76,7 +83,10 @@ export function App() {
         )}
         {place === null && <Welcome project={project} />}
         {place?.page === "run" && (
-          <RunView key={place.name} id={place.name} project={project} onRunAgain={runAgain} onSignedOut={signOut} />
+          <RunView
+            key={place.name} id={place.name} project={project}
+            onRunAgain={runAgain} onChanged={refresh} onSignedOut={signOut}
+          />
         )}
         {place && place.page !== "run" && (
           <StartForm

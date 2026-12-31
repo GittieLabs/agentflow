@@ -44,6 +44,7 @@ def create_app(project: Project, token: str, allowed_hosts: Collection[str] = ()
             Route(
                 "/api/runs/{run_id}/approvals/{approval_id}", answer_approval, methods=["POST"]
             ),
+            Route("/api/{rest:path}", unknown_address, methods=["GET", "POST"]),
             page,
         ],
         middleware=[Middleware(AccessControl, token=token, allowed_hosts=allowed_hosts)],
@@ -79,6 +80,10 @@ async def read_json(request: Request) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(422, "The request couldn't be read.") from exc
     return data if isinstance(data, dict) else {}
+
+
+async def unknown_address(request: Request) -> Response:
+    raise HTTPException(404)  # Rather than looking for a file with this name
 
 
 async def page_missing(request: Request) -> Response:

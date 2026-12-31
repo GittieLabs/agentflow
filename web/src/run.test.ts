@@ -40,11 +40,23 @@ describe("addEvents", () => {
     expect(tools(activity, "a", 2)[0]!.result).toBeUndefined();
   });
 
+  // The server doesn't announce calls that it never made
+  const refused = (text: string) =>
+    event("tool_result", "a", { id: "1", tool: "search", input: { n: 1 }, result: text, is_error: true });
+
+  test("shows tools that never ran", () => {
+    const activity = addEvents({}, [refused("Unknown tool"), called("a", "1"), result("a", "1", "ok")]);
+    expect(tools(activity, "a").map((t) => [t.result, t.failed, t.decision])).toEqual([
+      ["Unknown tool", true, undefined], ["ok", false, undefined],
+    ]);
+    expect(tools(activity, "a")[0]!.input).toEqual({ n: 1 });
+  });
+
   test("shows a person's decision with the tool it was about", () => {
     const decided = (approved: boolean, reason = "") =>
       event("tool_approval", "a", { id: "1", tool: "search", approved, reason });
     const activity = addEvents({}, [
-      decided(false, "wrong person"), called("a", "1"), result("a", "1", "Denied: wrong person", true),
+      decided(false, "wrong person"), refused("Denied: wrong person"),
       decided(true), called("a", "1"), result("a", "1", "ok"),
     ]);
     expect(tools(activity, "a").map((tool) => tool.decision)).toEqual([

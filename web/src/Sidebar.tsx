@@ -15,7 +15,7 @@ export function Sidebar({ project, runs, place }: Props) {
       <h1><a href="#/">{project.name}</a></h1>
       <Targets title="Workflows" page="workflow" targets={project.workflows} place={place} />
       <Targets title="Agents" page="agent" targets={project.agents} place={place} />
-      <details open={waiting > 0 || !matchMediaNarrow()}>
+      <details open={waiting > 0 || !isNarrow()}>
         <summary><h2>Past runs</h2></summary>
         {!runs.length && <p className="quiet">Runs appear here once you start one.</p>}
         {[...days].map(([name, group]) => (
@@ -31,7 +31,7 @@ export function Sidebar({ project, runs, place }: Props) {
   );
 }
 
-const matchMediaNarrow = () => typeof matchMedia === "function" && matchMedia("(max-width: 760px)").matches;
+export const isNarrow = () => typeof matchMedia === "function" && matchMedia("(max-width: 760px)").matches;
 
 function Targets({ title, page, targets, place }: { title: string; page: string; targets: Target[]; place: string }) {
   if (!targets.length) return null;

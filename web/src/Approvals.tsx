@@ -4,7 +4,7 @@ import { asText, visible } from "./text";
 
 export function Approvals({ runId, approvals }: { runId: string; approvals: Approval[] }) {
   return (
-    <div className="approvals">
+    <div className={approvals.length ? "approvals" : "announce"}>
       <p role="status" className="announce">
         {approvals.length > 0 && `${approvals.length} waiting for your approval`}
       </p>

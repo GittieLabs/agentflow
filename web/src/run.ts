@@ -72,22 +72,27 @@ export function addEvents(before: StepActivity, events: RunEvent[]): StepActivit
       current(step).decided.push({ id: data.id, tool: data.tool, decision });
     } else if (type === "tool_called") {
       const round = current(step);
-      const index = round.decided.findIndex((entry) => entry.id === data.id && entry.tool === data.tool);
-      const decision = index >= 0 ? round.decided.splice(index, 1)[0]!.decision : undefined;
+      const decision = takeDecision(round, data, true);
       round.items.push({
         kind: "tool", seq, id: data.id, tool: data.tool, input: data.input, startedAt: time,
         ...(decision && { decision }),
       });
     } else if (type === "tool_result") {
+      const round = current(step);
+      const outcome = { endedAt: time, result: String(data.result ?? ""), failed: Boolean(data.is_error) };
+      const denied = takeDecision(round, data, false);
       // A model can use an id twice, so this is the result of the first call without one
-      const { items } = current(step);
-      const index = items.findIndex(
+      const index = denied ? -1 : round.items.findIndex(
         (item) => item.kind === "tool" && item.id === data.id && item.tool === data.tool && item.result === undefined,
       );
       if (index >= 0) {
-        items[index] = {
-          ...(items[index] as ToolItem), endedAt: time, result: String(data.result ?? ""), failed: Boolean(data.is_error),
-        };
+        round.items[index] = { ...(round.items[index] as ToolItem), ...outcome };
+      } else {
+        // Calls that were refused have a result, but were never made
+        round.items.push({
+          kind: "tool", seq, id: data.id, tool: data.tool, input: data.input, startedAt: time, ...outcome,
+          ...(denied && { decision: denied }),
+        });
       }
     } else if (type === "loop_limit_reached") {
       current(step).items.push({ kind: "limit", seq, limit: data.limit });
@@ -96,6 +101,14 @@ export function addEvents(before: StepActivity, events: RunEvent[]): StepActivit
     }
   }
   return activity;
+}
+
+/** Find what a person decided about a tool call, and remove it from those waiting to be matched. */
+function takeDecision(round: Round, call: { id?: string; tool?: string }, approved: boolean): Decision | undefined {
+  const index = round.decided.findIndex(
+    ({ id, tool, decision }) => id === call.id && tool === call.tool && decision.approved === approved,
+  );
+  return index >= 0 ? round.decided.splice(index, 1)[0]!.decision : undefined;
 }
 
 /** How many times each repeated step will run. */

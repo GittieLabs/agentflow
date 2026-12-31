@@ -50,6 +50,26 @@ jobs:
       - name: Build
         run: npm run build
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install AgentFlow and a browser
+        run: |
+          pip install -e "..[serve]"
+          npx playwright install --with-deps chromium
+
+      - name: Test in a browser
+        run: npm run e2e
+        env:
+          E2E_PYTHON: python
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-test-results
+          path: web/test-results/
+
   package:
     runs-on: ubuntu-latest
     steps:

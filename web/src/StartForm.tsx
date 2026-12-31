@@ -53,8 +53,10 @@ export function StartForm({ project, kind, name, draft, onStarted }: Props) {
       {target.description && <p>{target.description}</p>}
       {target.graph.length > 1 && <Graph steps={target.graph} />}
       <form className="start" onSubmit={submit}>
-        <label htmlFor="message">Message</label>
-        <textarea id="message" rows={5} required value={message} onChange={(e) => setMessage(e.target.value)} />
+        <div>
+          <label htmlFor="message">Message</label>
+          <textarea id="message" rows={5} required value={message} onChange={(e) => setMessage(e.target.value)} />
+        </div>
         {target.variables.map((key) => (
           <div key={key}>
             <label htmlFor={`value-${key}`}>{key}</label>

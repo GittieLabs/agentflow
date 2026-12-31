@@ -216,6 +216,9 @@ async def test_unknown_addresses(connect, page, path):
     await sign_in(client)
     response = await client.get(path)
     assert response.status_code == 404 and "secret" not in response.text
+    if path.startswith("/api"):
+        posted = await client.post(path, json={})
+        assert posted.status_code == 404 and posted.json()["message"]
 
 
 async def test_copy_without_the_page(connect, tmp_path, monkeypatch):
