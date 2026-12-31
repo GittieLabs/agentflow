@@ -39,7 +39,7 @@ class ToolApproval:
 ToolApprover = Callable[[ToolApprovalRequest], Awaitable[bool | ToolApproval]]
 
 
-def _tool_name(definition: Any) -> str | None:
+def tool_name(definition: Any) -> str | None:
     """Read a tool's name, including from OpenAI-style definitions."""
     if not isinstance(definition, dict):
         return None
@@ -76,7 +76,7 @@ class ToolRunner:
                 name would otherwise let the real tool run without approval.
         """
         available = list(self._tools.list_tools() or []) if self._tools else []
-        unknown = set(self._config.require_approval) - {_tool_name(tool) for tool in available}
+        unknown = set(self._config.require_approval) - {tool_name(tool) for tool in available}
         if unknown:
             raise ValueError(
                 f"Agent '{self._config.name}': require_approval names unknown tools: "
@@ -85,7 +85,7 @@ class ToolRunner:
         if self._tools is None:
             return None
         if self._config.tools:
-            return [tool for tool in available if _tool_name(tool) in self._config.tools]
+            return [tool for tool in available if tool_name(tool) in self._config.tools]
         return available
 
     def _offered(self, definitions: list[dict[str, Any]] | None) -> set[str] | None:
@@ -94,7 +94,7 @@ class ToolRunner:
         Custom dispatchers may define tools in a form whose names can't be
         read. Those can run, unless this agent restricts what may.
         """
-        names = {_tool_name(tool) for tool in definitions or []}
+        names = {tool_name(tool) for tool in definitions or []}
         if None in names and not self._config.require_approval and not self._config.tools:
             return None
         return {name for name in names if name is not None}
