@@ -62,6 +62,9 @@ which the agent sees.
 A model chooses the inputs, so read them before you allow them. Invisible characters, and ones that change
 the direction of text, are shown as codes such as `\u202e`, because they can disguise what an input says.
 
+While the tab is in the background, its title shows when an approval is waiting, within about 15 seconds
+(browsers may slow this to a minute).
+
 There's no time limit. If you have the page open in two tabs, the first answer counts.
 
 ## After changing files

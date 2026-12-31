@@ -28,13 +28,17 @@ export function App() {
   const signOut = useCallback(() => setSignedIn(false), []);
 
   useEffect(() => {
-    const token = tokenIn(location.hash);
-    if (token) {
-      history.replaceState(null, "", location.pathname); // Keep it out of sight and history
-      setPlace(null);
-    }
-    call("/api/session", token ? { token } : undefined).then(() => setSignedIn(true), signOut);
-    const moved = () => setPlace(readPlace());
+    const arrive = (first: boolean) => {
+      const token = tokenIn(location.hash);
+      if (token) history.replaceState(null, "", location.pathname); // Keep it out of sight and history
+      setPlace(readPlace());
+      if (!token && !first) return;
+      const check = () => call("/api/session");
+      // They may be signed in already, even if this link is old
+      (token ? call("/api/session", { token }).catch(check) : check()).then(() => setSignedIn(true), signOut);
+    };
+    const moved = () => arrive(false);
+    arrive(true);
     addEventListener("hashchange", moved);
     return () => removeEventListener("hashchange", moved);
   }, [signOut]);
@@ -54,6 +58,12 @@ export function App() {
     }
   }, [signOut]);
   usePolling(refresh, signedIn === true);
+
+  const waiting = runs.reduce((total, run) => total + run.waiting, 0);
+  const name = project?.name ?? "AgentFlow";
+  useEffect(() => {
+    document.title = waiting ? `(${waiting}) Approval needed, ${name}` : name;
+  }, [waiting, name]);
 
   const ready = project !== null;
   useEffect(() => {

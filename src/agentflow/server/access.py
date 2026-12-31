@@ -19,7 +19,7 @@ from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from agentflow.project.problems import Problem, ProjectError
+from agentflow.project.problems import ProjectError, not_permitted
 from agentflow.project.runs import IGNORE_HISTORY
 
 logger = logging.getLogger("agentflow.server")
@@ -41,18 +41,21 @@ def load_token(folder: Path) -> str:
     home = folder / ".agentflow"
     path = home / "token"
     try:
-        if token := path.read_text(encoding="utf-8").strip():
-            return token
-    except FileNotFoundError:
-        pass
-    try:
+        try:
+            if token := path.read_text(encoding="utf-8").strip():
+                return token
+        except FileNotFoundError:
+            pass
         return _create_token(home, path)
     except PermissionError as exc:
-        raise ProjectError([Problem(
-            "error", f"The project's history can't be written to {home}.",
-            fix="Make sure that you own that folder. With Docker on Linux, also set AGENTFLOW_UID "
-            "and AGENTFLOW_GID in .env to the numbers that `id -u` and `id -g` show.",
-        )]) from exc
+        raise ProjectError([not_permitted(path if _exists(path) else home)]) from exc
+
+
+def _exists(path: Path) -> bool:
+    try:
+        return path.exists()
+    except PermissionError:  # Some Python versions raise it for folders they can't open
+        return False
 
 
 def _create_token(home: Path, path: Path) -> str:

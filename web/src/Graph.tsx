@@ -44,7 +44,7 @@ export function stepState(run: Run, step: Step, approvals: Approval[], total?: n
   let words = WORDS[state];
   if (record && step.repeats && total) {
     const busy = state === "running" || state === "held" ? 1 : 0;
-    words += `, ${Math.min(record.iterations.length + busy, total)} of ${total}`;
+    words += `, ${Math.min(record.iterations + busy, total)} of ${total}`;
   }
   return { state, words };
 }

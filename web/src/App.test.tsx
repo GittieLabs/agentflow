@@ -35,6 +35,23 @@ test("without a token it asks for one, and says where to find it", async () => {
   expect(made.filter(([method]) => method === "POST").at(-1)![2]).toEqual({ token: "right" });
 });
 
+test("the link can be opened in a tab that already shows the page", async () => {
+  const made = serve({ ...signedIn, "GET /api/session": { status: 401, body: {} }, "POST /api/session": { status: 204 } });
+  render(<App />);
+  await screen.findByLabelText(/token/i);
+  location.hash = "#token=new-one"; // Browsers don't load the page again for this
+  await screen.findByRole("heading", { name: "Helper" });
+  expect(made.filter(([method]) => method === "POST")).toEqual([["POST", "/api/session", { token: "new-one" }]]);
+  expect(location.href).not.toContain("new-one");
+});
+
+test("an old link doesn't sign out someone who is signed in", async () => {
+  history.replaceState(null, "", "/#token=old");
+  serve({ ...signedIn, "GET /api/session": { status: 204 }, "POST /api/session": { status: 401, body: {} } });
+  render(<App />);
+  await screen.findByRole("heading", { name: "Helper" });
+});
+
 test("already signed in", async () => {
   serve({ ...signedIn, "GET /api/session": { status: 204 } });
   render(<App />);

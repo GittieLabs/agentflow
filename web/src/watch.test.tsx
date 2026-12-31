@@ -7,7 +7,7 @@ import { FakeEventSource, serve } from "./testing";
 import { visible } from "./text";
 
 const step = (id: string, next: string[] = [], repeats = false) => ({ id, agent: id, handler: null, repeats, next });
-const progress = (status: string, changes = {}) => ({ status, input: "in", output: "", error: null, iterations: [], tokens: {}, ...changes });
+const progress = (status: string, changes = {}) => ({ status, input: "in", output: "", error: null, iterations: 0, tokens: {}, ...changes });
 const RUN = {
   id: "1", kind: "workflow", target: "report", message: "tea", variables: { topic: "x" }, status: "running",
   started_at: new Date(Date.now() - 5000).toISOString(), updated_at: "", finished_at: null as string | null,
@@ -102,6 +102,20 @@ test("tools, replies and thinking of a step", async () => {
   }
 });
 
+test("each item of a repeated step", async () => {
+  const graph = [step("check", [], true)];
+  await watch({ graph, steps: { check: progress("running", { input: "", iterations: 2 }) } });
+  await screen.findByRole("region", { name: "check" });
+  send("events", [0, 1].map((index) => ({
+    seq: index + 1, time: "", type: "foreach_iteration",
+    data: { node: "check", index, total: 3, input: `given ${index};`, output: `made ${index};` },
+  })));
+  const detail = screen.getByRole("region", { name: "check" }).textContent!;
+  const order = ["Item 1", "given 0;", "made 0;", "Item 2", "given 1;", "made 1;"].map((text) => detail.indexOf(text));
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+  expect(order).not.toContain(-1);
+});
+
 test("only the latest activity is shown at first", async () => {
   await watch();
   await screen.findByRole("region", { name: "check" });
@@ -118,10 +132,11 @@ test("only the latest activity is shown at first", async () => {
 test("approvals of every step, answered one by one", async () => {
   answers["POST /api/runs/1/approvals/a"] = { status: 204 };
   answers["POST /api/runs/1/approvals/b"] = { status: 409, body: { message: "This was already answered, or the run has ended." } };
+  answers["GET /api/runs"] = { body: { runs: [{ ...RUN, waiting: 2 }] } };
   await watch({}, [approval("a", { to: "x@example.com", count: 3 }), approval("b", {}, { node: "draft" })]);
   const [first, second] = await screen.findAllByRole("article");
   for (const text of ["Send email", "send_email", "sender", "check", "x@example.com", "3"]) expect(first!.textContent).toContain(text);
-  expect(document.title).toContain("2");
+  await waitFor(() => expect(document.title).toBe("(2) Approval needed, Helper"));
   expect(document.activeElement === document.body).toBe(true); // Typing can't answer by accident
 
   await userEvent.click(within(first!).getByRole("button", { name: "Deny" }));
@@ -168,7 +183,7 @@ test("steps are arranged left to right, in words as well as colour", () => {
   expect(at.b!.x).toBeLessThan(at.d!.x);
   expect(at.b!.y).not.toBe(at.c!.y);
 
-  const run = { ...RUN, steps: { a: progress("running", { iterations: [{}, {}] }) } } as any;
+  const run = { ...RUN, steps: { a: progress("running", { iterations: 2 }) } } as any;
   const repeated = step("a", [], true);
   expect(stepState(run, repeated, [], 8)).toEqual({ state: "running", words: "Running, 3 of 8" });
   expect(stepState(run, repeated, [approval("x", {}, { node: "a" })] as any, 8).words).toBe("Needs approval, 3 of 8");

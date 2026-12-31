@@ -15,23 +15,23 @@ export function useVisible(): boolean {
   return shown;
 }
 
-/** Call something now, every few seconds, and when the tab is shown again. */
-export function usePolling(ask: () => Promise<void>, active: boolean, every = 3000) {
+/** Call something now, when the tab is shown or hidden, and every few seconds: fewer while it is hidden. */
+export function usePolling(ask: () => Promise<void>, active: boolean) {
   const shown = useVisible();
   useEffect(() => {
-    if (!active || !shown) return;
+    if (!active) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const next = async () => {
       await ask();
-      if (!stopped) timer = setTimeout(next, every);
+      if (!stopped) timer = setTimeout(next, shown ? 3000 : 15_000);
     };
     void next();
     return () => {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [ask, active, shown, every]);
+  }, [ask, active, shown]);
 }
 
 /** The time, for as long as it matters. */

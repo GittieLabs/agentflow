@@ -293,7 +293,7 @@ def test_view_leaves_out_conversations_and_secrets(store):
     view = store.view(run)
     assert view["id"] == run.id and view["answer"] == "[hidden]"
     assert view["steps"]["a"] == {
-        "status": "running", "output": "[hidden]", "iterations": [{"input": "i", "output": "o"}],
+        "status": "running", "output": "[hidden]", "iterations": 1,  # What each did is in its events
     }
     run.status = "interrupted"
     assert store.view(run)["steps"]["a"]["status"] == "cancelled"

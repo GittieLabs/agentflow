@@ -117,10 +117,12 @@ async def test_approval_event_and_no_called_event_for_a_denied_tool():
 
     recorder = Recorder()
     await _approval_run(approve, recorder.bus)
-    assert recorder.of(TOOL_APPROVAL) == [{
+    [approval] = recorder.of(TOOL_APPROVAL)
+    assert approval.pop("call") == recorder.of(TOOL_RESULT)[0]["call"]
+    assert approval == {
         "id": "c0", "tool": "delete", "input": {"id": 1}, "approved": False, "reason": "why",
         "agent": "a", "node": "n", "session_id": "s",
-    }]
+    }
     assert recorder.of(TOOL_CALLED) == []
     assert recorder.of(TOOL_RESULT)[0]["is_error"] is True
 
@@ -339,3 +341,27 @@ async def test_a_cancelled_parallel_call_stops_the_others():
 @pytest.mark.parametrize("key", ["require_approval", "requireApproval"])
 def test_approval_setting_accepts_both_spellings(key):
     assert AgentConfig(**{"name": "a", key: ["refund"]}).require_approval == ["refund"]
+
+
+async def test_events_say_which_call_they_are_about():
+    """Ids come from the model, which can use one twice."""
+    recorder = Recorder()
+
+    async def approve(request):
+        return request.call.input["n"] == 1
+
+    async def step(n):
+        return "ok"
+
+    executor, _ = _executor(
+        {"step": step}, [("step", {"n": 1}), ("step", {"n": 2})], bus=recorder.bus,
+        approve=approve, parallel_tool_calls=True, require_approval=["step"],
+    )
+    await executor.run("go")
+    calls = {}
+    for kind, data in recorder.events:
+        calls.setdefault(data["call"], []).append((kind, data["input"]["n"]))
+    assert sorted(calls.values()) == sorted([
+        [(TOOL_APPROVAL, 1), (TOOL_CALLED, 1), (TOOL_RESULT, 1)],
+        [(TOOL_APPROVAL, 2), (TOOL_RESULT, 2)],
+    ])

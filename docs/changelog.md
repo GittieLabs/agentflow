@@ -16,6 +16,8 @@ See the [Using a Project in Your Browser](guides/browser.md) guide.
   progress so far.
 - Saved runs include their workflow's steps, so they look the same after the workflow changes.
 
+- Tool events have a unique `call`, which tells apart calls when a model uses the same `id` twice.
+
 ### Changed
 
 - The `all` extra includes `serve`.

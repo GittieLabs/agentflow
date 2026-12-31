@@ -251,10 +251,8 @@ class RunStore:
         steps = {
             name: {
                 **{key: value for key, value in step.items() if key != "messages"},
-                "iterations": [
-                    {key: value for key, value in iteration.items() if key != "messages"}
-                    for iteration in step.get("iterations", ())
-                ],
+                # Only how many. What each did is in its events, and there can be thousands
+                "iterations": len(step.get("iterations", ())),
             }
             for name, step in record.steps.items()
         }

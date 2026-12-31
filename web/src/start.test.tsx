@@ -92,6 +92,21 @@ test("changed tool files need a restart", async () => {
   expect((await screen.findByText(/restart/i)).closest("[role=status]")!.textContent).toMatch(/\.env.*tools\/a\.py|tools\/a\.py.*\.env/);
 });
 
+test("a hidden tab still says that an approval is waiting", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  let waiting = 0;
+  open("#/run/1", { "GET /api/runs": () => ({ body: { runs: [run("1", { status: "running", waiting })] } }) });
+  await screen.findByRole("navigation");
+  expect(document.title).toBe("Helper");
+  Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  waiting = 1;
+  await act(() => vi.advanceTimersByTimeAsync(16_000));
+  expect(document.title).toBe("(1) Approval needed, Helper");
+  expect(FakeEventSource.open).toHaveLength(0);
+  Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+});
+
 test("past runs are updated as soon as the run being watched changes", async () => {
   const made = open("#/run/1", {}, {}, [run("1", { status: "running" })]);
   await waitFor(() => expect(FakeEventSource.open).toHaveLength(1));

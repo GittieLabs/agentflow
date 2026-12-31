@@ -36,8 +36,35 @@ describe("addEvents", () => {
     const activity = addEvents({}, [
       called("a", "1"), result("a", "1", "one"), repeat(0), repeat(1), called("a", "1"),
     ]);
+    expect(activity.a![0]).toMatchObject({ input: "in 0", output: "" });
     expect(activity.a!.map((round) => [round.items.length, round.done])).toEqual([[1, true], [0, true], [1, false]]);
     expect(tools(activity, "a", 2)[0]!.result).toBeUndefined();
+  });
+
+  describe("calls in one reply that share an id", () => {
+    const about = (type: string, call: string, data: object = {}) =>
+      event(type, "a", { id: "same", tool: "search", call, input: { to: call }, ...data });
+    const shown = (events: RunEvent[]) => Object.fromEntries(
+      tools(addEvents({}, events), "a").map((t) => [(t.input as { to: string }).to, [t.result, t.decision?.approved]]),
+    );
+
+    test.each(["allowed first", "denied first"])("one allowed and one denied, %s", (order) => {
+      const results = [
+        about("tool_result", "A", { result: "sent to A", is_error: false }),
+        about("tool_result", "B", { result: "Denied: no", is_error: true }),
+      ];
+      expect(shown([
+        about("tool_approval", "A", { approved: true }), about("tool_approval", "B", { approved: false }),
+        about("tool_called", "A"), ...(order === "allowed first" ? results : results.reverse()),
+      ])).toEqual({ A: ["sent to A", true], B: ["Denied: no", false] });
+    });
+
+    test("finishing out of order", () => {
+      expect(shown([
+        about("tool_called", "slow"), about("tool_called", "fast"),
+        about("tool_result", "fast", { result: "found fast" }), about("tool_result", "slow", { result: "found slow" }),
+      ])).toEqual({ slow: ["found slow", undefined], fast: ["found fast", undefined] });
+    });
   });
 
   // The server doesn't announce calls that it never made

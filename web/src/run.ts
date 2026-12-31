@@ -12,11 +12,20 @@ export interface Decision {
   reason: string;
 }
 
-export interface ToolItem {
-  kind: "tool";
-  seq: number;
+/** Which tool call something is about. */
+interface Call {
+  /** Chosen by the model, which can use one twice. */
   id: string;
   tool: string;
+  /** Ours, and unique. Missing from runs saved by 0.14.0. */
+  call?: string;
+}
+
+const isSame = (a: Call, b: Call) => (a.call && b.call ? a.call === b.call : a.id === b.id && a.tool === b.tool);
+
+export interface ToolItem extends Call {
+  kind: "tool";
+  seq: number;
   input: unknown;
   startedAt: string;
   endedAt?: string;
@@ -34,8 +43,11 @@ export type Item =
 export interface Round {
   items: Item[];
   done: boolean;
+  /** What it was given and returned, once it is done, if the step repeats. */
+  input?: string;
+  output?: string;
   /** Decisions whose tool call hasn't been announced yet. */
-  decided: { id: string; tool: string; decision: Decision }[];
+  decided: (Call & { decision: Decision })[];
 }
 
 export type StepActivity = Record<string, Round[]>;
@@ -69,44 +81,47 @@ export function addEvents(before: StepActivity, events: RunEvent[]): StepActivit
       }
     } else if (type === "tool_approval") {
       const decision = { approved: data.approved, reason: data.reason ?? "" };
-      current(step).decided.push({ id: data.id, tool: data.tool, decision });
+      current(step).decided.push({ ...callOf(data), decision });
     } else if (type === "tool_called") {
       const round = current(step);
-      const decision = takeDecision(round, data, true);
+      const decision = takeDecision(round, callOf(data), true);
       round.items.push({
-        kind: "tool", seq, id: data.id, tool: data.tool, input: data.input, startedAt: time,
+        kind: "tool", seq, ...callOf(data), input: data.input, startedAt: time,
         ...(decision && { decision }),
       });
     } else if (type === "tool_result") {
       const round = current(step);
       const outcome = { endedAt: time, result: String(data.result ?? ""), failed: Boolean(data.is_error) };
-      const denied = takeDecision(round, data, false);
-      // A model can use an id twice, so this is the result of the first call without one
+      const denied = takeDecision(round, callOf(data), false);
+      // Without a unique number, this is the result of the first call that has none
       const index = denied ? -1 : round.items.findIndex(
-        (item) => item.kind === "tool" && item.id === data.id && item.tool === data.tool && item.result === undefined,
+        (item) => item.kind === "tool" && isSame(item, callOf(data)) && item.result === undefined,
       );
       if (index >= 0) {
         round.items[index] = { ...(round.items[index] as ToolItem), ...outcome };
       } else {
         // Calls that were refused have a result, but were never made
         round.items.push({
-          kind: "tool", seq, id: data.id, tool: data.tool, input: data.input, startedAt: time, ...outcome,
+          kind: "tool", seq, ...callOf(data), input: data.input, startedAt: time, ...outcome,
           ...(denied && { decision: denied }),
         });
       }
     } else if (type === "loop_limit_reached") {
       current(step).items.push({ kind: "limit", seq, limit: data.limit });
     } else if (type === "foreach_iteration") {
-      current(step).done = true; // Repetitions run one after another
+      // Repetitions run one after another
+      Object.assign(current(step), { done: true, input: data.input ?? "", output: data.output ?? "" });
     }
   }
   return activity;
 }
 
+const callOf = ({ id, tool, call }: Record<string, any>): Call => ({ id, tool, ...(call && { call }) });
+
 /** Find what a person decided about a tool call, and remove it from those waiting to be matched. */
-function takeDecision(round: Round, call: { id?: string; tool?: string }, approved: boolean): Decision | undefined {
+function takeDecision(round: Round, call: Call, approved: boolean): Decision | undefined {
   const index = round.decided.findIndex(
-    ({ id, tool, decision }) => id === call.id && tool === call.tool && decision.approved === approved,
+    (entry) => isSame(entry, call) && entry.decision.approved === approved,
   );
   return index >= 0 ? round.decided.splice(index, 1)[0]!.decision : undefined;
 }

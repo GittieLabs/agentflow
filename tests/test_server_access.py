@@ -189,12 +189,27 @@ def test_library_works_without_the_server_packages():
 
 
 @pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs folders it can't write to")
-def test_history_folder_that_cannot_be_written(tmp_path):
-    (tmp_path / ".agentflow").mkdir(mode=0o500)
-    with pytest.raises(ProjectError) as caught:
-        load_token(tmp_path)
+@pytest.mark.parametrize("belongs_to_someone_else", ["folder", "contents of folder", "token", ".env"])
+def test_files_of_another_user(tmp_path, belongs_to_someone_else):
+    """As in a container whose user isn't the one who created the project."""
+    create_project(tmp_path, "anthropic", None, {})
+    home = tmp_path / ".agentflow"
+    for name in (home / "token", tmp_path / ".env"):
+        name.write_text("A=1")
+    path, mode = {
+        "folder": (home, 0o000), "contents of folder": (home, 0o500),
+        "token": (home / "token", 0o000), ".env": (tmp_path / ".env", 0o000),
+    }[belongs_to_someone_else]
+    if belongs_to_someone_else == "contents of folder":
+        (home / "token").unlink()
+    path.chmod(mode)
+    try:
+        with pytest.raises(ProjectError) as caught:
+            load_token(Project(tmp_path).folder)
+    finally:
+        path.chmod(0o700)
     [problem] = caught.value.problems
-    assert ".agentflow" in problem.message and "AGENTFLOW_UID" in problem.fix
+    assert path.name in problem.message and "AGENTFLOW_UID" in problem.fix
 
 
 # ── The page's own files ─────────────────────────────────────────────────────

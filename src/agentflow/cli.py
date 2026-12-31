@@ -171,7 +171,10 @@ async def _init(args: argparse.Namespace, out: TextIO) -> int:
 
 
 async def _check(args: argparse.Namespace, out: TextIO) -> int:
-    problems = await _open(args.project).check(setup=args.setup)
+    try:
+        problems = await _open(args.project).check(setup=args.setup)
+    except ProjectError as exc:
+        problems = exc.problems
     _show_problems(problems, out)
     counts = []
     for severity in ("error", "warning"):

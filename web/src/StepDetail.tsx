@@ -15,7 +15,7 @@ interface Props {
 
 export function StepDetail({ step, record, rounds, words, labels }: Props) {
   const [shown, setShown] = useState(AT_FIRST);
-  const all = rounds.flatMap((round, index) => round.items.map((item) => ({ item, index })));
+  const all = rounds.flatMap(rowsOf);
   const items = all.slice(-shown);
   const tokens = Object.values(record?.tokens ?? {}).reduce((sum, count) => sum + count, 0);
   return (
@@ -39,10 +39,11 @@ export function StepDetail({ step, record, rounds, words, labels }: Props) {
             </button>
           )}
           <ol>
-            {items.map(({ item, index }, position) => (
-              <li key={item.seq}>
+            {items.map(({ key, index, item, text }, position) => (
+              <li key={key}>
                 {step.repeats && index !== items[position - 1]?.index && <h5>Item {index + 1}</h5>}
-                <Activity item={item} label={item.kind === "tool" ? labels[item.tool] ?? item.tool : ""} />
+                {item && <Activity item={item} label={item.kind === "tool" ? labels[item.tool] ?? item.tool : ""} />}
+                {text && <Text {...text} />}
               </li>
             ))}
           </ol>
@@ -51,6 +52,22 @@ export function StepDetail({ step, record, rounds, words, labels }: Props) {
       {record?.output && <Text title="Output" text={record.output} open />}
     </section>
   );
+}
+
+interface Row {
+  key: string;
+  index: number;
+  item?: Item;
+  text?: { title: string; text: string };
+}
+
+/** What to show for one repetition: its input, what it did, and its output. */
+function rowsOf(round: Round, index: number): Row[] {
+  return [
+    ...(round.input ? [{ key: `${index} in`, index, text: { title: "Input", text: round.input } }] : []),
+    ...round.items.map((item) => ({ key: String(item.seq), index, item })),
+    ...(round.output ? [{ key: `${index} out`, index, text: { title: "Output", text: round.output } }] : []),
+  ];
 }
 
 const Activity = memo(function Activity({ item, label }: { item: Item; label: string }) {

@@ -5,6 +5,7 @@ import asyncio
 import copy
 import logging
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -114,16 +115,18 @@ class ToolRunner:
         how long each approval took.
         """
         # Approvers and event handlers get copies, so what was approved is what runs
-        calls = copy.deepcopy(calls)
+        # Models choose the ids, and can use one twice, so events carry our own too
+        numbered = [(uuid.uuid4().hex, call) for call in copy.deepcopy(calls)]
         offered = self._offered(definitions)
         if self._config.parallel_tool_calls:
             # Ask one at a time, so a person never sees overlapping requests
             refusals = [
-                await self._refusal(call, offered, node_id, session_id, on_waited) for call in calls
+                await self._refusal(key, call, offered, node_id, session_id, on_waited)
+                for key, call in numbered
             ]
             tasks = [
-                asyncio.create_task(self._run(call, refusal, round_num, node_id, session_id))
-                for call, refusal in zip(calls, refusals)
+                asyncio.create_task(self._run(key, call, refusal, round_num, node_id, session_id))
+                for (key, call), refusal in zip(numbered, refusals)
             ]
             try:
                 return list(await asyncio.gather(*tasks))
@@ -134,15 +137,16 @@ class ToolRunner:
                 await asyncio.gather(*tasks, return_exceptions=True)
         return [
             await self._run(
-                call,
-                await self._refusal(call, offered, node_id, session_id, on_waited),
+                key, call,
+                await self._refusal(key, call, offered, node_id, session_id, on_waited),
                 round_num, node_id, session_id,
             )
-            for call in calls
+            for key, call in numbered
         ]
 
     async def _refusal(
         self,
+        key: str,
         call: ToolCall,
         offered: set[str] | None,
         node_id: str | None,
@@ -174,6 +178,7 @@ class ToolRunner:
         if self._events:
             await self._events.emit(TOOL_APPROVAL, {
                 "id": call.id,
+                "call": key,
                 "tool": call.name,
                 "input": copy.deepcopy(call.input),
                 "approved": approved,
@@ -188,6 +193,7 @@ class ToolRunner:
 
     async def _run(
         self,
+        key: str,
         call: ToolCall,
         refusal: str | None,
         round_num: int,
@@ -198,6 +204,7 @@ class ToolRunner:
         if self._events and refusal is None:
             await self._events.emit(TOOL_CALLED, {
                 "id": call.id,
+                "call": key,
                 "tool": call.name,
                 "input": copy.deepcopy(call.input),
                 "round": round_num,
@@ -226,6 +233,7 @@ class ToolRunner:
         if self._events:
             await self._events.emit(TOOL_RESULT, {
                 "id": call.id,
+                "call": key,
                 "tool": call.name,
                 "input": copy.deepcopy(call.input),
                 "result": content,

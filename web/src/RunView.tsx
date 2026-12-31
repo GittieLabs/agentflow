@@ -23,13 +23,6 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
   const now = useNow(running);
   const waiting = state?.approvals.length ?? 0;
 
-  useEffect(() => {
-    document.title = waiting ? `(${waiting}) Approval needed, ${project.name}` : project.name;
-    return () => {
-      document.title = project.name;
-    };
-  }, [waiting, project.name]);
-
   const status = state?.run.status;
   useEffect(() => {
     if (status) onChanged();

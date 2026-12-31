@@ -52,7 +52,8 @@ export interface StepRecord {
   input: string;
   output: string;
   error: string | null;
-  iterations: { input: string; output: string }[];
+  /** How many repetitions have ended. */
+  iterations: number;
   tokens: Record<string, number>;
 }
 
