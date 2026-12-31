@@ -59,12 +59,15 @@ run=$(ask "$home/api/runs" -d '{"kind": "workflow", "target": "article", "messag
 ask --max-time 20 "$home/api/runs/$run/stream" | grep -q "An article from Docker" || fail "the run gave no answer"
 [ -O ".agentflow/runs/$run/run.json" ] || fail "the run's files aren't here, or belong to someone else"
 
-if docker compose exec -T agentflow sh -c 'echo x >> /project/agentflow.yaml' 2>/dev/null; then
-  fail "the container changed the project"
-fi
+# Each check says what it found, so that a command that didn't run can't look like success
+inside() { docker compose exec -T agentflow sh -c "$1"; }
+wrote=$(inside 'touch /project/.agentflow/x && echo history; touch /project/x 2>/dev/null && echo project; true')
+[ "$wrote" = history ] || fail "the container should only write to the history, but wrote: $wrote"
 image=$(docker compose images --quiet)
-if docker run --rm "$image" sh -c 'ls -a /project /tmp | grep -x .env'; then fail "the image contains .env"; fi
-if docker run --rm "$image" grep -rqs --exclude-dir=proc --exclude-dir=sys "$secret" /; then fail "the image contains a key"; fi
+found=$(docker run --rm "$image" sh -c "echo looked; ls -A /project
+  grep -rlsF --exclude-dir=proc --exclude-dir=sys --exclude-dir=template -e $secret -e 'packages your tools need' -i / ; true")
+[ "$found" = "looked
+/tmp/requirements.txt" ] || fail "the image should hold nothing of the project but requirements.txt: $found"
 
 SECONDS=0
 docker compose down
