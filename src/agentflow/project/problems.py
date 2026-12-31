@@ -36,7 +36,8 @@ def closest(name: str, known: Iterable[str]) -> str | None:
     def plain(text: str) -> str:
         return text.replace("_", "").replace("-", "").lower()
 
-    by_plain = {plain(option): option for option in known}
+    # Sorted so the answer never varies, and snake_case wins over camelCase
+    by_plain = {plain(option): option for option in sorted(known)}
     match = difflib.get_close_matches(plain(name), by_plain, n=1, cutoff=0.8)
     return by_plain[match[0]] if match else None
 
