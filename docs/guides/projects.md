@@ -17,6 +17,8 @@ agentflow run article "The history of tea"
 `openai`, `openai-responses` or `google`. The two OpenAI providers also need `--model`. It never
 overwrites files.
 
+To do the same in your browser, see [Using a Project in Your Browser](browser.md).
+
 ## What's in a project
 
 ```
@@ -24,6 +26,7 @@ my-project/
   agentflow.yaml              settings for the whole project
   .env                        your API keys (never commit this)
   requirements.txt            Python packages your tools need
+  Dockerfile, compose.yaml    for running it in Docker (optional)
   tools/
     text.py                   functions agents can call
   context/

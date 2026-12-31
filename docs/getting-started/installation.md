@@ -44,6 +44,7 @@ Install the extras for the LLM providers you plan to use:
 
 | Extra | Install command | What it adds |
 |-------|----------------|--------------|
+| `serve` | `pip install "gittielabs-agentflow[serve]"` | [The browser page](../guides/browser.md) (`starlette`, `uvicorn`) |
 | `s3` | `pip install "gittielabs-agentflow[s3]"` | S3 storage backend (`boto3`) |
 | `vector` | `pip install "gittielabs-agentflow[vector]"` | Vector memory with Qdrant (`qdrant-client`) |
 | `orchestration` | `pip install "gittielabs-agentflow[orchestration]"` | Anthropic SDK for `ComplexityClassifier(api_key=...)`; not needed with `llm=` |
@@ -73,6 +74,16 @@ Run the test suite:
 
 ```bash
 pytest
+```
+
+The browser page is in `web/`, and needs Node 22.12 or later. Build it to use `agentflow serve`:
+
+```bash
+cd web
+npm ci --ignore-scripts
+npm run build
+npm test
+npm run e2e     # in a real browser; first run: npx playwright install chromium
 ```
 
 Run the linter:
