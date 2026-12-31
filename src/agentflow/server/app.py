@@ -10,14 +10,17 @@ from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
 from starlette.middleware import Middleware
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from agentflow._threads import in_thread
 from agentflow.project import Project, ProjectError
 from agentflow.server.access import SIGN_IN, AccessControl, refusal
+from agentflow.server.live import LiveRun, LiveRuns, TooManyRuns
+from agentflow.server.stream import follow
 
 LONGEST_BODY = 1_000_000
+LISTED = 50
 
 
 def create_app(project: Project, token: str, allowed_hosts: Collection[str] = ()) -> Starlette:
@@ -27,11 +30,20 @@ def create_app(project: Project, token: str, allowed_hosts: Collection[str] = ()
             Route(SIGN_IN, is_signed_in, methods=["GET"]),
             Route(SIGN_IN, sign_in, methods=["POST"]),
             Route("/api/project", describe),
+            Route("/api/runs", list_runs, methods=["GET"]),
+            Route("/api/runs", start_run, methods=["POST"]),
+            Route("/api/runs/{run_id}/stream", stream_run),
+            Route("/api/runs/{run_id}/stop", stop_run, methods=["POST"]),
+            Route(
+                "/api/runs/{run_id}/approvals/{approval_id}", answer_approval, methods=["POST"]
+            ),
         ],
         middleware=[Middleware(AccessControl, token=token, allowed_hosts=allowed_hosts)],
         exception_handlers={HTTPException: _refused, ProjectError: _has_problems},
     )
     app.state.project = project
+    app.state.runs = LiveRuns(project)
+    app.state.closing = False  # Set to end open streams, which would hold up stopping
     return app
 
 
@@ -80,3 +92,84 @@ async def sign_in(request: Request) -> Response:
 async def describe(request: Request) -> Response:
     project: Project = request.app.state.project
     return JSONResponse(asdict(await in_thread(project.describe)))
+
+
+# ── Runs ─────────────────────────────────────────────────────────────────────
+
+
+def _find(request: Request) -> LiveRun | None:
+    """Return the run a request is about, or None if this server isn't running it."""
+    run_id = request.path_params["run_id"]
+    live = request.app.state.runs.get(run_id)
+    if live is None:
+        try:
+            request.app.state.project.runs.follow(run_id)
+        except KeyError as exc:
+            raise HTTPException(404) from exc
+    return live
+
+
+async def list_runs(request: Request) -> Response:
+    project: Project = request.app.state.project
+    live_runs: LiveRuns = request.app.state.runs
+    runs = []
+    for summary in await in_thread(project.runs.summaries, LISTED):
+        live = live_runs.get(summary.id)
+        runs.append({
+            **asdict(summary),
+            "message": _shorten(summary.message),
+            "waiting": len(live.approvals) if live else 0,
+        })
+    return JSONResponse({"runs": runs})
+
+
+def _shorten(text: str, length: int = 200) -> str:
+    return text if len(text) <= length else f"{text[:length - 1]}…"
+
+
+async def start_run(request: Request) -> Response:
+    body = await read_json(request)
+    kind, target, message = body.get("kind"), body.get("target"), body.get("message")
+    variables = body.get("variables", {})
+    if kind not in ("workflow", "agent") or not isinstance(target, str):
+        raise HTTPException(422, "Choose a workflow or an agent.")
+    if not isinstance(message, str) or not message.strip():
+        raise HTTPException(422, "Type a message first.")
+    if not isinstance(variables, dict) or not all(isinstance(v, str) for v in variables.values()):
+        raise HTTPException(422, "Every value must be text.")
+    live_runs: LiveRuns = request.app.state.runs
+    try:
+        run = await live_runs.start(kind, target, message, variables)
+    except TooManyRuns as exc:
+        return refusal(409, str(exc))
+    return JSONResponse({"id": run.id}, 201)
+
+
+async def stream_run(request: Request) -> Response:
+    state = request.app.state
+    live = _find(request)
+    after = request.headers.get("last-event-id") or request.query_params.get("after", "")
+    messages = follow(
+        state.project.runs, request.path_params["run_id"], live,
+        int(after) if after.isdecimal() and len(after) < 16 else 0, lambda: state.closing,
+    )
+    return StreamingResponse(messages, media_type="text/event-stream")
+
+
+async def stop_run(request: Request) -> Response:
+    live = _find(request)
+    if live is None or not live.is_running:
+        return refusal(409, "This run has ended, or was started somewhere else.")
+    await live.run.cancel()
+    return Response(status_code=202)
+
+
+async def answer_approval(request: Request) -> Response:
+    live = _find(request)
+    body = await read_json(request)
+    approved, reason = body.get("approved"), body.get("reason", "")
+    if not isinstance(approved, bool) or not isinstance(reason, str):
+        raise HTTPException(422, "Allow it or deny it.")
+    if live is None or not live.answer(request.path_params["approval_id"], approved, reason):
+        return refusal(409, "This was already answered, or the run has ended.")
+    return Response(status_code=204)

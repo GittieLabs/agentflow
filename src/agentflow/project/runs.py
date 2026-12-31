@@ -7,11 +7,11 @@ import math
 import os
 import re
 import secrets as random
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 logger = logging.getLogger("agentflow.project")
 
@@ -79,6 +79,22 @@ class RunRecord:
 
 
 @dataclass(frozen=True)
+class RunSummary:
+    """Enough about a run to list it."""
+
+    id: str
+    kind: RunKind
+    target: str
+    message: str
+    status: RunStatus
+    started_at: str
+    finished_at: str | None
+
+
+Listed = TypeVar("Listed", RunRecord, RunSummary)
+
+
+@dataclass(frozen=True)
 class RunEvent:
     seq: int  # Starts at 1
     time: str
@@ -107,6 +123,7 @@ class RunStore:
         self.folder = folder
         self._secrets: list[str] = []
         self._last_seq: dict[str, int] = {}
+        self._finished: dict[str, RunSummary] = {}
         self.add_secrets(secrets)
 
     # ── Hiding secrets ───────────────────────────────────────────────────────
@@ -199,15 +216,31 @@ class RunStore:
 
     def list(self, limit: int | None = None) -> list[RunRecord]:
         """Return readable runs, newest first."""
+        return self._newest(self.get, limit)
+
+    def summaries(self, limit: int | None = None) -> list[RunSummary]:
+        """Like ``list``, without reading finished runs again each time."""
+        return self._newest(self._summary, limit)
+
+    def _summary(self, run_id: str) -> RunSummary:
+        if run_id in self._finished:
+            return self._finished[run_id]
+        record = self.get(run_id)
+        summary = RunSummary(**{f.name: getattr(record, f.name) for f in fields(RunSummary)})
+        if summary.finished_at:
+            self._finished[run_id] = summary
+        return summary
+
+    def _newest(self, read: Callable[[str], Listed], limit: int | None) -> list[Listed]:
         names = [path.name for path in self.folder.iterdir()] if self.folder.is_dir() else []
-        records: list[RunRecord] = []
+        records: list[Listed] = []
         for name in sorted(names, reverse=True):
             # Names give the time only to the second, so finish the last second begun
             if limit is not None and len(records) >= limit:
                 if not records or name[:_STAMP] != records[-1].id[:_STAMP]:
                     break
             try:
-                records.append(self.get(name))
+                records.append(read(name))
             except KeyError:
                 logger.debug("Skipping %s, which isn't a readable run", name)
         records.sort(key=lambda record: record.started_at, reverse=True)

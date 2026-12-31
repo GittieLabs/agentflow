@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import shlex
+import socket
 import sys
 from collections.abc import Awaitable, Callable
 from contextlib import redirect_stdout
@@ -96,6 +97,20 @@ def _parser() -> argparse.ArgumentParser:
         help="a value for {{NAME}} in prompts; can be repeated",
     )
     run.set_defaults(command=_run)
+
+    serve = commands.add_parser(
+        "serve", parents=[project], help="run and watch the project in a browser"
+    )
+    serve.add_argument(
+        "--host", default="127.0.0.1", metavar="ADDRESS",
+        help="address to listen on; the default is only reachable from this computer",
+    )
+    serve.add_argument("--port", type=int, default=8400)
+    serve.add_argument(
+        "--allow-host", action="append", default=[], metavar="NAME",
+        help="another host name the page may be opened with; can be repeated",
+    )
+    serve.set_defaults(command=_serve)
     return parser
 
 
@@ -235,6 +250,47 @@ def _progress(label: Callable[[str], str]) -> Callable[[RunEvent], Awaitable[Non
             _say(_shorten(f"{step}: {text}"))
 
     return show
+
+
+# ── serve ────────────────────────────────────────────────────────────────────
+
+
+async def _serve(args: argparse.Namespace, out: TextIO) -> int:
+    try:
+        from agentflow.server.serve import serve
+    except ModuleNotFoundError as exc:
+        if exc.name not in ("starlette", "uvicorn"):
+            raise
+        _say('The browser page needs more packages: pip install "gittielabs-agentflow[serve]"')
+        return COULD_NOT_START
+
+    try:
+        listener = socket.create_server(
+            (args.host, args.port), family=socket.AF_INET6 if ":" in args.host else socket.AF_INET
+        )
+    except (OSError, OverflowError) as exc:
+        reason = getattr(exc, "strerror", None) or exc
+        _say(f"Couldn't use port {args.port}: {reason}. Choose another with --port.")
+        return COULD_NOT_START
+
+    # Docker may publish a different port from the one used inside
+    port = os.environ.get("AGENTFLOW_PORT") or args.port
+    with listener:
+        try:
+            async with _open(args.project) as project:
+                description = project.describe()
+                _show_problems(description.problems, sys.stderr)
+
+                def ready(token: str) -> None:
+                    _say(f"{description.name} is running. Open this link to sign in:")
+                    _say(f"\n  http://127.0.0.1:{port}/#token={token}\n")
+                    _say("Press Ctrl-C to stop.")
+
+                await serve(project, listener, args.allow_host, ready)
+        except ProjectError as exc:
+            _show_problems(exc.problems, sys.stderr)
+            return COULD_NOT_START
+    return 0
 
 
 # ── Approval ─────────────────────────────────────────────────────────────────

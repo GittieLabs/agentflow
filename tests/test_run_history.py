@@ -298,3 +298,24 @@ def test_view_leaves_out_conversations_and_secrets(store):
     run.status = "interrupted"
     assert store.view(run)["steps"]["a"]["status"] == "cancelled"
     assert run.steps["a"]["status"] == "running" and run.steps["a"]["messages"] == "[]"
+
+
+def test_summaries_read_finished_runs_once(folder, store):
+    done, going, lost = record(), record(), record()
+    for run in (done, going, lost):
+        store.create(run)
+    done.status, done.finished_at = "completed", "2026-01-01T00:00:00+00:00"
+    store.save(done)
+    path = folder / lost.id / "run.json"
+    old = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+    data = json.loads(path.read_text())
+    path.write_text(json.dumps({**data, "updated_at": old}))
+    found = {run.id: run.status for run in store.summaries()}
+    assert found == {done.id: "completed", going.id: "running", lost.id: "interrupted"}
+
+    (folder / done.id / "run.json").write_text("{")  # Not read again
+    going.status = "failed"
+    store.save(going)
+    store.save(lost)  # Its program was only paused
+    found = {run.id: run.status for run in store.summaries()}
+    assert found == {done.id: "completed", going.id: "failed", lost.id: "running"}
