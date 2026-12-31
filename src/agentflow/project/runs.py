@@ -8,7 +8,7 @@ import os
 import re
 import secrets as random
 from collections.abc import Iterable, Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
@@ -24,6 +24,7 @@ IGNORE_HISTORY = "*\n!.gitignore\n"  # Contents of .agentflow/.gitignore
 SILENT_AFTER = timedelta(seconds=60)  # A live run updates its record every few seconds
 
 _ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
+_STAMP = 15  # Length of the date and time in an id
 _SECRET_ENDINGS = ("_KEY", "_TOKEN", "_SECRET", "_PASSWORD")
 _SHORTEST_SECRET = 8  # Hiding shorter values would blank out ordinary text
 
@@ -46,6 +47,8 @@ class RunRecord:
     """What is known about a run.
 
     Each of ``steps`` has a status, input, output, messages, iterations and tokens.
+    ``graph`` is the workflow as it was when the run started, with an id, agent,
+    handler, repeats and next for each step.
     """
 
     id: str
@@ -61,6 +64,7 @@ class RunRecord:
     answer: str = ""
     error: str | None = None
     steps: dict[str, dict[str, Any]] = field(default_factory=dict)
+    graph: list[dict[str, Any]] = field(default_factory=list)
 
     @classmethod
     def new(
@@ -125,7 +129,7 @@ class RunStore:
             text = text.replace(secret, HIDDEN)
         return valid_unicode(text)
 
-    def _clean(self, value: Any, inside: tuple[int, ...] = ()) -> Any:
+    def clean(self, value: Any, inside: tuple[int, ...] = ()) -> Any:
         """Return a copy that JSON can hold, with secrets hidden."""
         if value is None or isinstance(value, (bool, int)):
             return value
@@ -138,8 +142,8 @@ class RunStore:
                 return "[contains itself]"
             inside = (*inside, id(value))
             if isinstance(value, Mapping):
-                return {self.hide(str(k)): self._clean(v, inside) for k, v in value.items()}
-            return [self._clean(item, inside) for item in value]
+                return {self.hide(str(k)): self.clean(v, inside) for k, v in value.items()}
+            return [self.clean(item, inside) for item in value]
         try:
             return self.hide(repr(value))
         except Exception:
@@ -163,8 +167,8 @@ class RunStore:
         """Write a run's record, replacing the old one in a single step."""
         record.updated_at = now()
         data = asdict(record)
-        for name in ("target", "message", "variables", "answer", "error", "steps"):
-            data[name] = self._clean(data[name])
+        for name in ("target", "message", "variables", "answer", "error", "steps", "graph"):
+            data[name] = self.clean(data[name])
         path = self._path(record.id) / "run.json"
         temporary = path.with_name("run.json.tmp")
         try:
@@ -183,23 +187,50 @@ class RunStore:
         """
         try:
             text = (self._path(run_id) / "run.json").read_text(encoding="utf-8")
-            record = RunRecord(**json.loads(text))
+            known = {field.name for field in fields(RunRecord)}
+            # Later versions may save more
+            record = RunRecord(**{k: v for k, v in json.loads(text).items() if k in known})
             silent = datetime.now(timezone.utc) - datetime.fromisoformat(record.updated_at)
-        except (OSError, ValueError, TypeError) as exc:
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
             raise KeyError(run_id) from exc
         if record.status == "running" and silent > SILENT_AFTER:
             record.status = "interrupted"
         return record
 
-    def list(self) -> list[RunRecord]:
-        """Return every readable run, newest first."""
-        records = []
-        for path in self.folder.iterdir() if self.folder.is_dir() else ():
+    def list(self, limit: int | None = None) -> list[RunRecord]:
+        """Return readable runs, newest first."""
+        names = [path.name for path in self.folder.iterdir()] if self.folder.is_dir() else []
+        records: list[RunRecord] = []
+        for name in sorted(names, reverse=True):
+            # Names give the time only to the second, so finish the last second begun
+            if limit is not None and len(records) >= limit:
+                if not records or name[:_STAMP] != records[-1].id[:_STAMP]:
+                    break
             try:
-                records.append(self.get(path.name))
+                records.append(self.get(name))
             except KeyError:
-                logger.debug("Skipping %s, which isn't a readable run", path)
-        return sorted(records, key=lambda record: record.started_at, reverse=True)
+                logger.debug("Skipping %s, which isn't a readable run", name)
+        records.sort(key=lambda record: record.started_at, reverse=True)
+        return records[:limit]
+
+    def view(self, record: RunRecord) -> dict[str, Any]:
+        """Return a run for showing to a person: no secrets, and no conversations."""
+        steps = {
+            name: {
+                **{key: value for key, value in step.items() if key != "messages"},
+                "iterations": [
+                    {key: value for key, value in iteration.items() if key != "messages"}
+                    for iteration in step.get("iterations", ())
+                ],
+            }
+            for name, step in record.steps.items()
+        }
+        if record.status != "running":  # Its program may have stopped without saying so
+            for step in steps.values():
+                if step["status"] == "running":
+                    step["status"] = "cancelled"
+        shown = {f.name: getattr(record, f.name) for f in fields(record)}
+        return self.clean({**shown, "steps": steps})
 
     def _path(self, run_id: str) -> Path:
         if not _ID.fullmatch(run_id):  # Also keeps paths inside the folder
@@ -214,7 +245,7 @@ class RunStore:
         if run_id not in self._last_seq:
             earlier = self.events(run_id)
             self._last_seq[run_id] = earlier[-1].seq if earlier else 0
-        event = RunEvent(self._last_seq[run_id] + 1, now(), event_type, self._clean(data))
+        event = RunEvent(self._last_seq[run_id] + 1, now(), event_type, self.clean(data))
         with open(path, "a", encoding="utf-8", opener=_private) as file:
             file.write(json.dumps(asdict(event), ensure_ascii=False) + "\n")
         self._last_seq[run_id] = event.seq
@@ -226,21 +257,46 @@ class RunStore:
         Raises:
             KeyError: if there is no such run.
         """
+        return self.follow(run_id, after).read()
+
+    def follow(self, run_id: str, after: int = 0) -> EventReader:
+        """Read a run's events as they are written, by any program.
+
+        Raises:
+            KeyError: if there is no such run.
+        """
         folder = self._path(run_id)
         if not folder.is_dir():
             raise KeyError(run_id)
+        return EventReader(folder / "events.jsonl", after)
+
+
+class EventReader:
+    """Reads an event file bit by bit."""
+
+    def __init__(self, path: Path, after: int) -> None:
+        self._path = path
+        self._after = after
+        self._position = 0
+
+    def read(self) -> list[RunEvent]:
+        """Return the events written since the last call."""
         try:
-            text = (folder / "events.jsonl").read_text(encoding="utf-8", errors="replace")
+            with open(self._path, "rb") as file:
+                file.seek(self._position)
+                new = file.read()
         except FileNotFoundError:
             return []
+        complete = new[: new.rfind(b"\n") + 1]  # The last line may still be being written
+        self._position += len(complete)
         events = []
         # Not splitlines(), which also splits at characters that JSON leaves unescaped
-        for line in text.split("\n"):
+        for line in complete.decode("utf-8", errors="replace").split("\n"):
             try:
                 event = RunEvent(**json.loads(line))
             except (ValueError, TypeError):
                 continue  # The end of the file, or a line cut short by a crash
-            if event.seq > after:
+            if event.seq > self._after:
                 events.append(event)
         return events
 

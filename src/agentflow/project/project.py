@@ -9,7 +9,7 @@ from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from types import TracebackType
-from typing import Any
+from typing import Any, Literal
 
 from agentflow.agent.context import ContextAssembler
 from agentflow.agent.runtime import AgentExecutor
@@ -208,6 +208,7 @@ class Project:
             workflow = WorkflowConfig(name=target, nodes=[step])
 
         record = RunRecord.new(kind=kind, target=target, message=message, variables=variables)
+        record.graph = graph_of(workflow)
         agents = _Agents(self, settings, loader, workflow, record, approve or _nobody_to_ask)
         run = Run(record, self.runs, workflow, agents, self._setup.handlers, on_event)
         self.runs.create(record)
@@ -344,10 +345,17 @@ class Run:
         )
         self._task: asyncio.Task[None] | None = None
         self._cancelling = False
+        self._cancelled_as: Literal["cancelled", "interrupted"] = "cancelled"
+        self.version = 0  # Rises with every change to the record or events
 
     @property
     def id(self) -> str:
         return self._record.id
+
+    @property
+    def record(self) -> RunRecord:
+        """What is known so far."""
+        return self._record
 
     async def wait(self) -> RunRecord:
         """Wait for the run to end. Giving up waiting doesn't stop it."""
@@ -357,17 +365,23 @@ class Run:
             self._task.result()  # Raises if the record couldn't be saved
         return self._record
 
-    async def cancel(self) -> RunRecord:
+    async def cancel(
+        self, as_status: Literal["cancelled", "interrupted"] = "cancelled"
+    ) -> RunRecord:
         """Stop the run, and wait until it has stopped.
 
         A tool that isn't ``async`` can't be interrupted, and finishes on its own.
+
+        Args:
+            as_status: "interrupted" if nobody chose to stop this run.
         """
         if self._task is not None and not self._task.done() and not self._cancelling:
             self._cancelling = True
+            self._cancelled_as = as_status
             self._task.cancel()
         record = await self.wait()
         if record.status == "running":  # Cancelled before it had begun
-            self._end("cancelled")
+            self._end(self._cancelled_as)
         return record
 
     def _begin(self, on_end: Callable[[Run], None]) -> None:
@@ -381,7 +395,7 @@ class Run:
                 self._record.message, self._record.id, self._agents.variables
             )
         except asyncio.CancelledError:
-            self._end("cancelled")
+            self._end(self._cancelled_as)
         except WorkflowNodeError as exc:
             only = self._record.kind == "agent"
             cause = exc.original
@@ -413,6 +427,7 @@ class Run:
         for step in self._record.steps.values():
             if step["status"] == "running":
                 step["status"] = "cancelled"
+        self.version += 1
         self._runs.save(self._record)
 
     async def _keep_fresh(self) -> None:
@@ -432,6 +447,7 @@ class Run:
         """Record an event of this run, then pass it on."""
         self._update_steps(event_type, data)
         event = self._runs.append_event(self._record.id, event_type, data)
+        self.version += 1
         if self._on_event is not None:
             await self._on_event(event)
 
@@ -468,7 +484,19 @@ class Run:
         step["messages"] = _conversation(output.messages)
         for kept, iteration in zip(step["iterations"], output.iterations):
             kept["messages"] = _conversation(iteration.messages)
+        self.version += 1
         self._save()
+
+
+def graph_of(workflow: WorkflowConfig) -> list[dict[str, Any]]:
+    """Describe a workflow's steps, for drawing them."""
+    return [
+        {
+            "id": node.id, "agent": node.agent, "handler": node.handler,
+            "repeats": bool(node.foreach), "next": node.next_nodes(),
+        }
+        for node in workflow.nodes
+    ]
 
 
 def _conversation(messages: list[Message]) -> str | None:

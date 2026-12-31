@@ -629,3 +629,77 @@ async def test_problems_have_no_keys(make):
     })
     text = str(await project.check(setup=True))
     assert text.count("[hidden]") >= 2 and SECRET not in text
+
+
+# ── For the page ─────────────────────────────────────────────────────────────
+
+
+async def test_run_keeps_the_workflow_it_started_with(make, tmp_path):
+    started, carry_on = asyncio.Event(), asyncio.Event()
+
+    async def reply(system, message, rounds):
+        started.set()
+        await carry_on.wait()
+        return "ok"
+
+    project = make(workflow(
+        "w", "id: a, handler: split, next: [b, c]", "id: b, agent: writer, foreach: a.artifacts.items",
+        "id: c, agent: checker, inputs: {message: a.text}",
+    ), reply=reply)
+    async with project:
+        current = await project.start("w", "x")
+        await started.wait()
+        (tmp_path / "context/workflows/w.workflow.md").write_text(
+            "---\nname: w\nnodes:\n  - {id: other, agent: writer}\n---\n")
+        carry_on.set()
+        await current.wait()
+    assert project.runs.get(current.id).graph == [
+        {"id": "a", "agent": None, "handler": "split", "repeats": False, "next": ["b", "c"]},
+        {"id": "b", "agent": "writer", "handler": None, "repeats": True, "next": []},
+        {"id": "c", "agent": "checker", "handler": None, "repeats": False, "next": []},
+    ]
+
+
+async def test_graph_of_a_single_agent(make):
+    record = await run(make(), "writer", kind="agent")
+    assert [step["id"] for step in record.graph] == ["writer"]
+
+
+async def test_run_can_be_ended_as_interrupted(make):
+    async def reply(system, message, rounds):
+        await asyncio.sleep(60)
+
+    project = make(reply=reply)
+    async with project:
+        current = await project.start("report", "hi")
+        await asyncio.sleep(0.05)
+        await current.cancel(as_status="interrupted")
+        unstarted = await project.start("report", "hi")
+        await unstarted.cancel(as_status="interrupted")
+    assert project.runs.get(current.id).status == "interrupted"
+    assert project.runs.get(unstarted.id).status == "interrupted"
+
+
+async def test_version_rises_with_every_change(make):
+    seen = []
+    project = make()
+
+    async def on_event(event):
+        seen.append((current.version, event.type))
+
+    async with project:
+        current = await project.start("report", "hi", on_event=on_event)
+        keep = current._keep_output
+
+        def kept(output):
+            before = current.version
+            keep(output)
+            assert current.version > before
+            seen.append((current.version, "output"))
+
+        current._executor._on_output = kept
+        await current.wait()
+    versions = [version for version, _ in seen]
+    assert versions == sorted(set(versions))
+    assert current.version > versions[-1]  # The run ended
+    assert current.record.status == "completed"
