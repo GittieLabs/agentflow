@@ -129,7 +129,8 @@ it says nothing, so new Docker projects will include it. See the [design](2027-0
 
 ### 0.22.0: Name what comes out
 An agent can declare what it returns: text, a choice from a list, yes or no, a number, or a list. Later steps choose from
-those names instead of typing them. Python functions can declare theirs too.
+those names instead of typing them. Python functions can declare theirs too. See the
+[design](2027-01-01-release-0.22.0-design.md).
 **Why before tools and routing:** a tool's inputs and output are described the same way, and choosing a path by searching
 an agent's prose is unreliable. It also lets a non-developer make a list to repeat over, which needs Python today.
 
