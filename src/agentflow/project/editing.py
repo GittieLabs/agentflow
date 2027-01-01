@@ -49,6 +49,10 @@ _TEXT_NAME = re.compile(r"[^\W_][\w-]{0,59}")
 _HOLDS_A_KEY = "This contains an API key, so it can't be shown or edited here."
 
 
+class NotThere(KeyError):
+    """What an edit starts from doesn't exist."""
+
+
 class Changed(Exception):
     """The file isn't as it was when editing began."""
 
@@ -203,7 +207,7 @@ class Editor:
         """Return what an edit would start from.
 
         Raises:
-            KeyError: if there is no such thing.
+            NotThere: if there is no such thing.
         """
         found = self._inspect()
         opened = self._open(found, kind, start)
@@ -271,7 +275,7 @@ class Editor:
         """Return what saving an edit would do. Nothing is written.
 
         Raises:
-            KeyError: if what it starts from doesn't exist.
+            NotThere: if what it starts from doesn't exist.
             Changed: if the file has changed since editing began.
         """
         return self._plan(edit).preview
@@ -284,7 +288,7 @@ class Editor:
         """Save an edit, and return the name of the result.
 
         Raises:
-            KeyError, Changed: as for ``preview``.
+            NotThere, Changed: as for ``preview``.
             NotSaved: if the edit has mistakes, or the files can't be written.
         """
         with self._saving:
@@ -300,7 +304,7 @@ class Editor:
         """Delete something that isn't used. It can be restored.
 
         Raises:
-            KeyError: if there is no such thing.
+            NotThere: if there is no such thing.
             Changed: if the file has changed since it was shown.
             NotSaved: if something uses it, or it can't be deleted.
         """
@@ -343,7 +347,7 @@ class Editor:
     def _inspect(self, files: ConfigFiles | None = None) -> ProjectChecker:
         found = self._project._inspect(running=False, variables=None, files=files)[2]
         if found is None:
-            raise KeyError("This isn't a project")
+            raise NotThere("project")
         return found
 
     def _open(self, found: ProjectChecker, kind: EditKind, start: Start) -> _Opened:
@@ -351,15 +355,17 @@ class Editor:
             return _Opened(None, None, "", None)
         if start.source == "version":
             version = self._versions.find(start.version or "")
-            if version.kind != kind:
-                raise KeyError(start.version)
+            if version is None or version.kind != kind:
+                raise NotThere(start.version)
             path, text = found.root / version.path, self._versions.text(version)
         elif kind == "agent":
-            path = found.paths[found.agent_files[start.name or ""][0]]
+            if start.name not in found.agent_files:
+                raise NotThere(start.name)
+            path = found.paths[found.agent_files[start.name][0]]
             text = _read(path)
         else:
             if start.name not in self._text_names(found):
-                raise KeyError(start.name)
+                raise NotThere(start.name)
             path = found.context_path(start.name or "")
             text = _read(path)
         if start.source == "copy":
@@ -426,7 +432,7 @@ class Editor:
         found = self._inspect()
         try:
             opened = self._open(found, edit.kind, edit.start)
-        except KeyError as exc:
+        except NotThere as exc:
             if edit.start.source == "file" and edit.hash:  # It was there before
                 raise Changed from exc
             raise

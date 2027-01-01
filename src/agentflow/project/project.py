@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import fields, is_dataclass, replace
@@ -47,7 +48,7 @@ from agentflow.project.details import (
     sendable,
     workflow_details,
 )
-from agentflow.project.editing import Editor
+from agentflow.project.editing import Edit, Editor
 from agentflow.project.models import choose_model, create_provider
 from agentflow.project.problems import Problem, ProjectError, closest, listed
 from agentflow.project.python_files import SETUP_FILE, ProjectSetup, hash_files, load_python
@@ -65,6 +66,7 @@ from agentflow.workflow.node import NodeRunner
 logger = logging.getLogger("agentflow.project")
 
 OnEvent = Callable[[RunEvent], Awaitable[None]]
+IN_DOCKER = Path("/.dockerenv")  # Docker puts this in every container
 UPDATE_EVERY = 5.0  # Seconds. A record left alone for a minute counts as interrupted
 
 
@@ -176,6 +178,12 @@ class Project:
 
             description.workflows = [target("workflow", name) for name in found.workflow_files]
             description.agents = [target("agent", name) for name in found.agent_files]
+            description.texts = self.editor.texts_in(found)
+            folders = [found.root, *(path for path in found.files.folders() if path.name in {
+                "agents", "shared", "workflows"})]
+            if not all(os.access(path, os.W_OK) for path in folders):
+                docker = " in Docker" if IN_DOCKER.exists() else ""
+                description.editing = f"no permission{docker}"
         return description
 
     def details(self, kind: RunKind, name: str) -> AgentDetails | WorkflowDetails:
@@ -263,6 +271,7 @@ class Project:
         variables: Mapping[str, str] | None = None,
         approve: ToolApprover | None = None,
         on_event: OnEvent | None = None,
+        edit: Edit | None = None,
     ) -> Run:
         """Start a workflow, or one agent, and return without waiting for it.
 
@@ -270,15 +279,21 @@ class Project:
             variables: Values for ``{{names}}`` in prompts and context files.
             approve: Decides on tools that need approval. Without it they are denied.
             on_event: Called with each event once it has been saved.
+            edit: A change to use for this run without saving it.
 
         Raises:
             ProjectError: if there is no such workflow or agent, or it uses something with
-                an error.
+                an error, or ``edit`` has.
+            NotThere, Changed: as for ``Editor.preview``.
         """
         if self._setup is None:
             raise RuntimeError("Open the project first, with 'async with project:'")
         variables = dict(variables or {})
-        settings, problems, found = self._inspect(running=True, variables=variables)
+        plan = self.editor.plan(edit) if edit else None
+        if plan and plan.preview.blocked:
+            raise ProjectError([p for p in plan.preview.problems if p.severity == "error"])
+        files = plan.files if plan else None
+        settings, problems, found = self._inspect(True, variables, files)
         if found is not None:
             problems = self._hide(found.problems_for(kind, target))
         errors = [problem for problem in problems if problem.severity == "error"]
@@ -291,6 +306,7 @@ class Project:
 
         record = RunRecord.new(kind=kind, target=target, message=message, variables=variables)
         record.graph = graph_of(workflow)
+        record.unsaved = bool(plan and plan.changes)
         agents = _Agents(self, settings, found, workflow, record, approve or _nobody_to_ask)
         run = Run(record, self.runs, workflow, agents, self._setup.handlers, on_event, problems)
         self.runs.create(record)

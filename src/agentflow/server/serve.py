@@ -22,15 +22,17 @@ async def serve(
     project: Project,
     listener: socket.socket,
     allowed_hosts: Collection[str],
+    read_only: bool,
     ready: Callable[[str], None],
 ) -> None:
     """Serve an open project until the program is told to stop.
 
     Args:
+        read_only: Whether to refuse changes to agents and shared text.
         ready: Called with the login token just before requests are answered.
     """
     token = load_token(project.folder)
-    app = create_app(project, token, allowed_hosts)
+    app = create_app(project, token, allowed_hosts, read_only)
     config = uvicorn.Config(
         app, log_level="warning", access_log=False, lifespan="off", server_header=False,
         timeout_graceful_shutdown=3,

@@ -6,16 +6,19 @@ same browser must not be able to use it, and neither must other people.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import re
 import secrets
 from collections.abc import Collection
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from starlette.datastructures import Headers, MutableHeaders
-from starlette.requests import HTTPConnection
+from starlette.exceptions import HTTPException
+from starlette.requests import HTTPConnection, Request
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -26,6 +29,7 @@ logger = logging.getLogger("agentflow.server")
 
 THIS_COMPUTER = frozenset({"localhost", "127.0.0.1", "[::1]"})
 SIGN_IN = "/api/session"
+LONGEST_BODY = 1_000_000
 _COOKIE_LASTS = 30 * 24 * 60 * 60
 _HOST = re.compile(r"(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9._-]+)(:\d+)?")
 _HEADERS = {
@@ -148,3 +152,17 @@ class AccessControl:
 
     def is_signed_in(self, scope: Scope) -> bool:
         return self.is_token(HTTPConnection(scope).cookies.get(self._cookie))
+
+
+async def read_json(request: Request) -> dict[str, Any]:
+    """Return a request's body, or an empty dict if it isn't an object."""
+    body = b""
+    async for piece in request.stream():
+        body += piece
+        if len(body) > LONGEST_BODY:
+            raise HTTPException(413, "This is too long to send.")
+    try:
+        data = json.loads(body)
+    except ValueError as exc:
+        raise HTTPException(422, "The request couldn't be read.") from exc
+    return data if isinstance(data, dict) else {}

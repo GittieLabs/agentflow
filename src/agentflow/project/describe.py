@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from agentflow.config.schemas import WorkflowConfig, WorkflowNode
 from agentflow.project.checks import ALWAYS_FILLED_IN, LOOP_NAMES, ProjectChecker
 from agentflow.project.problems import Problem
+
+if TYPE_CHECKING:
+    from agentflow.project.editing import TextTarget
 
 
 @dataclass(frozen=True)
@@ -33,6 +36,8 @@ class ProjectDescription:
     problems: list[Problem] = field(default_factory=list)
     tool_labels: dict[str, str] = field(default_factory=dict)
     restart_needed: list[str] = field(default_factory=list)  # Changed files that are read once
+    texts: list[TextTarget] = field(default_factory=list)
+    editing: str | None = None  # Why nothing can be changed here
 
 
 def single_step(agent: str) -> WorkflowConfig:

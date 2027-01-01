@@ -71,16 +71,12 @@ class Versions:
         return [self._version(file) for file in sorted(
             newest.values(), key=lambda file: file.name, reverse=True)]
 
-    def find(self, id: str) -> Version:
-        """Return a version.
-
-        Raises:
-            KeyError: if there is no such version. An id can't lead to another file.
-        """
+    def find(self, id: str) -> Version | None:
+        """Return a version, if there is one. An id can't lead to another file."""
         for file in self._folder.rglob("*.md"):
             if file.is_file() and self._id(file) == id:
                 return self._version(file)
-        raise KeyError(id)
+        return None
 
     def text(self, version: Version) -> str:
         return (self._folder / version.id).read_bytes().decode("utf-8", "surrogateescape")

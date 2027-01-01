@@ -5,6 +5,7 @@ import pytest
 
 from agentflow import Project
 from agentflow.project import models
+from agentflow.project import project as project_module
 
 SECRET = "secret-gemini-key"
 FILES = {
@@ -164,3 +165,13 @@ def test_problems_belong_to_what_they_affect(make):
     assert stopped == {
         "report": [checker], "short": [], "writer": [], "checker": [checker], "odd": [odd]}
     assert {p.file for p in found.problems} == {checker, odd}
+
+
+def test_why_editing_is_off(make, tmp_path, monkeypatch):
+    project = make()
+    assert project.describe().editing is None
+    monkeypatch.setattr(project_module.os, "access", lambda path, mode: False)
+    monkeypatch.setattr(project_module, "IN_DOCKER", tmp_path / "no")
+    assert project.describe().editing == "no permission"
+    monkeypatch.setattr(project_module, "IN_DOCKER", tmp_path)
+    assert project.describe().editing == "no permission in Docker"
