@@ -47,7 +47,26 @@ for (const kind of ["mouse", "touch"] as const) {
   test.describe(`with ${kind === "mouse" ? "a mouse" : "a finger"}`, () => {
     test.use({ hasTouch: kind === "touch" });
     let fingers: CDPSession;
-    test.beforeEach(async ({ page }) => { fingers = await page.context().newCDPSession(page); });
+    test.beforeEach(async ({ page }) => {
+      fingers = await page.context().newCDPSession(page);
+      await page.addInitScript(() => {
+        const events: string[] = [];
+        Object.assign(window, { events });
+        for (const type of ["pointerdown", "pointerup", "pointercancel", "touchstart", "touchend", "touchcancel", "mousedown", "mouseup", "click", "dblclick", "contextmenu", "scroll"]) {
+          addEventListener(type, (event) => {
+            const on = event.target instanceof Element ? `${event.target.tagName} ${event.target.getAttribute("class")}` : "page";
+            const { clientX, clientY } = event as MouseEvent;
+            setTimeout(() => events.push(`${Math.round(event.timeStamp)} ${type} on ${on} at ${clientX},${clientY}${event.defaultPrevented ? ", prevented" : ""}`));
+          }, true);
+        }
+      });
+    });
+    // Browsers differ in what they make of a touch, which a recording of the page doesn't show
+    test.afterEach(async ({ page }, info) => {
+      if (info.status === info.expectedStatus) return;
+      const events = await page.evaluate(() => (window as unknown as { events: string[] }).events);
+      console.log(`${info.title}:\n  ${events.join("\n  ")}`);
+    });
     const touch = (type: string, ...points: Point[]) => fingers.send("Input.dispatchTouchEvent", { type: type as "touchStart", touchPoints: points });
 
     const down = (page: Page, at: Point) => (kind === "mouse" ? page.mouse.move(at.x, at.y).then(() => page.mouse.down()) : touch("touchStart", at));
