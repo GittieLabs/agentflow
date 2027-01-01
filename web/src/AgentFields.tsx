@@ -218,20 +218,26 @@ function SharedText({ editing, choices }: { editing: Editing; choices: Choices }
   );
 }
 
+/** Anything but a number is sent as it is, and the answer says what is wrong with it. */
+function toLimit(typed: string): number | string | null {
+  const text = typed.trim();
+  return !text ? null : /^\d{1,15}(\.\d+)?$/.test(text) ? Number(text) : text;
+}
+
 function Limit({ editing, choices, field, label }: { editing: Editing; choices: Choices; field: string; label: string }) {
-  const value = editing.values[field];
+  const value = editing.values[field] ?? null;
+  const [typed, setTyped] = useState(""); // As it was typed, since "1.0" is the same number as "1"
   const normal = choices.defaults[field];
   return (
     <Field editing={editing} field={field}>
       <label htmlFor={fieldId(field)}>{label}</label>
       <input
-        {...controlFor(editing, field)} inputMode="numeric" autoComplete="off" value={value == null ? "" : String(value)}
+        {...controlFor(editing, field)} inputMode="numeric" autoComplete="off" value={toLimit(typed) === value ? typed : String(value ?? "")}
         placeholder={normal == null ? "No limit" : `${Number(normal).toLocaleString("en-US")} (default)`}
         disabled={field in editing.opened!.locked}
         onChange={({ target }) => {
-          const typed = target.value.trim();
-          // Anything else is sent as it is, and the answer says what is wrong with it
-          editing.set({ [field]: !typed ? null : /^\d{1,15}(\.\d+)?$/.test(typed) ? Number(typed) : typed });
+          setTyped(target.value);
+          editing.set({ [field]: toLimit(target.value) });
         }}
       />
     </Field>

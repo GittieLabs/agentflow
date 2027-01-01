@@ -42,15 +42,28 @@ export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
     const wrong = problem?.message || failed;
     return <section><h2>{title}</h2><p role={wrong ? "alert" : undefined}>{wrong || "Loading…"}</p></section>;
   }
+  const review = (
+    <Review
+      editing={editing} whole={start.source === "version"}
+      noTry={kind === "text" && preview?.tries.length === 0 ? "No agent uses this yet, so there's nothing to try it with." : ""}
+      onSaved={(name) => onSaved(kind, name)} onStarted={onStarted}
+    />
+  );
   if (opened.unreadable !== null) {
+    const earlier = start.source === "version";
     return (
       <section className="editor">
         <h2>{title}</h2>
-        <p className="notice bad">The form can't show this file. Restore an earlier version, or correct the file by hand.</p>
+        <p className="notice bad">
+          The form can't show this file. {earlier ? "You can still restore it exactly as it was."
+            : "Restore an earlier version, or correct the file by hand."}
+        </p>
         <ProblemList problems={opened.problems} />
-        <Versions kind={kind} name={opened.name} />
-        <h3>{opened.file}</h3>
+        {start.source === "file" && <Versions kind={kind} name={opened.name} />}
+        {opened.file && <h3>{opened.file}</h3>}
         <pre className="notice">{opened.unreadable}</pre>
+        {earlier && problem && <p className="notice bad" role="alert">{problem.message}</p>}
+        {earlier && review}
       </section>
     );
   }
@@ -72,11 +85,7 @@ export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
       </form>
       {problem && <div className="notice bad" role="alert"><p>{problem.message}</p><ProblemList problems={problem.problems} /></div>}
       <ProblemList problems={elsewhere(editing)} />
-      <Review
-        editing={editing} whole={start.source === "version"}
-        noTry={kind === "text" && preview?.tries.length === 0 ? "No agent uses this yet, so there's nothing to try it with." : ""}
-        onSaved={(name) => onSaved(kind, name)} onStarted={onStarted}
-      />
+      {review}
     </section>
   );
 }

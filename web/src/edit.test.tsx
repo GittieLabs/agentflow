@@ -264,3 +264,41 @@ test("another change closes the review, so that what is saved was looked at", as
   await waitFor(() => expect(button("Review and save").disabled).toBe(false));
   expect(screen.queryByRole("region", { name: "What will change" })).toBeNull();
 });
+
+test("a number with a point can be typed", async () => {
+  const made = open();
+  const seconds = await field("Time, in seconds");
+  await userEvent.type(seconds, "1.05");
+  expect(seconds.value).toBe("1.05");
+  await waitFor(() => expect(lastChanges(made)).toEqual({ max_seconds: 1.05 }));
+  await userEvent.click(button("Discard changes"));
+  await waitFor(() => expect(seconds.value).toBe(""));
+});
+
+test("edits to a file that was deleted can be discarded", async () => {
+  let there = true;
+  open(undefined, {
+    "POST /api/edit/open": () => there ? { body: OPENED } : { status: 404, body: { message: "This isn't here any more." } },
+    "POST /api/edit/preview": () => there ? { body: PREVIEW } : { status: 409, body: { message: "It changed." } },
+  });
+  await field("Description");
+  there = false;
+  type(await field("Description"), "Mine");
+  await userEvent.click(within(await screen.findByRole("alert")).getByRole("button", { name: "Discard my changes" }));
+  expect((await screen.findByText("This isn't here any more.")).getAttribute("role")).toBe("alert");
+  expect(screen.queryByRole("button", { name: "Discard my changes" })).toBeNull();
+  expect(sessionStorage).toHaveLength(0);
+});
+
+test("an earlier version that the form can't show can still be restored", async () => {
+  const made = open("#/restore/agent/v%2F1.md", {
+    "POST /api/edit/open": { body: { ...OPENED, name: "", hash: null, values: {}, others: {}, used_by: [], locked: { body: "x" }, unreadable: "name: [" } },
+    "POST /api/edit/preview": { body: PREVIEW },
+  });
+  expect(await screen.findByText("name: [")).toBeTruthy();
+  expect(made.some(([, path]) => path === "/api/edit/versions")).toBe(false);
+  await waitFor(() => expect(button("Review and save").disabled).toBe(false));
+  await userEvent.click(button("Review and save"));
+  await userEvent.click(button("Save"));
+  await waitFor(() => expect(sent(made, "save")[0]).toMatchObject({ start: { source: "version", version: "v/1.md" }, changes: {} }));
+});

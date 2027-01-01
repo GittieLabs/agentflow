@@ -246,11 +246,11 @@ class Editor:
         found, env = self._inspect(), self._project._env
         settings = found.settings
         models: dict[str, set[str]] = {}
-        if settings.provider and settings.model:
+        if settings.provider and settings.model and not self._holds_a_key(settings.model):
             models[settings.provider] = {settings.model}
         for _, config, _ in found.agents.values():
             chosen = choose_model(config, settings)
-            if not isinstance(chosen, Problem):
+            if not isinstance(chosen, Problem) and not self._holds_a_key(chosen[1]):
                 models.setdefault(chosen[0], set()).add(chosen[1])
         providers = []
         for name in _providers(settings):
@@ -258,7 +258,7 @@ class Editor:
             why_not = f"{problem.message} {problem.fix}" if problem else None
             providers.append(ProviderChoice(name, why_not))
         defaults = {name: AgentConfig.model_fields[name].default for name in LIMITS}
-        return Choices(
+        return self._project._hide_in(Choices(
             providers=providers,
             models={name: sorted(known) for name, known in models.items()},
             tools=[
@@ -267,7 +267,7 @@ class Editor:
             ],
             texts=self.texts_in(found),
             defaults={**defaults, "provider": settings.provider, "model": settings.model},
-        )
+        ))
 
     # ── Changing ─────────────────────────────────────────────────────────────
 
@@ -334,7 +334,7 @@ class Editor:
     def deleted_from(self, root: Path) -> list[Version]:
         return [
             version for version in self._versions.latest()
-            if version.kind != "workflow" and not (root / version.path).exists()
+            if version.kind in ("agent", "text") and not (root / version.path).exists()
         ]
 
     def _write(self, changes: list[FileChange]) -> None:
@@ -462,7 +462,9 @@ class Editor:
             assert opened.path is not None
             planned.append(
                 FileChange(opened.path, opened.current, None, why="renamed", moved_to=path))
-        if opened.name and name != opened.name:
+        if opened.name and name != opened.name and not (
+            _is_as_kept(edit) and _settings_of(opened.current or "") is None
+        ):  # A broken file is known by its file name, which nothing meant to use
             planned[0] = FileChange(path, planned[0].before, text, why="renamed")
             planned += self._follow(before, edit.kind, opened.name, name)
         planned = [change for change in planned if change.before != change.after]
@@ -523,6 +525,8 @@ class Editor:
                 value is None and name in values
             ):
                 changes[name] = value
+        if _is_as_kept(edit):
+            return {}  # Whatever is wrong with it, they can have it back
         if opened.current is None and not (changes.get("name") or values.get("name")):
             if not any(problem.setting == "name" for problem in problems):
                 problems.append(_mistake("name", "Give it a name.", found, None))
@@ -588,7 +592,7 @@ class Editor:
             return _text_key(found.root, path), path
 
         path = opened.path
-        settings = read_settings(text)[0]
+        settings = (_settings_of(text) or {}) if _is_as_kept(edit) else read_settings(text)[0]
         stand_in = path or Path(edit.start.name or "agent")
         name = name_of(stand_in, settings)
         if name != opened.name:
@@ -703,6 +707,8 @@ class Editor:
             setting = "require_approval" if setting == "requireApproval" else setting
             if problem.file != file:
                 stops = new
+            elif _is_as_kept(edit):
+                stops = False
             elif opened.current is None:
                 stops = True
             else:
@@ -729,8 +735,23 @@ class Editor:
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
 
+def _is_as_kept(edit: Edit) -> bool:
+    """Whether an edit puts an earlier version back exactly."""
+    return edit.start.source == "version" and not edit.changes
+
+
+def _settings_of(text: str) -> dict[str, Any] | None:
+    """Return a file's settings, even if they can't be edited, or None if they can't be read."""
+    try:
+        return parse_prompt_string(text.removeprefix("\ufeff"))[0]
+    except Exception:  # Whatever is wrong with it
+        return None
+
+
 def _apply(edit: Edit, opened: _Opened, changes: Mapping[str, Any]) -> str:
     """Return a file's new text."""
+    if _is_as_kept(edit):
+        return opened.text
     settings = {name: value for name, value in changes.items() if name != "body"}
     body = changes.get("body")
     if edit.kind == "text":

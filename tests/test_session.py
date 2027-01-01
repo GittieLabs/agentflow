@@ -216,3 +216,9 @@ def test_scratchpad_stays_in_its_session(names):
 def test_scratchpad_names_can_contain_slashes():
     pad = Scratchpad(None, "s", "team/writer", workflow="w")
     assert pad.scratch_path == "sessions/s/w/team/writer_scratch.md"
+
+
+@pytest.mark.parametrize("session", ["CORP\\alice", "a/b", "2026-12-31"])
+def test_sessions_can_have_any_separator(session):
+    pad = Scratchpad(InMemoryStorage(), session, "step")
+    assert pad.scratch_path == f"sessions/{session}/default/step_scratch.md"

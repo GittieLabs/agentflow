@@ -74,7 +74,8 @@ instructions, model, tools, shared text and limits. Mistakes appear beside their
 of those agents.
 
 Saving changes only the settings that you changed. Comments, and settings that the form doesn't show, stay as
-they are. Commit the files to Git as usual.
+they are. The exception is a list written over several lines inside `[ ]`: changing it removes the comments
+inside it. Commit the files to Git as usual.
 
 Unsaved changes stay in the browser tab, even if you reload the page. If someone changes the file while you
 are editing, nothing is overwritten: you choose whether to apply your changes to the new version.

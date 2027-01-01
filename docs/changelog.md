@@ -20,6 +20,7 @@ See [Editing agents](guides/browser.md#editing-agents).
 
 - **A mistake now only stops the runs that use it.** Before, a mistake in any agent or workflow stopped every
   run. `agentflow check` still reports them all.
+- `Project.describe()` also lists agents and workflows that can't be used, with their problems and no steps.
 - Names of agents and steps that would lead to a file outside the project or the run's folder are refused.
 - In Docker, new projects let the container change the folder with your agents, so your tools can change those
   files too. Existing projects stay as they are. To edit them in the browser,

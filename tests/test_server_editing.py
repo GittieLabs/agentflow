@@ -101,6 +101,11 @@ async def test_secrets_never_leave(make):
                    await page.post("/api/edit/preview", **change),
                    await page.client.get("/api/edit/choices")]
         assert all(a.status_code == 200 and SECRET not in a.text for a in answers)
+    told = f"---\nname: writer\ndescription: Say {SECRET}\nmodel: {SECRET}\n---\nHi"
+    async with Page(make({WRITER: told})) as page:
+        answers = [await page.client.get("/api/project"), await page.client.get("/api/edit/choices")]
+        assert all(a.status_code == 200 and SECRET not in a.text for a in answers)
+        assert "[hidden]" not in str(answers[1].json()["models"])  # Nobody could choose it
 
 
 async def test_trying_without_saving(make, tmp_path):

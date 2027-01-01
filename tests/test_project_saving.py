@@ -1,9 +1,11 @@
 """Saving changes, and keeping what was there before."""
 from __future__ import annotations
 
+import json
 import os
 import stat
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
 
 import pytest
 
@@ -195,4 +197,114 @@ def test_only_the_last_twenty_versions_are_kept(make, tmp_path):
 def test_saving_nothing_keeps_no_version(make):
     editor = make()
     editor.save(edit(editor, "agent", "writer"))
+    assert editor.versions("agent", "writer") == []
+
+@pytest.mark.parametrize("text", [
+    b"---\nname: spare\nparams: &a {x: 1}\n---\nHi",
+    b"---\nname: spare\nname: spare\n---\nHi",
+    b"---\nname: [\n---\nHi",
+    b"\xef\xbb\xbf---\nname: spare\n---\nHi",
+    b"---\nname: spare\n---\nCaf\xe9",
+    b"---\nname: spare\ntools: [gone]\n---\nHi",
+], ids=["anchor", "duplicate", "broken", "mark", "not utf-8", "missing tool"])
+def test_whatever_can_be_deleted_can_be_restored(make, tmp_path, text):
+    editor = make()
+    spare = tmp_path / "context/agents/spare.prompt.md"
+    spare.write_bytes(text)
+    opened = editor.open("agent", Start("file", "spare"))
+    editor.delete("agent", "spare", opened.hash)
+    [gone] = editor.deleted()
+    restore = Edit("agent", Start("version", version=gone.id), None, {})
+    found = editor.preview(restore)
+    json.dumps([asdict(found), asdict(editor.open("agent", restore.start))],
+               ensure_ascii=False).encode()  # It can be sent to the page
+    assert not found.blocked
+    assert editor.save(restore) == "spare"
+    assert spare.read_bytes() == text
+
+
+def test_a_version_can_replace_a_file_that_has_since_been_broken(make, tmp_path):
+    named = "---\nname: News Writer\n---\nHi"
+    editor = make({"context/agents/news.prompt.md": named,
+                   "context/domains/x.domain.md": "---\nname: news\n---\n"})
+    editor.save(edit(editor, "agent", "News Writer", body="Hello"))
+    (tmp_path / "context/agents/news.prompt.md").write_text("---\nname: [\n---\n")
+    [version] = editor.versions("agent", "news")
+    start = Start("version", version=version.id)
+    assert editor.save(Edit("agent", start, editor.open("agent", start).hash, {})) == "News Writer"
+    assert (tmp_path / "context/agents/news.prompt.md").read_text() == named
+
+
+@pytest.mark.parametrize("function, fails_from", [
+    *(("fsync", n) for n in (1, 2, 3)), *(("replace", n) for n in (1, 2, 3, 4))])
+def test_a_disk_that_stays_full(make, tmp_path, monkeypatch, function, fails_from):
+    editor = make({CHECKER: f"---\nname: checker\ncontext_files: [{BLOG}]\n---\nHi"})
+    change = edit(editor, "text", BLOG, name="articles")
+    before, real, calls = everything(tmp_path), getattr(os, function), []
+
+    def full(*args):
+        calls.append(args)
+        if len(calls) >= fails_from:
+            raise OSError(28, "No space left on device")
+        return real(*args)
+
+    monkeypatch.setattr(os, function, full)
+    with pytest.raises(NotSaved) as caught:
+        editor.save(change)
+    if function == "fsync" or fails_from <= 2:  # Removing a new file needs no move
+        assert everything(tmp_path) == before
+    else:  # Nothing could be moved back, so it says so
+        assert "Earlier versions" in str(caught.value)
+        assert list((tmp_path / ".agentflow/versions").rglob("*.md"))
+
+
+def test_a_failed_rename_keeps_a_link(make, tmp_path, monkeypatch):
+    editor = make({"context/common/real.md": "Linked"})
+    link = tmp_path / STYLE
+    link.unlink()
+    link.symlink_to("../common/real.md")
+    change = edit(editor, "text", "shared/style.context.md", name="other")
+    before, real, calls = everything(tmp_path), os.replace, []
+
+    def last_fails(*paths):
+        calls.append(paths)
+        if len(calls) == fails_at:
+            raise OSError(28, "No space left on device")
+        return real(*paths)
+
+    monkeypatch.setattr(os, "replace", last_fails)
+    for fails_at in (1, 2):
+        calls.clear()
+        with pytest.raises(NotSaved):
+            editor.save(change)
+        assert link.is_symlink() and everything(tmp_path) == before
+
+
+def test_other_files_among_the_versions_are_ignored(make, tmp_path):
+    editor = make()
+    editor.save(edit(editor, "text", BLOG, body="Second"))
+    for folder in (tmp_path / ".agentflow/versions", tmp_path / ".agentflow/versions" / BLOG):
+        for name in (".DS_Store", "notes.md", "99999999-999999-999999-abcdef-edited.md"):
+            (folder / name).write_text("x")
+    new = editor.save(edit(editor, "text", BLOG, name="articles"))
+    assert [v.why for v in editor.versions("text", new)] == ["renamed", "edited"]
+    assert editor.deleted() == []
+
+
+def test_a_version_that_cannot_be_kept_leaves_nothing(make, tmp_path, monkeypatch):
+    editor = make()
+    change = edit(editor, "agent", "writer", description="new")
+    real = os.open
+
+    def opened(path, *args, **options):
+        file = real(path, *args, **options)
+        if "versions" in str(path):
+            os.close(file)
+            return real(path, os.O_RDONLY)  # So that writing fails
+        return file
+
+    monkeypatch.setattr(os, "open", opened)
+    with pytest.raises(NotSaved):
+        editor.save(change)
+    monkeypatch.undo()
     assert editor.versions("agent", "writer") == []

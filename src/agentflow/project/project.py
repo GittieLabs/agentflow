@@ -185,7 +185,7 @@ class Project:
             if not all(os.access(path, os.W_OK) for path in folders):
                 docker = " in Docker" if IN_DOCKER.exists() else ""
                 description.editing = f"no permission{docker}"
-        return description
+        return self._hide_in(description)
 
     def details(self, kind: RunKind, name: str) -> AgentDetails | WorkflowDetails:
         """Return how an agent or workflow is set up, from the files as they are now.

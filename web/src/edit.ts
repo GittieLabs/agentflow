@@ -66,6 +66,7 @@ export function useEdit(kind: EditKind, start: EditStart, address: string): Edit
       setProblem(null);
     } catch (error) {
       setProblem(asApiError(error));
+      if (changes && !Object.keys(changes).length) setOpened(null); // There is nothing left to show
     }
   }, []);
   useEffect(() => void open(null), [open]);
@@ -89,7 +90,8 @@ export function useEdit(kind: EditKind, start: EditStart, address: string): Edit
 
   const edit: Edit = { ...first.current, hash, changes };
   const key = JSON.stringify(edit);
-  const usable = opened !== null && opened.unreadable === null && !conflict;
+  // An earlier version can be restored whatever is in it
+  const usable = opened !== null && (opened.unreadable === null || first.current.start.source === "version") && !conflict;
   useEffect(() => {
     if (!usable) return;
     let stopped = false;
@@ -117,6 +119,10 @@ export function useEdit(kind: EditKind, start: EditStart, address: string): Edit
     const different = Object.entries(merged).filter(([name, value]) => !isSame(value, opened?.values[name]));
     return { ...now, changes: Object.fromEntries(different) };
   });
+  const discard = async () => {
+    setKept({ hash: opened?.hash ?? null, changes: {} }); // Even if the file can't be opened any more
+    await open({});
+  };
   const save = async () => {
     if (saving.current) return null; // Pressed twice
     saving.current = true;
@@ -135,6 +141,6 @@ export function useEdit(kind: EditKind, start: EditStart, address: string): Edit
   return {
     kind, opened, values: { ...opened?.values, ...changes }, edit, dirty, set,
     preview: result?.preview ?? null, checked: result?.of === key && !conflict, conflict, problem,
-    reapply: () => open(changes), discard: () => open({}), save,
+    reapply: () => open(changes), discard, save,
   };
 }
