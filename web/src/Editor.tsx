@@ -1,0 +1,106 @@
+import { useEffect, useState } from "react";
+import { asApiError, call, type Choices, type EditKind, type EditStart, type Problem, type Project } from "./api";
+import { AgentFields, Body } from "./AgentFields";
+import { ProblemList } from "./App";
+import { useEdit, type Editing } from "./edit";
+import { mistakesIn, TextField } from "./Field";
+import { Versions } from "./Manage";
+import { Review } from "./Review";
+
+interface Props {
+  project: Project;
+  kind: EditKind;
+  start: EditStart;
+  onSaved: (kind: EditKind, name: string) => void;
+  onStarted: (id: string) => void;
+}
+
+const WORDS = { agent: "agent", text: "shared text" };
+const FIELDS = {
+  agent: ["name", "description", "body", "provider", "model", "tools", "require_approval", "context_files",
+    "max_tokens", "max_tool_rounds", "max_total_tokens", "max_seconds"],
+  text: ["name", "body"],
+};
+
+/** A form for an agent or shared text. */
+export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
+  const editing = useEdit(kind, start, location.hash);
+  const [choices, setChoices] = useState<Choices | null>(null);
+  const [failed, setFailed] = useState("");
+  const { opened, problem, conflict, preview } = editing;
+  useEffect(() => {
+    if (kind === "agent") {
+      call<Choices>("/api/edit/choices").then(setChoices, (error) => setFailed(asApiError(error).message));
+    }
+  }, [kind]);
+
+  const called = (name: string) => project.texts.find((text) => text.name === name)?.label ?? name;
+  const title = start.source === "new" ? `New ${WORDS[kind]}`
+    : start.source === "copy" ? `Copy of ${called(start.name)}`
+      : start.source === "file" ? `Edit ${called(start.name)}` : `Restore ${opened?.values.name ?? ""}`;
+  if (!opened || (kind === "agent" && !choices)) {
+    const wrong = problem?.message || failed;
+    return <section><h2>{title}</h2><p role={wrong ? "alert" : undefined}>{wrong || "Loading…"}</p></section>;
+  }
+  const review = (
+    <Review
+      editing={editing} whole={start.source === "version"}
+      noTry={kind === "text" && preview?.tries.length === 0 ? "No agent uses this yet, so there's nothing to try it with." : ""}
+      onSaved={(name) => onSaved(kind, name)} onStarted={onStarted}
+    />
+  );
+  if (opened.unreadable !== null) {
+    const earlier = start.source === "version";
+    return (
+      <section className="editor">
+        <h2>{title}</h2>
+        <p className="notice bad">
+          The form can't show this file. {earlier ? "You can still restore it exactly as it was."
+            : "Restore an earlier version, or correct the file by hand."}
+        </p>
+        <ProblemList problems={opened.problems} />
+        {start.source === "file" && <Versions kind={kind} name={opened.name} />}
+        {opened.file && <h3>{opened.file}</h3>}
+        <pre className="notice">{opened.unreadable}</pre>
+        {earlier && problem && <p className="notice bad" role="alert">{problem.message}</p>}
+        {earlier && review}
+      </section>
+    );
+  }
+  return (
+    <section className="editor">
+      <h2>{title}</h2>
+      {start.source === "version" && <p>Nothing changes until you save this.</p>}
+      {conflict && (
+        <div className="notice bad" role="alert">
+          <p>Someone else has changed this file since you started. Nothing of theirs or yours is lost yet.</p>
+          <div className="buttons">
+            <button onClick={editing.reapply}>Apply my changes to the new version</button>
+            <button onClick={editing.discard}>Discard my changes</button>
+          </div>
+        </div>
+      )}
+      <form onSubmit={(event) => event.preventDefault()}>
+        {kind === "agent" ? <AgentFields editing={editing} choices={choices!} /> : <TextFields editing={editing} />}
+      </form>
+      {problem && <div className="notice bad" role="alert"><p>{problem.message}</p><ProblemList problems={problem.problems} /></div>}
+      <ProblemList problems={elsewhere(editing)} />
+      {review}
+    </section>
+  );
+}
+
+/** Problems that aren't shown beside a field. */
+function elsewhere(editing: Editing): Problem[] {
+  const shown = new Set(FIELDS[editing.kind].flatMap((field) => mistakesIn(editing, field)));
+  return (editing.preview?.problems ?? editing.opened!.problems).filter((problem) => !shown.has(problem));
+}
+
+function TextFields({ editing }: { editing: Editing }) {
+  return (
+    <>
+      <TextField editing={editing} field="name" label="Name" hint="Without spaces. It is also the file's name." />
+      <Body editing={editing} label="Text" hint="Added to the instructions of every agent that uses it." />
+    </>
+  );
+}

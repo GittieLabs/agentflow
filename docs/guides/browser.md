@@ -1,11 +1,11 @@
 # Using a Project in Your Browser
 
 `agentflow serve` opens a [project](projects.md) in your browser. You can start workflows and agents, watch
-each step, approve tools, stop a run, and read past ones.
+each step, approve tools, stop a run, and read past ones. You can also create and change agents.
 
 ![A run waiting for a person to approve an email](../images/browser-approval.png)
 
-The page doesn't edit your agents or workflows. Change their files, and it updates by itself.
+Workflows can't be edited here yet. Change their files, and the page updates by itself.
 
 ## Starting it
 
@@ -41,8 +41,8 @@ don't run.
 
 ## Runs
 
-Choose a workflow or agent, fill in the message, and press **Run**. If the project has mistakes, the page
-shows them, with how to correct them, instead of the button.
+Choose a workflow or agent, fill in the message, and press **Run**. If something it uses has a mistake, the
+page shows it, with how to correct it, instead of the button. Mistakes elsewhere don't stop it.
 
 While it runs, each step shows whether it's waiting, running or done. Select a step to see its input, what
 the model said, the tools it used, and its output. Closing the page doesn't stop the run.
@@ -57,10 +57,50 @@ information to another website. Links show which website they go to.
 - **Past runs** lists the newest 50, including any started with `agentflow run`. You can watch those here
   too, but approve and stop them in their terminal. Older runs stay in `.agentflow/runs/`.
 
+## Editing agents
+
+Choose an agent and press **Edit**, or choose **New agent**. The form has the agent's name, description,
+instructions, model, tools, shared text and limits. Mistakes appear beside their field as you type.
+
+- **Try it** runs the agent with your changes, without saving them. Tools run for real, so a tool that sends
+  an email will send it. In the list of past runs, these say "not saved".
+- **Review and save** shows each line that will change in each file. Nothing is written until you press
+  **Save**.
+- **Tools** come from the project's Python files. You choose which ones an agent can use, and whether a person
+  has to approve each use. Approval that is set in a tool's code can't be turned off here.
+- **Renaming** an agent also changes the workflows that use it. An agent that is in use can't be deleted.
+
+**Shared text** works the same way. Its page lists the agents that use it. To try a change to it, choose one
+of those agents.
+
+Saving changes only the settings that you changed. Comments, and settings that the form doesn't show, stay as
+they are. The exception is a list written over several lines inside `[ ]`: changing it removes the comments
+inside it. Commit the files to Git as usual.
+
+Unsaved changes stay in the browser tab, even if you reload the page. If someone changes the file while you
+are editing, nothing is overwritten: you choose whether to apply your changes to the new version.
+
+### Earlier versions
+
+Each time you save, rename or delete something here, the page keeps the version before it, up to 20 for each.
+**Earlier versions** lists them, and **Deleted** in the sidebar lists what was deleted. Restoring one opens it
+as a change that you can look at, try and save. They are in `.agentflow/versions/`, which isn't in Git.
+Changes made outside the page aren't kept there.
+
+### What has to be edited by hand
+
+- Workflows, `agentflow.yaml`, and Python files.
+- Settings that the form lists under **Other settings**.
+- Text that contains one of your API keys. The page hides the key, so it can't show the text for editing.
+- Files that use YAML features that can't be changed safely, such as anchors. The page says so.
+
+### Turning editing off
+
+`agentflow serve --read-only` turns off editing and trying changes. People can still run what is there.
+
 ## How things are set up
 
-Below the form, **How it's set up** shows the agent or workflow as its files are now, and names the file to
-edit.
+Below the form, **How it's set up** shows the agent or workflow as its files are now, and names its file.
 
 - **An agent** shows its model, its instructions, the shared text added to them, its tools and its limits.
   Tools that need your approval say so, and shared text that is only used for some messages shows its
@@ -100,8 +140,18 @@ With Docker, "restart" means Ctrl-C and `docker compose up`.
 
 ## More about Docker
 
-- The container can read your project, including `.env`, but can only write to `.agentflow/`. A tool that
-  saves files elsewhere needs its own entry under `volumes` in `compose.yaml`.
+- The container can read your project, including `.env`, but can only write to `.agentflow/` and the folder
+  with your agents. A tool that saves files elsewhere needs its own entry under `volumes` in `compose.yaml`.
+- Projects created before 0.17.0 can't be edited until you add this line under `volumes` in `compose.yaml`,
+  and run `docker compose up` again:
+
+    ```yaml
+          - ./context:/project/context
+    ```
+
+    If `context` in `agentflow.yaml` names another folder, use that.
+- Being able to edit agents in the page means that your tools can change those files too. To prevent that,
+  remove the line.
 - Your project and keys aren't copied into the image.
 - To reach a program on your own computer, such as a local model, use `host.docker.internal` instead of
   `localhost`: `base_url: http://host.docker.internal:11434/v1`.
@@ -117,7 +167,7 @@ to someone with the link.
   that file and restart.
 - Anyone who gets the link, or can read your files, can use the page. That includes other programs you
   run.
-- Everyone who signs in can do everything. There are no separate accounts.
+- Everyone who signs in can do everything, including changing agents. There are no separate accounts.
 
 To use a project that is running on another computer, connect to it with SSH, then open the link as usual:
 

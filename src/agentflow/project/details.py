@@ -189,7 +189,7 @@ def workflow_details(
             repeats=_source("", node.foreach) if node.foreach else None,
             next=node.next_nodes(), mode=node.mode, stops_run=node.on_error == "abort",
         ))
-    return WorkflowDetails(name, workflow.description, found.workflow_files[name], steps)
+    return WorkflowDetails(name, workflow.description, found.workflow_files[name][0], steps)
 
 
 def _inputs(node: WorkflowNode, is_first: bool) -> list[Source]:

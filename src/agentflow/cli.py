@@ -119,6 +119,9 @@ def _parser() -> argparse.ArgumentParser:
         "--allow-host", action="append", default=[], metavar="NAME",
         help="another host name the page may be opened with; can be repeated",
     )
+    serve.add_argument(
+        "--read-only", action="store_true", help="don't let the page change agents or shared text"
+    )
     serve.set_defaults(command=_serve)
     return parser
 
@@ -213,7 +216,7 @@ async def _run(args: argparse.Namespace, out: TextIO) -> int:
                 on_event=_progress(project.tool_label),
             )
             code = 1
-            _show_problems(await project.check(variables=variables), sys.stderr)
+            _show_problems(run.problems, sys.stderr)
             try:
                 record = await run.wait()
             except asyncio.CancelledError:
@@ -303,7 +306,7 @@ async def _serve(args: argparse.Namespace, out: TextIO) -> int:
                     _say(f"\n  http://127.0.0.1:{port}/#token={token}\n")
                     _say("Press Ctrl-C to stop.")
 
-                await serve(project, listener, args.allow_host, ready)
+                await serve(project, listener, args.allow_host, args.read_only, ready)
         except ProjectError as exc:
             _show_problems(exc.problems, sys.stderr)
             return COULD_NOT_START

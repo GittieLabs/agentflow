@@ -11,6 +11,9 @@ import pytest
 import agentflow
 from agentflow import Project, ProjectError, events
 from agentflow.project import models, project as project_module
+from agentflow.agent.tool_runner import ToolApproval
+from agentflow.project.editing import Edit, Start
+from agentflow.project.runs import RunRecord
 from agentflow.transcript import messages_from_json
 from agentflow.types import AgentResponse, ToolCall
 from tests.pretend import FILES, REPORT, SECRET, FakeModel, plainly, workflow
@@ -381,7 +384,7 @@ async def test_unknown_target(make, target, kind, named):
 
 
 async def test_broken_project_can_be_opened_but_not_run(make):
-    project = make({"context/agents/z.prompt.md": "---\nname: [z\n---\n"})
+    project = make({"context/agents/writer.prompt.md": "---\nname: [z\n---\n"})
     assert [p.severity for p in await project.check()][0] == "error"
     async with project:
         with pytest.raises(ProjectError) as caught:
@@ -619,3 +622,119 @@ async def test_version_rises_with_every_change(make):
     assert versions == sorted(set(versions))
     assert current.version > versions[-1]  # The run ended
     assert current.record.status == "completed"
+
+
+# ── Mistakes stop only what uses them ────────────────────────────────────────
+
+CHECKER = "context/agents/checker.prompt.md"
+
+
+@pytest.mark.parametrize("text", [
+    "---\nname: [\n---\n", "---\nname: checker\nmax_tokens: lots\n---\n",
+    "---\nname: checker\ntools: [nothing]\n---\n", "---\nname: checker\nprovider: other\n---\n",
+    "---\nname: checker\ncontext_files: [none.context.md]\n---\n",
+], ids=["unreadable", "value", "tool", "provider", "context"])
+async def test_a_broken_agent_does_not_stop_others(make, text):
+    project = make({CHECKER: text})
+    async with project:
+        assert (await (await project.start("writer", "hi", kind="agent")).wait()).status == "completed"
+        for target, kind in (("checker", "agent"), ("report", "workflow")):
+            with pytest.raises(ProjectError) as caught:
+                await project.start(target, "hi", kind=kind)
+            assert {problem.file for problem in caught.value.problems} == {CHECKER}
+
+
+@pytest.mark.parametrize("files", [
+    {"agentflow.yaml": "name: Helper\nprovider: google\nmodel: x\nunknown: 1\n"},
+    {"tools/bad.py": "import nothing_like_this\n"},
+])
+async def test_shared_mistakes_stop_everything(make, files):
+    async with make(files) as project:
+        for target, kind in (("writer", "agent"), ("report", "workflow")):
+            with pytest.raises(ProjectError) as caught:
+                await project.start(target, "hi", kind=kind)
+            assert {problem.file for problem in caught.value.problems} == set(files)
+
+
+async def test_a_duplicate_name_stops_both(make):
+    async with make({"context/agents/again.prompt.md": "---\nname: writer\n---\nAgain"}) as project:
+        with pytest.raises(ProjectError, match="also defined"):
+            await project.start("writer", "hi", kind="agent")
+        assert await project.start("checker", "hi", kind="agent")
+
+
+async def test_a_missing_key_stops_only_agents_that_need_it(make, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    checker = "---\nname: checker\nprovider: anthropic\nmodel: m\n---\nCHECKER"
+    async with make({CHECKER: checker}) as project:
+        assert await project.start("writer", "hi", kind="agent")
+        with pytest.raises(ProjectError, match="ANTHROPIC_API_KEY"):
+            await project.start("report", "hi")
+
+
+async def test_mistakes_in_included_files_count(make):
+    async with make({"context/shared/blog.context.md": "---\na: [\n---\n"}) as project:
+        assert await project.start("writer", "hi", kind="agent")
+        with pytest.raises(ProjectError) as caught:
+            await project.start("checker", "hi", kind="agent")
+        assert {p.file for p in caught.value.problems} == {"context/shared/blog.context.md"}
+
+
+# ── Trying without saving ────────────────────────────────────────────────────
+
+
+def change(project, kind, name, **changes):
+    start = Start("file", name)
+    return Edit(kind, start, project.editor.open(kind, start).hash, changes)
+
+
+async def test_edited_shared_text_reaches_the_agent_that_uses_it(make):
+    async with make() as project:
+        edit = change(project, "text", "shared/style.context.md", body="TRIED STYLE")
+        await (await project.start("writer", "hi", kind="agent", edit=edit)).wait()
+        assert "TRIED STYLE" in project.fake.sent_to("WRITER")[0]["system"]
+        again = await (await project.start("writer", "hi", kind="agent")).wait()
+        assert not again.unsaved and "TRIED" not in project.fake.calls[-1]["system"]
+
+
+async def test_a_new_agent_can_be_tried(make):
+    async with make() as project:
+        edit = Edit("agent", Start("new"), None, {"name": "Poet", "body": "POET"})
+        record = await (await project.start("Poet", "hi", kind="agent", edit=edit)).wait()
+        assert (record.answer, record.unsaved) == ("poet(hi)", True)
+        with pytest.raises(ProjectError, match="no agent called 'Poet'"):
+            await project.start("Poet", "hi", kind="agent")
+
+
+async def test_mistakes_stop_a_try(make):
+    async with make() as project:
+        with pytest.raises(ProjectError, match="nothing"):
+            await project.start("writer", "hi", kind="agent",
+                                edit=change(project, "agent", "writer", tools=["nothing"]))
+
+
+async def test_an_edit_cannot_take_away_an_approval_the_code_requires(make):
+    def reply(system, message, rounds):
+        return plainly(system, message, rounds) if rounds else ToolCall("c1", "send", {"to": "x"})
+
+    asked = []
+
+    async def approve(request):
+        asked.append(request.call.name)
+        return ToolApproval(False)
+
+    async with make(reply=reply) as project:
+        edit = change(project, "agent", "sender", require_approval=[], body="SENDER2")
+        await (await project.start("sender", "hi", kind="agent", edit=edit, approve=approve)).wait()
+    assert asked == ["send"]
+
+
+def test_runs_saved_by_earlier_versions(make, tmp_path):
+    project = make()
+    record = RunRecord.new(kind="agent", target="writer", message="hi", variables={})
+    project.runs.create(record)
+    path = project.runs.folder / record.id / "run.json"
+    saved = json.loads(path.read_text())
+    del saved["unsaved"]
+    path.write_text(json.dumps(saved))
+    assert project.runs.get(record.id).unsaved is False

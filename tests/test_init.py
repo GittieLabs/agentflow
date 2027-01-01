@@ -9,9 +9,10 @@ from pathlib import Path
 import pytest
 import yaml
 
+import agentflow
 from agentflow import cli
 from agentflow.project import models, project as project_module
-from agentflow.project.create import DEFAULT_MODELS
+from agentflow.project.create import DEFAULT_MODELS, add_docker, create_project
 from agentflow.types import AgentResponse, ToolCall
 
 KEYS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY")
@@ -139,11 +140,9 @@ def test_new_project_can_run_in_docker():
     [service] = compose["services"].values()
     assert service["ports"] == ["127.0.0.1:${AGENTFLOW_PORT:-8400}:8400"]  # This computer only
     assert service["user"] == "${AGENTFLOW_UID:-1000}:${AGENTFLOW_GID:-1000}"
-    assert service["volumes"] == [".:/project:ro", "./.agentflow:/project/.agentflow"]
     assert Path("p/.dockerignore").read_text().split() == ["*", "!requirements.txt"]  # So never .env
     dockerfile = Path("p/Dockerfile").read_text()
-    [oldest] = re.findall(r"gittielabs-agentflow\[serve\]>=([\d.]+)", dockerfile)
-    assert oldest == "0.15"  # The first with a browser page
+    assert re.search(r"gittielabs-agentflow\[serve\]>=\d", dockerfile)
 
 
 def test_docker_files_for_an_existing_project(capsys, monkeypatch):
@@ -201,3 +200,41 @@ def test_docker_files_need_a_working_project(capsys, settings):
 def test_options_that_do_not_belong_together(capsys, options):
     assert cli.main(["init", *options]) == 2
     assert files_in(".") == set()
+
+
+def mounts(folder):
+    return yaml.safe_load((folder / "compose.yaml").read_text())["services"]["agentflow"]["volumes"]
+
+
+def test_a_new_project_can_be_edited_in_docker(tmp_path):
+    create_project(tmp_path, "anthropic", None, {})
+    assert mounts(tmp_path) == [
+        ".:/project:ro", "./.agentflow:/project/.agentflow", "./context:/project/context"]
+    assert f"agentflow[serve]>={agentflow.__version__}\"" in (tmp_path / "Dockerfile").read_text()
+
+
+@pytest.mark.parametrize("context, mount", [
+    ("config/$agents", "./config/$$agents:/project/config/$$agents"),
+    ("./context/", "./context:/project/context"),
+    (".", None), ("../shared", None), ("tools", None), (".agentflow/context", None), ("missing", None),
+    ("a:b", None),
+])
+def test_docker_can_only_write_to_the_config_folder(tmp_path, context, mount):
+    folder = tmp_path / "project"
+    folder.mkdir()
+    (folder / "agentflow.yaml").write_text(f"name: x\ncontext: {context}\n")
+    if context != "missing":
+        (folder / context).mkdir(parents=True, exist_ok=True)
+    add_docker(folder)
+    assert mounts(folder)[2:] == ([mount] if mount else [])
+    assert f">={agentflow.__version__}\"" in (folder / "Dockerfile").read_text()
+
+
+def test_docker_cannot_write_through_a_link_out_of_the_project(tmp_path):
+    folder = tmp_path / "project"
+    (tmp_path / "elsewhere").mkdir()
+    folder.mkdir()
+    (folder / "context").symlink_to(tmp_path / "elsewhere")
+    (folder / "agentflow.yaml").write_text("name: x\n")
+    add_docker(folder)
+    assert len(mounts(folder)) == 2

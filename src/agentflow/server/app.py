@@ -1,11 +1,9 @@
 """What the page asks the server for."""
 from __future__ import annotations
 
-import json
 from collections.abc import Collection
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
 
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
@@ -17,16 +15,18 @@ from starlette.staticfiles import StaticFiles
 
 from agentflow._threads import in_thread
 from agentflow.project import Project, ProjectError
-from agentflow.server.access import SIGN_IN, AccessControl, refusal
+from agentflow.server import editing
+from agentflow.server.access import SIGN_IN, AccessControl, read_json, refusal
 from agentflow.server.live import LiveRun, LiveRuns, TooManyRuns
 from agentflow.server.stream import follow
 
 STATIC = Path(__file__).with_name("static")  # Built from web/
-LONGEST_BODY = 1_000_000
 LISTED = 50
 
 
-def create_app(project: Project, token: str, allowed_hosts: Collection[str] = ()) -> Starlette:
+def create_app(
+    project: Project, token: str, allowed_hosts: Collection[str] = (), read_only: bool = False
+) -> Starlette:
     """Create the server's app for a project that is already open."""
     page = (
         Mount("/", StaticFiles(directory=STATIC, html=True))
@@ -45,13 +45,16 @@ def create_app(project: Project, token: str, allowed_hosts: Collection[str] = ()
             Route(
                 "/api/runs/{run_id}/approvals/{approval_id}", answer_approval, methods=["POST"]
             ),
+            *editing.routes,
             Route("/api/{rest:path}", unknown_address, methods=["GET", "POST"]),
             page,
         ],
         middleware=[Middleware(AccessControl, token=token, allowed_hosts=allowed_hosts)],
-        exception_handlers={HTTPException: _refused, ProjectError: _has_problems},
+        exception_handlers={HTTPException: _refused, ProjectError: _has_problems,
+                            **editing.refusals},
     )
     app.state.project = project
+    app.state.read_only = read_only
     app.state.runs = LiveRuns(project)
     app.state.closing = False  # Set to end open streams, which would hold up stopping
     return app
@@ -67,20 +70,6 @@ async def _has_problems(request: Request, exc: Exception) -> Response:
     assert isinstance(exc, ProjectError)
     problems = [asdict(problem) for problem in exc.problems]
     return JSONResponse({"message": "The project has problems.", "problems": problems}, 422)
-
-
-async def read_json(request: Request) -> dict[str, Any]:
-    """Return a request's body, or an empty dict if it isn't an object."""
-    body = b""
-    async for piece in request.stream():
-        body += piece
-        if len(body) > LONGEST_BODY:
-            raise HTTPException(413, "This is too long to send.")
-    try:
-        data = json.loads(body)
-    except ValueError as exc:
-        raise HTTPException(422, "The request couldn't be read.") from exc
-    return data if isinstance(data, dict) else {}
 
 
 async def unknown_address(request: Request) -> Response:
@@ -114,7 +103,10 @@ async def sign_in(request: Request) -> Response:
 
 async def describe(request: Request) -> Response:
     project: Project = request.app.state.project
-    return JSONResponse(asdict(await in_thread(project.describe)))
+    description = await in_thread(project.describe)
+    if request.app.state.read_only:
+        description.editing = "read-only"
+    return JSONResponse(asdict(description))
 
 
 async def show_config(request: Request) -> Response:
@@ -173,7 +165,8 @@ async def start_run(request: Request) -> Response:
         raise HTTPException(422, "Every value must be text.")
     live_runs: LiveRuns = request.app.state.runs
     try:
-        run = await live_runs.start(kind, target, message, variables)
+        edit = editing.read_edit(request, body["edit"]) if "edit" in body else None
+        run = await live_runs.start(kind, target, message, variables, edit)
     except TooManyRuns as exc:
         return refusal(409, str(exc))
     return JSONResponse({"id": run.id}, 201)

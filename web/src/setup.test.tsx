@@ -5,9 +5,9 @@ import { FakeEventSource, serve } from "./testing";
 
 const graph = [{ id: "draft", agent: "writer/1", handler: null, repeats: false, next: [] }];
 const PROJECT = {
-  name: "Helper", problems: [], tool_labels: {}, restart_needed: [],
-  workflows: [{ name: "report", description: "", variables: [], graph }],
-  agents: [{ name: "writer/1", description: "", variables: [], graph }],
+  name: "Helper", texts: [], deleted: [], editing: null, problems: [], tool_labels: {}, restart_needed: [],
+  workflows: [{ name: "report", description: "", variables: [], graph, problems: [] }],
+  agents: [{ name: "writer/1", description: "", variables: [], graph, problems: [] }],
 };
 const AGENT = {
   name: "writer/1", description: "", file: "context/agents/writer.prompt.md", instructions: "Write **well** about {{topic}}.",
@@ -89,11 +89,12 @@ test("an agent with nothing extra", async () => {
   open("#/agent/writer%2F1", { "GET /api/config/agent/writer%2F1": { body: {
     ...AGENT, instructions: "", provider: null, model: null, model_from: null, tools: [], context: [],
   } } });
-  const text = (await setup()).textContent!;
+  const shown = await setup();
+  const text = shown.textContent!;
   expect(text).toContain("No model is chosen");
   expect(text).toContain("It can't use any tools");
   expect(text).toContain("It has no instructions");
-  expect(screen.queryByText("Shared text")).toBeNull();
+  expect(within(shown).queryByText("Shared text")).toBeNull();
 });
 
 test("a workflow's setup, in words", async () => {

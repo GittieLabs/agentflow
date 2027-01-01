@@ -35,7 +35,7 @@ async def test_starting_a_run(make):
         assert listed == {
             "id": run_id, "kind": "workflow", "target": "report", "message": "tea",
             "status": "completed", "started_at": record.started_at,
-            "finished_at": record.finished_at, "waiting": 0,
+            "finished_at": record.finished_at, "waiting": 0, "unsaved": False,
         }
         agent = await page.ended(await page.start("writer", kind="agent"))
         assert agent.kind == "agent"

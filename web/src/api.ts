@@ -24,7 +24,10 @@ export interface Target {
   name: string;
   description: string;
   variables: string[];
+  /** Empty if its file can't be used. */
   graph: Step[];
+  /** Those that matter to it. */
+  problems: Problem[];
 }
 
 export interface Project {
@@ -32,6 +35,11 @@ export interface Project {
   workflows: Target[];
   agents: Target[];
   problems: Problem[];
+  texts: TextTarget[];
+  /** The last version of everything that was deleted, newest first. */
+  deleted: Version[];
+  /** Why nothing can be changed here, or null if it can. */
+  editing: "read-only" | "no permission" | "no permission in Docker" | null;
   tool_labels: Record<string, string>;
   restart_needed: string[];
 }
@@ -87,6 +95,8 @@ export interface RunSummary {
   status: RunStatus;
   started_at: string;
   finished_at: string | null;
+  /** Whether it tried changes that hadn't been saved. */
+  unsaved?: boolean;
   waiting: number;
 }
 
@@ -132,6 +142,75 @@ export interface Draft {
   target: string;
   message: string;
   variables: Record<string, string>;
+}
+
+export type EditKind = "agent" | "text";
+
+/** Text that agents can share. */
+export interface TextTarget {
+  name: string;
+  label: string;
+  used_by: string[];
+  editable: boolean;
+}
+
+export interface Version {
+  id: string;
+  kind: EditKind;
+  name: string;
+  saved_at: string;
+  why: "edited" | "renamed" | "deleted";
+}
+
+export type EditStart =
+  | { source: "new" } | { source: "file" | "copy"; name: string } | { source: "version"; version: string };
+
+export type Values = Record<string, unknown>;
+
+export interface Edit {
+  kind: EditKind;
+  start: EditStart;
+  hash: string | null;
+  changes: Values;
+}
+
+export interface Use {
+  kind: "workflow" | EditKind;
+  name: string;
+  file: string;
+}
+
+export interface Editable {
+  kind: EditKind;
+  name: string;
+  file: string | null;
+  hash: string | null;
+  values: Values;
+  /** Settings that have no field. */
+  others: Values;
+  problems: Problem[];
+  /** Fields that can't be edited, and why. */
+  locked: Record<string, string>;
+  /** The file's text, if its settings can't be read. */
+  unreadable: string | null;
+  used_by: Use[];
+}
+
+export interface Choices {
+  providers: { name: string; why_not: string | null }[];
+  models: Record<string, string[]>;
+  tools: { name: string; label: string; description: string; always_asks: boolean }[];
+  texts: TextTarget[];
+  defaults: Values;
+}
+
+export interface Preview {
+  name: string;
+  files: { file: string; was: string | null; lines: ["same" | "added" | "removed" | "gap", string][] }[];
+  problems: Problem[];
+  blocked: boolean;
+  /** Agents that the edit can be tried with. */
+  tries: { name: string; variables: string[] }[];
 }
 
 export class ApiError extends Error {

@@ -5,6 +5,7 @@ import pytest
 
 from agentflow import Project
 from agentflow.project import models
+from agentflow.project import project as project_module
 
 SECRET = "secret-gemini-key"
 FILES = {
@@ -93,7 +94,7 @@ def test_loop_names_outside_repeated_steps_are_still_reported(make):
 def test_one_unreadable_file_does_not_hide_the_rest(make):
     found = make({"context/agents/bad.prompt.md": "---\nname: [\n---\n"}).describe()
     assert [target.name for target in found.workflows] == ["report", "short"]
-    assert [target.name for target in found.agents] == ["checker", "writer"]
+    assert [target.name for target in found.agents] == ["bad", "checker", "writer"]
     assert [problem.file for problem in found.problems] == ["context/agents/bad.prompt.md"]
 
 
@@ -151,3 +152,26 @@ def test_new_tool_file(make, tmp_path):
     project = make()
     (tmp_path / "tools/new.py").write_text("")
     assert project.describe().restart_needed == ["tools/new.py"]
+
+
+def test_problems_belong_to_what_they_affect(make):
+    found = make({
+        "context/agents/checker.prompt.md": "---\nname: checker\nmax_tokens: lots\n---\n",
+        "context/agents/odd.prompt.md": "---\nname: [\n---\n",
+    }).describe()
+    stopped = {target.name: [p.file for p in target.problems]
+               for target in [*found.workflows, *found.agents]}
+    checker, odd = "context/agents/checker.prompt.md", "context/agents/odd.prompt.md"
+    assert stopped == {
+        "report": [checker], "short": [], "writer": [], "checker": [checker], "odd": [odd]}
+    assert {p.file for p in found.problems} == {checker, odd}
+
+
+def test_why_editing_is_off(make, tmp_path, monkeypatch):
+    project = make()
+    assert project.describe().editing is None
+    monkeypatch.setattr(project_module.os, "access", lambda path, mode: False)
+    monkeypatch.setattr(project_module, "IN_DOCKER", tmp_path / "no")
+    assert project.describe().editing == "no permission"
+    monkeypatch.setattr(project_module, "IN_DOCKER", tmp_path)
+    assert project.describe().editing == "no permission in Docker"

@@ -65,6 +65,7 @@ class RunRecord:
     error: str | None = None
     steps: dict[str, dict[str, Any]] = field(default_factory=dict)
     graph: list[dict[str, Any]] = field(default_factory=list)
+    unsaved: bool = False  # Whether it tried a change that hadn't been saved
 
     @classmethod
     def new(
@@ -89,6 +90,7 @@ class RunSummary:
     status: RunStatus
     started_at: str
     finished_at: str | None
+    unsaved: bool = False
 
 
 Listed = TypeVar("Listed", RunRecord, RunSummary)
@@ -145,6 +147,9 @@ class RunStore:
         for secret in self._secrets:
             text = text.replace(secret, HIDDEN)
         return valid_unicode(text)
+
+    def has_secret(self, text: str) -> bool:
+        return any(secret in text for secret in self._secrets)
 
     def clean(self, value: Any, inside: tuple[int, ...] = ()) -> Any:
         """Return a copy that JSON can hold, with secrets hidden."""

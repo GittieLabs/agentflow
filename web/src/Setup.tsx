@@ -33,7 +33,7 @@ export function Setup({ project, kind, name }: Props) {
     <section className="setup" aria-labelledby="setup">
       <header>
         <h3 id="setup">How it's set up</h3>
-        <p>To change this, edit <code>{config.file}</code>.</p>
+        <p>This comes from <code>{config.file}</code>.</p>
       </header>
       {"steps" in config ? <WorkflowSetup config={config} project={project} /> : <AgentSetup config={config} />}
     </section>

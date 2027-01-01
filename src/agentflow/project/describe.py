@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from agentflow.config.schemas import WorkflowConfig, WorkflowNode
 from agentflow.project.checks import ALWAYS_FILLED_IN, LOOP_NAMES, ProjectChecker
 from agentflow.project.problems import Problem
+
+if TYPE_CHECKING:
+    from agentflow.project.editing import TextTarget
+    from agentflow.project.saving import Version
 
 
 @dataclass(frozen=True)
@@ -17,11 +21,15 @@ class Target:
     description: str
     variables: list[str]  # Names a person has to give values for
     graph: list[dict[str, Any]]
+    problems: list[Problem] = field(default_factory=list)  # Those that matter to it
 
 
 @dataclass
 class ProjectDescription:
-    """What a project contains. Files that can't be read are left out, and in ``problems``."""
+    """What a project contains.
+
+    Files that can't be used are listed with no graph, and say why in ``problems``.
+    """
 
     name: str
     workflows: list[Target] = field(default_factory=list)
@@ -29,6 +37,9 @@ class ProjectDescription:
     problems: list[Problem] = field(default_factory=list)
     tool_labels: dict[str, str] = field(default_factory=dict)
     restart_needed: list[str] = field(default_factory=list)  # Changed files that are read once
+    texts: list[TextTarget] = field(default_factory=list)
+    deleted: list[Version] = field(default_factory=list)  # The last of each, newest first
+    editing: str | None = None  # Why nothing can be changed here
 
 
 def single_step(agent: str) -> WorkflowConfig:
@@ -49,7 +60,10 @@ def graph_of(workflow: WorkflowConfig) -> list[dict[str, Any]]:
     ]
 
 
-def workflow_target(found: ProjectChecker, workflow: WorkflowConfig) -> Target:
+def workflow_target(found: ProjectChecker, name: str) -> Target:
+    workflow = found.workflows.get(name)
+    if workflow is None:
+        return Target(name, "", [], [])
     names: set[str] = set()
     for node in workflow.nodes:
         if node.agent in found.agents:
@@ -62,6 +76,8 @@ def workflow_target(found: ProjectChecker, workflow: WorkflowConfig) -> Target:
 
 
 def agent_target(found: ProjectChecker, name: str) -> Target:
+    if name not in found.agents:
+        return Target(name, "", [], [])
     _, config, prompt = found.agents[name]
     names = found.names_used(config, prompt)
     return Target(

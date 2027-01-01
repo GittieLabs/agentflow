@@ -178,7 +178,7 @@ def test_wrong_arguments(folder, capsys, arguments, named):
 
 
 def test_project_with_errors_is_not_run(folder, capsys):
-    write(folder, {"context/agents/x.prompt.md": "---\nname: x\nmaxTokens: 1\n---\nHi"})
+    write(folder, {"context/agents/writer.prompt.md": "---\nname: writer\nmaxTokens: 1\n---\nHi"})
     assert cli.main(["run", "report", "hi"]) == 2
     out, err = capsys.readouterr()
     assert "maxTokens" in err and out == ""

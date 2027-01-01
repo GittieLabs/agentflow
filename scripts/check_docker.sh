@@ -59,15 +59,49 @@ run=$(ask "$home/api/runs" -d '{"kind": "workflow", "target": "article", "messag
 ask --max-time 20 "$home/api/runs/$run/stream" | grep -q "An article from Docker" || fail "the run gave no answer"
 [ -O ".agentflow/runs/$run/run.json" ] || fail "the run's files aren't here, or belong to someone else"
 
+# Agents and shared text can be changed from the page, and nothing else can be
+look() { "$python" -c "import json, sys; d = json.load(sys.stdin); print($1)"; }
+[ "$(ask "$home/api/project" | look 'd["editing"]')" = None ] || fail "editing should be on"
+save() { # Renames an agent or shared text
+  ask "$home/api/edit/open" -d "{\"kind\": \"$1\", \"start\": {\"source\": \"file\", \"name\": \"$2\"}}" | look \
+    'json.dumps({"kind": "'"$1"'", "start": {"source": "file", "name": "'"$2"'"}, "hash": d["hash"], "changes": {"name": "'"$3"'"}})' \
+    | ask "$home/api/edit/save" -d @- >/dev/null
+}
+agent=$(ask "$home/api/project" | look 'd["agents"][0]["name"]')
+save agent "$agent" renamed || fail "the agent couldn't be saved"
+file=$(grep -rl "^name: renamed" context/agents)
+[ -n "$file" ] && [ -O "$file" ] || fail "the saved agent isn't here, or belongs to someone else"
+grep -rq "agent: renamed" context/workflows || fail "the workflow doesn't use the agent's new name"
+ask "$home/api/edit/save" -d '{"kind": "text", "start": {"source": "new"}, "hash": null,
+  "changes": {"name": "first", "body": "Hi"}}' >/dev/null || fail "new shared text couldn't be saved"
+save text shared/first.context.md second || fail "the shared text couldn't be renamed"
+[ -O context/shared/second.context.md ] && [ ! -e context/shared/first.context.md ] || fail "the shared text wasn't moved"
+
 # Each check says what it found, so that a command that didn't run can't look like success
 inside() { docker compose exec -T agentflow sh -c "$1"; }
-wrote=$(inside 'touch /project/.agentflow/x && echo history; touch /project/x 2>/dev/null && echo project; true')
-[ "$wrote" = history ] || fail "the container should only write to the history, but wrote: $wrote"
+wrote=$(inside 'touch /project/.agentflow/x && echo history; touch /project/context/x && echo context
+  for name in x tools/x .env agentflow.yaml; do touch /project/$name 2>/dev/null && echo $name; done; true')
+[ "$wrote" = "history
+context" ] || fail "the container should only write to the history and context, but wrote: $wrote"
 image=$(docker compose images --quiet)
 found=$(docker run --rm "$image" sh -c "echo looked; ls -A /project
   grep -rlsF --exclude-dir=proc --exclude-dir=sys --exclude-dir=template -e $secret -e 'packages your tools need' -i / ; true")
 [ "$found" = "looked
 /tmp/requirements.txt" ] || fail "the image should hold nothing of the project but requirements.txt: $found"
+
+# As in projects made before 0.17
+"$python" - <<'PY'
+from pathlib import Path
+path = Path("compose.yaml")
+path.write_text("".join(line for line in path.open() if "/project/context" not in line))
+PY
+docker compose up --detach
+for _ in $(seq 30); do
+  editing=$(ask "$home/api/project" 2>/dev/null | look 'd["editing"]' 2>/dev/null || true)
+  [ -n "$editing" ] && break
+  sleep 0.5
+done
+[ "$editing" = "no permission in Docker" ] || fail "without its folder, editing should be off, but is: $editing"
 
 SECONDS=0
 docker compose down

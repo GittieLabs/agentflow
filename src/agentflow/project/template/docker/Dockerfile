@@ -5,7 +5,7 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp
 
 COPY requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir "gittielabs-agentflow[serve]>=0.15" -r /tmp/requirements.txt
+RUN pip install --no-cache-dir "gittielabs-agentflow[serve]>=AGENTFLOW_VERSION" -r /tmp/requirements.txt
 
 WORKDIR /project
 USER 1000:1000

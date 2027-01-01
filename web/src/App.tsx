@@ -1,17 +1,31 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { asApiError, call, type Draft, type Kind, type Project, type RunSummary } from "./api";
+import { asApiError, call, type Draft, type EditKind, type EditStart, type Kind, type Project, type RunSummary } from "./api";
+import { Editor } from "./Editor";
 import { usePolling } from "./live";
+import { addressOf, EditingOff, TextPage } from "./Manage";
 import { RunView } from "./RunView";
 import { isNarrow, Sidebar } from "./Sidebar";
 import { SignIn, tokenIn } from "./SignIn";
 import { StartForm } from "./StartForm";
 
-type Place = { page: Kind | "run"; name: string } | null;
+type Place =
+  | { page: Kind | "run" | "text"; name: string }
+  | { page: "edit"; kind: EditKind; start: EditStart }
+  | null;
 
 function readPlace(): Place {
-  const [, page, name] = /^#\/(workflow|agent|run)\/(.+)$/.exec(location.hash) ?? [];
+  const made = /^#\/new\/(agent|text)$/.exec(location.hash);
+  if (made) return { page: "edit", kind: made[1] as EditKind, start: { source: "new" } };
+  const [, page, rest] = /^#\/(workflow|agent|run|text|edit|copy|restore)\/(.+)$/.exec(location.hash) ?? [];
+  const [, kind, what] = /^(agent|text)\/(.+)$/.exec(rest ?? "") ?? [];
   try {
-    return page && name ? { page: page as Kind | "run", name: decodeURIComponent(name) } : null;
+    if (page === "edit" || page === "copy" || page === "restore") {
+      if (!kind || !what) return null;
+      const name = decodeURIComponent(what);
+      return { page: "edit", kind: kind as EditKind, start:
+        page === "restore" ? { source: "version", version: name } : { source: page === "edit" ? "file" : "copy", name } };
+    }
+    return page && rest ? { page: page as Kind | "run" | "text", name: decodeURIComponent(rest) } : null;
   } catch {
     return null; // Not a proper address
   }
@@ -81,6 +95,15 @@ export function App() {
     location.hash = `#/${again.kind}/${encodeURIComponent(again.target)}`;
     setPlace({ page: again.kind, name: again.target });
   };
+  const go = (address: string) => {
+    location.hash = address;
+    void refresh();
+  };
+  const started = (id: string) => {
+    setDraft(null);
+    go(`#/run/${id}`);
+  };
+  const deleted = () => go("#/");
   return (
     <div className="page">
       <Sidebar project={project} runs={runs} place={location.hash} />
@@ -98,15 +121,20 @@ export function App() {
             onRunAgain={runAgain} onChanged={refresh} onSignedOut={signOut}
           />
         )}
-        {place && place.page !== "run" && (
+        {place?.page === "text" && <TextPage key={place.name} project={project} name={place.name} onDeleted={deleted} />}
+        {place?.page === "edit" && (project.editing
+          ? <section><h2>Editing is off</h2><EditingOff why={project.editing} /></section>
+          : (
+            <Editor
+              key={location.hash} project={project} kind={place.kind} start={place.start}
+              onSaved={(kind, name) => go(addressOf(kind, name))} onStarted={started}
+            />
+          ))}
+        {(place?.page === "workflow" || place?.page === "agent") && (
           <StartForm
             key={`${place.page}/${place.name}`} project={project} kind={place.page} name={place.name}
             draft={draft?.kind === place.page && draft.target === place.name ? draft : null}
-            onStarted={(id) => {
-              setDraft(null);
-              location.hash = `#/run/${id}`;
-              void refresh();
-            }}
+            onStarted={started} onDeleted={deleted}
           />
         )}
       </main>
@@ -122,7 +150,7 @@ function Welcome({ project }: { project: Project }) {
       <p>
         {first
           ? "Pick a workflow or an agent from the list, or open a past run to see what it did."
-          : "Add an agent to context/agents or a workflow to context/workflows. It will appear here."}
+          : "Make an agent with “New agent”, or add files to context/agents. They will appear here."}
       </p>
       <ProblemList problems={project.problems} />
     </section>

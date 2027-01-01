@@ -10,6 +10,8 @@ context into downstream agents.
 """
 from __future__ import annotations
 
+from posixpath import normpath
+
 from agentflow.protocols import StorageBackend
 
 
@@ -32,6 +34,11 @@ class Scratchpad:
         self._storage = storage
         self._base = f"sessions/{session_id}/{workflow}"
         self._node_id = node_id
+        # A backslash separates folders on Windows
+        inside = normpath(f"sessions/{session_id}".replace("\\", "/")) + "/"
+        for path in (self.scratch_path, self.summary_path):
+            if not normpath(path.replace("\\", "/")).startswith(inside):
+                raise ValueError(f"The name {node_id!r} or {workflow!r} leads outside the session")
 
     @property
     def scratch_path(self) -> str:

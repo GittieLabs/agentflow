@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import fields, is_dataclass, replace
@@ -19,7 +20,6 @@ from agentflow.agent.tool_runner import (
     ToolApprover,
     tool_name,
 )
-from agentflow.config.loader import ConfigLoader
 from agentflow.config.resolver import ContextResolver
 from agentflow.config.schemas import AgentConfig, WorkflowConfig
 from agentflow.events import (
@@ -32,8 +32,10 @@ from agentflow.events import (
     EventBus,
 )
 from agentflow.project.checks import ProjectChecker, inspect_project
+from agentflow.project.config_files import ConfigFiles
 from agentflow.project.describe import (
     ProjectDescription,
+    Target,
     agent_target,
     graph_of,
     single_step,
@@ -46,6 +48,7 @@ from agentflow.project.details import (
     sendable,
     workflow_details,
 )
+from agentflow.project.editing import Edit, Editor
 from agentflow.project.models import choose_model, create_provider
 from agentflow.project.problems import Problem, ProjectError, closest, listed
 from agentflow.project.python_files import SETUP_FILE, ProjectSetup, hash_files, load_python
@@ -63,6 +66,7 @@ from agentflow.workflow.node import NodeRunner
 logger = logging.getLogger("agentflow.project")
 
 OnEvent = Callable[[RunEvent], Awaitable[None]]
+IN_DOCKER = Path("/.dockerenv")  # Docker puts this in every container
 UPDATE_EVERY = 5.0  # Seconds. A record left alone for a minute counts as interrupted
 
 
@@ -91,6 +95,7 @@ class Project:
         self._needs_approval = {
             info.name for info in self._python.tools.values() if info.needs_approval
         }
+        self.editor = Editor(self)  # Changes agents and shared text
 
     # ── Opening and closing ──────────────────────────────────────────────────
 
@@ -167,9 +172,20 @@ class Project:
             ),
         )
         if found is not None:
-            description.workflows = [workflow_target(found, w) for w in found.workflows.values()]
-            description.agents = [agent_target(found, name) for name in found.agents]
-        return description
+            def target(kind: RunKind, name: str) -> Target:
+                made = (workflow_target if kind == "workflow" else agent_target)(found, name)
+                return replace(made, problems=self._hide(found.problems_for(kind, name)))
+
+            description.workflows = [target("workflow", name) for name in found.workflow_files]
+            description.agents = [target("agent", name) for name in found.agent_files]
+            description.texts = self.editor.texts_in(found)
+            description.deleted = self.editor.deleted_from(found.root)
+            folders = [found.root, *(path for path in found.files.folders() if path.name in {
+                "agents", "shared", "workflows"})]
+            if not all(os.access(path, os.W_OK) for path in folders):
+                docker = " in Docker" if IN_DOCKER.exists() else ""
+                description.editing = f"no permission{docker}"
+        return self._hide_in(description)
 
     def details(self, kind: RunKind, name: str) -> AgentDetails | WorkflowDetails:
         """Return how an agent or workflow is set up, from the files as they are now.
@@ -182,13 +198,17 @@ class Project:
             raise KeyError(name)
         if kind == "workflow":
             return self._hide_in(workflow_details(found, name, self._python.handlers))
+        return self._hide_in(agent_details(found, name, self._tools(), self._needs_approval))
+
+    def _tools(self) -> dict[str, tuple[str, str]]:
+        """Return each tool's label and description."""
         tools = {info.name: (info.label, info.description) for info in self._python.tools.values()}
         if self._setup is not None:
             for tool in self._setup.registry.list_tools():
                 if (added := tool_name(tool)) and added not in tools:
                     about = tool.get("function", tool).get("description")
                     tools[added] = (added, str(about or ""))
-        return self._hide_in(agent_details(found, name, tools, self._needs_approval))
+        return tools
 
     def _hide_in(self, value: Any) -> Any:
         """Hide secrets everywhere in some details, and make them ready to send."""
@@ -208,7 +228,7 @@ class Project:
         return self._inspect(running, variables)[:2]
 
     def _inspect(
-        self, running: bool, variables: Collection[str] | None
+        self, running: bool, variables: Collection[str] | None, files: ConfigFiles | None = None
     ) -> tuple[ProjectSettings | None, list[Problem], ProjectChecker | None]:
         settings, problems = load_settings(self.folder)
         if settings is None and not (self.folder / "context").is_dir():
@@ -223,9 +243,9 @@ class Project:
             running=running,
             extra_tools=opened.tool_names if opened else None,
             extra_handlers=set(opened.handlers) if opened else None,
-            variables=variables,
+            variables=variables, settings_problems=problems, files=files,
         )
-        return settings, self._hide(problems + found.problems), found
+        return settings, self._hide(found.problems), found
 
     def _hide(self, problems: list[Problem]) -> list[Problem]:
         """Hide secrets, which an error raised by a project's code may contain."""
@@ -252,6 +272,7 @@ class Project:
         variables: Mapping[str, str] | None = None,
         approve: ToolApprover | None = None,
         on_event: OnEvent | None = None,
+        edit: Edit | None = None,
     ) -> Run:
         """Start a workflow, or one agent, and return without waiting for it.
 
@@ -259,32 +280,36 @@ class Project:
             variables: Values for ``{{names}}`` in prompts and context files.
             approve: Decides on tools that need approval. Without it they are denied.
             on_event: Called with each event once it has been saved.
+            edit: A change to use for this run without saving it.
 
         Raises:
-            ProjectError: if the project has errors, or no such workflow or agent.
+            ProjectError: if there is no such workflow or agent, or it uses something with
+                an error, or ``edit`` has.
+            NotThere, Changed: as for ``Editor.preview``.
         """
         if self._setup is None:
             raise RuntimeError("Open the project first, with 'async with project:'")
         variables = dict(variables or {})
-        settings, problems = self._check(running=True, variables=variables)
+        plan = self.editor.plan(edit) if edit else None
+        if plan and plan.preview.blocked:
+            raise ProjectError([p for p in plan.preview.problems if p.severity == "error"])
+        files = plan.files if plan else None
+        settings, problems, found = self._inspect(True, variables, files)
+        if found is not None:
+            problems = self._hide(found.problems_for(kind, target))
         errors = [problem for problem in problems if problem.severity == "error"]
-        if errors or settings is None:
+        if errors or settings is None or found is None:
             raise ProjectError(errors)
-
-        loader = _Loader(self.folder / settings.context)
-        loader.load()
-        known = loader.workflows if kind == "workflow" else loader.agents
+        known = found.workflows if kind == "workflow" else found.agents
         if target not in known:
-            raise ProjectError([_unknown_target(target, kind, known, loader.agents)])
-        if kind == "workflow":
-            workflow = loader.get_workflow(target)[0]
-        else:
-            workflow = single_step(target)
+            raise ProjectError([_unknown_target(target, kind, known, found.agents)])
+        workflow = found.workflows[target] if kind == "workflow" else single_step(target)
 
         record = RunRecord.new(kind=kind, target=target, message=message, variables=variables)
         record.graph = graph_of(workflow)
-        agents = _Agents(self, settings, loader, workflow, record, approve or _nobody_to_ask)
-        run = Run(record, self.runs, workflow, agents, self._setup.handlers, on_event)
+        record.unsaved = bool(plan and plan.changes)
+        agents = _Agents(self, settings, found, workflow, record, approve or _nobody_to_ask)
+        run = Run(record, self.runs, workflow, agents, self._setup.handlers, on_event, problems)
         self.runs.create(record)
         self._active.add(run)
         run._begin(on_end=self._active.discard)
@@ -295,16 +320,6 @@ class Project:
         if key not in self._providers:
             self._providers[key] = create_provider(name, model, settings, self._env)
         return self._providers[key]
-
-
-class _Loader(ConfigLoader):
-    """Leaves out files that projects don't use, so mistakes in them don't matter."""
-
-    def _load_router(self) -> None: ...
-
-    def _load_domains(self) -> None: ...
-
-    def _load_memory_configs(self) -> None: ...
 
 
 class _HidingStorage(FileSystemStorage):
@@ -325,7 +340,7 @@ class _Agents:
         self,
         project: Project,
         settings: ProjectSettings,
-        loader: ConfigLoader,
+        found: ProjectChecker,
         workflow: WorkflowConfig,
         record: RunRecord,
         approve: ToolApprover,
@@ -341,12 +356,12 @@ class _Agents:
         )
         self.variables = {"date": date.today().isoformat(), **record.variables}
 
-        resolver = ContextResolver(loader)
+        resolver = ContextResolver(found)
         seen = {**self.variables, "message": record.message}  # By conditions in profiles
         self._steps = {node.id: node for node in workflow.nodes}
         self._agents: dict[str, tuple[AgentConfig, str, LLMProvider]] = {}
         for name in {node.agent for node in workflow.nodes if node.agent}:
-            config, prompt = loader.get_agent(name)
+            config, prompt = found.get_agent(name)
             chosen = choose_model(config, settings)
             if isinstance(chosen, Problem):
                 raise ProjectError([chosen])
@@ -404,7 +419,9 @@ class Run:
         agents: _Agents,
         handlers: dict[str, HandlerFn],
         on_event: OnEvent | None,
+        problems: list[Problem],
     ) -> None:
+        self.problems = problems  # Warnings about what it uses
         self._record = record
         self._runs = runs
         self._workflow = workflow

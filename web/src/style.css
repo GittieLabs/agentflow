@@ -56,11 +56,20 @@ button.primary { color: var(--on-strong); background: var(--run); border-color: 
 button.plain { background: none; border-color: transparent; padding-inline: 0.25rem; text-decoration: underline; }
 button:disabled { opacity: 0.55; cursor: default; }
 label { display: block; font-weight: 650; margin-bottom: 0.25rem; }
-input, textarea {
+input, textarea, select {
   font: inherit; color: inherit; width: 100%; padding: 0.55rem 0.7rem;
   background: var(--plate); border: 1px solid var(--soft); border-radius: 4px;
 }
 textarea { resize: vertical; }
+::placeholder { color: var(--soft); opacity: 1; }
+input[type="checkbox"] { width: 1.15rem; height: 1.15rem; margin: 0.2rem 0 0; flex: none; accent-color: var(--run); }
+a.button {
+  display: inline-flex; align-items: center; min-height: 2.5rem; padding: 0.35rem 1.1rem; font-weight: 650;
+  background: var(--plate); border: 2px solid var(--ink); border-radius: 4px; text-decoration: none;
+}
+a.button.primary { color: var(--on-strong); background: var(--run); border-color: var(--run); }
+button.danger { color: var(--on-strong); background: var(--bad); border-color: var(--bad); }
+.buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
 
 .page { display: grid; grid-template-columns: 17rem minmax(0, 1fr); min-height: 100vh; }
 .page > nav {
@@ -85,6 +94,7 @@ nav li a[aria-current] { background: var(--plate); box-shadow: inset 4px 0 var(-
 nav li a:has(time) { display: grid; grid-template-columns: 1fr auto; column-gap: 0.5rem; }
 nav time { color: var(--soft); font-size: 0.875rem; }
 nav li .state { font-size: 0.875rem; grid-column: 1 / -1; }
+nav li a:not(:has(time)) .state { display: block; }
 
 .state { font-weight: 650; color: var(--soft); }
 .state.running { color: var(--run); }
@@ -116,6 +126,50 @@ main > .notice { margin-bottom: 1rem; }
 .approvals dl { display: grid; gap: 0.6rem; }
 .approvals dt { font-weight: 650; overflow-wrap: anywhere; }
 .approvals .buttons { display: flex; gap: 0.75rem; }
+
+/* Editing: the form, then a bar that stays in reach */
+nav li a.create { color: var(--run); font-weight: 650; }
+.actions, .versions, .used-by { display: grid; gap: 0.75rem; }
+.actions section.notice { display: grid; gap: 0.75rem; justify-items: start; }
+.versions ul { display: grid; gap: 0.5rem; max-width: 42rem; }
+.versions li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.6rem 1rem; background: var(--plate); border-radius: 4px; }
+.editor .notice { display: grid; gap: 0.75rem; }
+.editor > form { display: grid; gap: 1.75rem; max-width: 52rem; grid-template-columns: minmax(0, 1fr); }
+.editor fieldset { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: 0.75rem; }
+.editor legend, .editor > form h3 { padding: 0; font-size: 1.125rem; font-weight: 700; margin-bottom: 0.5rem; }
+.above { display: flex; justify-content: space-between; align-items: end; }
+.formatted { padding: 1rem; border: 1px solid var(--edge); border-radius: 4px; }
+.notes:not(:empty) { margin-top: 0.35rem; }
+.notes summary { cursor: pointer; }
+.mistake { color: var(--bad); font-weight: 650; }
+[aria-invalid="true"] { border: 2px solid var(--bad); }
+.choices { display: grid; gap: 0.5rem; }
+.choices li { padding: 0.75rem 1rem; background: var(--plate); border-radius: 4px; }
+.choices label { display: flex; gap: 0.7rem; align-items: start; margin: 0; font-weight: 400; overflow-wrap: anywhere; cursor: pointer; }
+.choices label .lines { display: block; white-space: pre-line; color: var(--soft); }
+.choices .ask { margin: 0.6rem 0 0 1.85rem; }
+.choices .ordered { display: flex; justify-content: space-between; align-items: center; gap: 1rem; min-height: 4rem; }
+.move { display: flex; gap: 0.4rem; flex: none; }
+.move button { padding: 0; width: 2.5rem; }
+.limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 1rem; }
+.editor dl { display: grid; gap: 0.4rem; margin-top: 0.5rem; }
+.editor dl > div { display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: 0 1rem; }
+.review { display: grid; gap: 1rem; max-width: 52rem; grid-template-columns: minmax(0, 1fr); }
+.review > section { display: grid; gap: 1rem; padding-top: 1.25rem; border-top: 1px solid var(--edge); grid-template-columns: minmax(0, 1fr); }
+.review > section > button { justify-self: start; }
+.review h3:focus { outline: none; }
+.bar {
+  position: sticky; bottom: 0; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+  gap: 0.5rem 1.5rem; padding: 0.9rem 0; background: var(--panel); border-top: 1px solid var(--edge);
+}
+figure { margin: 0; }
+figcaption { margin-bottom: 0.4rem; overflow-wrap: anywhere; }
+.lines-changed { background: var(--plate); border-radius: 4px; padding: 0.5rem 0; }
+.lines-changed > * { display: block; padding: 0 1rem 0 2rem; text-decoration: none; position: relative; }
+.lines-changed ins { box-shadow: inset 6px 0 var(--done); }
+.lines-changed del { box-shadow: inset 6px 0 var(--bad); color: var(--soft); }
+.lines-changed ins::before { content: "+"; position: absolute; left: 1rem; color: var(--done); }
+.lines-changed del::before { content: "−"; position: absolute; left: 1rem; color: var(--bad); }
 
 /* The line */
 .graph .react-flow { background: none; }
@@ -201,5 +255,6 @@ button.step { pointer-events: all; } /* React Flow turns this off for steps that
   .page > nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--edge); padding: 1rem; }
   .page > main { padding: 1rem 1rem 3rem; min-height: 100vh; } /* Room to scroll to it while it loads */
   .steps { grid-template-columns: minmax(0, 1fr); }
+  .editor dl > div { grid-template-columns: minmax(0, 1fr); }
   h2 { font-size: 1.4rem; }
 }

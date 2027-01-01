@@ -143,8 +143,8 @@ error    context/agents/writer.prompt.md  (maxTokens)
 
 It finds misspelled settings, missing agents, tools, steps and files, tools that don't load, steps that
 would get no input, and `{{names}}` that nothing fills in. It exits with 1 if there are errors, so you can
-use it in CI. A missing API key is only a warning there. `agentflow run` makes the same checks, and
-doesn't start if there are errors.
+use it in CI. A missing API key is only a warning there. `agentflow run` makes the same checks. It
+doesn't start if there is an error in `agentflow.yaml`, in the Python files, or in anything the run uses.
 
 ## Running
 
@@ -220,7 +220,7 @@ asyncio.run(main())
 
 `start` also takes `kind="agent"`, `variables`, `approve` (as in
 [Agentic Loop](agentic-loop.md)) and `on_event`, which is called with each event after it's saved. It
-raises `ProjectError` if the project has errors. `run.cancel()` stops a run, and `project.runs` reads
+raises `ProjectError` if something the run uses has errors. `run.cancel()` stops a run, and `project.runs` reads
 earlier ones.
 
 Config files are read again for each run. Python files and `.env` are read once, when you create the

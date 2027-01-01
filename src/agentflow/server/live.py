@@ -10,6 +10,7 @@ from typing import Any
 
 from agentflow.agent.tool_runner import ToolApproval, ToolApprovalRequest
 from agentflow.project import Problem, Project, ProjectError, Run
+from agentflow.project.editing import Edit
 from agentflow.project.runs import RunKind, now
 
 logger = logging.getLogger("agentflow.server")
@@ -103,13 +104,15 @@ class LiveRuns:
         return self._runs.get(run_id)
 
     async def start(
-        self, kind: RunKind, target: str, message: str, variables: Mapping[str, str]
+        self, kind: RunKind, target: str, message: str, variables: Mapping[str, str],
+        edit: Edit | None = None,
     ) -> Run:
         """Start a run.
 
         Raises:
             TooManyRuns: if the limit is reached, or the server is stopping.
             ProjectError: if the project can't run this.
+            NotThere, Changed: if ``edit`` doesn't fit the files as they are now.
         """
         if self._closed:
             raise TooManyRuns("The server is stopping.")
@@ -121,7 +124,7 @@ class LiveRuns:
         self._starting += 1
         try:
             live.run = await self._project.start(
-                target, message, kind=kind, variables=variables, approve=live.ask
+                target, message, kind=kind, variables=variables, approve=live.ask, edit=edit
             )
         except OSError as exc:
             raise ProjectError([Problem(

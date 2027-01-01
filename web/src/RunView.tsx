@@ -48,6 +48,8 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
     ?? active ?? failed ?? steps.findLast(({ id: name }) => run.steps[name]) ?? steps[0];
   const tokens = Object.values(run.tokens).reduce((sum, count) => sum + count, 0);
 
+  const exists = (run.kind === "agent" ? project.agents : project.workflows).some(({ name }) => name === run.target);
+
   const stop = async () => {
     setStopping(true);
     setProblem("");
@@ -67,13 +69,14 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
             <span className={`state ${waiting ? "held" : run.status}`}>
               {waiting ? "Waiting for your approval" : STATUS_WORDS[run.status]}
             </span>
+            {run.unsaved && <span>Tried, not saved</span>}
             <span>{duration(run.started_at, run.finished_at ?? now)}</span>
             <span>{tokens.toLocaleString("en-US")} tokens</span>
           </p>
         </div>
         {running && mine && <button onClick={stop} disabled={stopping}>Stop</button>}
-        {!running && (
-          <button onClick={() => onRunAgain({ ...run })}>Run again</button>
+        {!running && (!run.unsaved || exists) && (
+          <button onClick={() => onRunAgain({ ...run })}>{run.unsaved ? "Run the saved version" : "Run again"}</button>
         )}
       </header>
       {connection === "lost" && <p className="notice" role="status">Connection lost. Reconnecting…</p>}

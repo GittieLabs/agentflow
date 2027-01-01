@@ -48,7 +48,7 @@ def create_project(
     contents = {
         name: Template(text).substitute(values) for name, text in _template(template).items()
     }
-    contents |= _template(template / "docker")
+    contents |= _docker_files(template, "context")
     contents[".agentflow/.gitignore"] = IGNORE_HISTORY
     _write(folder, contents)
     return provider
@@ -64,7 +64,7 @@ def add_docker(folder: Path) -> None:
     if settings is None or any(problem.severity == "error" for problem in problems):
         raise ProjectError(problems)
     template = files("agentflow.project") / "template"
-    contents = _template(template / "docker")
+    contents = _docker_files(template, _editable(folder, settings.context))
     if not (folder / "requirements.txt").exists():
         named = settings.providers.get(settings.provider or "")
         kind = KINDS.get(named.type if named else settings.provider or "")
@@ -74,6 +74,36 @@ def add_docker(folder: Path) -> None:
     if not (folder / ".agentflow/.gitignore").exists():
         contents[".agentflow/.gitignore"] = IGNORE_HISTORY
     _write(folder, contents)
+
+
+def _docker_files(template: Traversable, context: str | None) -> dict[str, str]:
+    """Docker's files, which let the container change the context folder if it's given."""
+    import agentflow  # Not at the top, since it may be loading this
+
+    contents = _template(template / "docker")
+    compose, mark = contents["compose.yaml"], "      - CONTEXT_FOLDER\n"
+    if context is None:
+        before, after = compose.split(mark)
+        compose = before[:before.rstrip("\n").rindex("\n") + 1] + after  # Without its comment
+    else:
+        path = context.replace("$", "$$")  # Compose would fill in a variable
+        mount = json.dumps(f"./{path}:/project/{path}", ensure_ascii=False)
+        compose = compose.replace(mark, f"      - {mount}\n")
+    contents["compose.yaml"] = compose
+    contents["Dockerfile"] = contents["Dockerfile"].replace(
+        "AGENTFLOW_VERSION", agentflow.__version__)
+    return contents
+
+
+def _editable(folder: Path, context: str) -> str | None:
+    """The context folder, if the container can be allowed to change it and nothing else."""
+    root, path = folder.resolve(), (folder / context).resolve()
+    if not path.is_dir() or not path.is_relative_to(root):
+        return None  # Docker would create a missing folder, owned by root
+    inside = path.relative_to(root)
+    if not inside.parts or inside.parts[0] in ("tools", ".agentflow") or ":" in str(inside):
+        return None
+    return inside.as_posix()
 
 
 def _write(folder: Path, contents: Mapping[str, str]) -> None:
