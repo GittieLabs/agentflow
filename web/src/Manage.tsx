@@ -1,7 +1,7 @@
 /** Copying, deleting and restoring agents, shared text and workflows. */
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { asApiError, call, type Editable, type EditKind, type Project, type Target, type Use, type Version } from "./api";
-import { hasUnsaved } from "./edit";
+import { hasUnsaved, keptAt } from "./edit";
 import { FromFile } from "./GitState";
 import { usePolling } from "./live";
 import { Markdown } from "./Markdown";
@@ -39,7 +39,7 @@ export function Actions({ project, kind, name, label, editable = true, onDeleted
   const [shown, setShown] = useState<"delete" | "versions" | null>(null);
   if (project.editing) return <EditingOff why={project.editing} />;
   const edit = addressOf(`edit/${kind}`, name);
-  const unsaved = hasUnsaved(edit);
+  const unsaved = hasUnsaved(keptAt(project, kind, name));
   return (
     <div className="actions">
       {unsaved && <p className="notice">You have unsaved changes to this.</p>}

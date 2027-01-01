@@ -7,7 +7,7 @@ import shutil
 import signal
 import subprocess
 import time
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -47,6 +47,13 @@ class _Known:
     prefix: str  # Of the project's folder in the repository
     merge: Path  # Exists during a merge
     files: dict[str, GitFile]
+
+
+@dataclass(frozen=True)
+class _Commit:
+    last: GitFile  # What to say about a file that it was the last to change
+    parents: list[str]
+    changed: list[set[str]]  # Files that differ from each parent
 
 
 class _NoAnswer(Exception):
@@ -179,23 +186,35 @@ class Git:
         oldest: set[str] = set()  # Where a copy with only recent commits begins
         if shallow.is_file():
             oldest = set(shallow.read_text("ascii").split())
-        found: dict[str, GitFile] = {}
-        # Each commit is a mark, two SHAs and a time, and then its files
-        for commit in self._ask(
-            until, "log", "-z", "--format=%x01%h %H %cI", "--name-only", "--no-renames", "--relative",
-            "--", *self._places,
-        ).split("\x01")[1:]:
-            about, *files = commit.split("\0")
-            short, sha, when = about.split(" ")
+        commits: dict[str, _Commit] = {}
+        # Each commit is a mark, its SHAs, a time and its parents, and then its files
+        for about, files in _marked(self._ask(
+            until, "log", "-z", "--format=%x01%h %H %cI %P", "--full-history", "--parents", "--name-only",
+            "--no-renames", "--relative", "--", *self._places,
+        )):
+            short, sha, when, *parents = about.split()
             last = GitFile("committed") if sha in oldest else GitFile("committed", short, when)
-            for path in files:
-                if path := path.removeprefix("\n"):
-                    found.setdefault(path, last)
-        return found
+            commits[sha] = _Commit(last, parents, [files])
+        # Git lists no files for a merge, so compare it with each of its parents
+        pairs = [
+            (sha, parent) for sha, commit in commits.items() for parent in commit.parents
+            if len(commit.parents) > 1 or not commit.changed[0]
+        ]
+        if pairs:
+            for sha, _ in pairs:
+                commits[sha].changed.clear()
+            compared = _marked(self._ask(
+                until, "diff-tree", "--stdin", "--always", "-r", "-z", "--format=%x01%H", "--name-only",
+                "--no-renames", "--relative", "--", *self._places,
+                given="".join(f"{sha} {parent}\n" for sha, parent in pairs),
+            ))
+            for sha, files in compared:
+                commits[sha].changed.append(files)
+        return _follow(commits)
 
-    def _ask(self, until: float, *words: str) -> str:
+    def _ask(self, until: float, *words: str, given: str = "") -> str:
         """Return what Git prints."""
-        settings = ["core.fsmonitor=false", "log.showSignature=false", "color.ui=false"]
+        settings = ["core.fsmonitor=false", "log.showSignature=false", "log.showRoot=true", "color.ui=false"]
         if IN_DOCKER.exists() and (self._folder / ".git").exists():
             settings.append(f"safe.directory={self._folder}")  # Files there can have another owner
         program = shutil.which("git")
@@ -207,18 +226,54 @@ class Git:
         }
         asked = subprocess.Popen(
             [program, "--literal-pathspecs", *(word for each in settings for word in ("-c", each)), *words],
-            cwd=self._folder, env={**surroundings, "GIT_OPTIONAL_LOCKS": "0"},
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            cwd=self._folder, env={
+                **surroundings, "GIT_OPTIONAL_LOCKS": "0",
+                "GIT_NO_LAZY_FETCH": "1",  # Otherwise a partial copy would download what it lacks
+            },
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             start_new_session=True,
         )
         try:
-            answer, _ = asked.communicate(timeout=max(until - time.monotonic(), 0))
+            answer, _ = asked.communicate(given.encode(), timeout=max(until - time.monotonic(), 0))
         except BaseException as exc:
             _stop(asked)
             raise _NoAnswer from exc
         if asked.returncode:
             raise _NoAnswer
         return answer.decode("utf-8", "surrogateescape")
+
+
+def _marked(answer: str) -> Iterator[tuple[str, set[str]]]:
+    """Yield what Git says about each commit, and its files."""
+    for each in answer.split("\x01")[1:]:
+        about, *files = each.split("\0")
+        yield about.strip(), {name for file in files if (name := file.removeprefix("\n"))}
+
+
+def _follow(commits: dict[str, _Commit]) -> dict[str, GitFile]:
+    """Find the last commit that changed each file, as Git does when asked about one file.
+
+    A merge that kept a parent's version didn't change the file, so only that parent matters. What
+    the other side did to the file was thrown away.
+
+    Args:
+        commits: The newest first.
+    """
+    found: dict[str, GitFile] = {}
+    everything = {file for commit in commits.values() for changed in commit.changed for file in changed}
+    left = [(next(iter(commits)), everything)] if commits else []
+    while left:
+        sha, files = left.pop()
+        if (commit := commits.get(sha)) is None:
+            continue
+        for parent, changed in zip(commit.parents, commit.changed):
+            if same := files - changed:
+                left.append((parent, same))
+            files = files & changed
+        if not commit.parents:
+            files = files & commit.changed[0]
+        found.update(dict.fromkeys(files, commit.last))
+    return found
 
 
 def _stop(asked: subprocess.Popen[bytes]) -> None:
@@ -242,4 +297,6 @@ def _is_private(path: str, places: Collection[str]) -> bool:
 
 
 def _command(does: str, files: list[str], *words: str) -> str:
-    return " ".join(["git", does, *map(shlex.quote, words), "--", *map(shlex.quote, files)])
+    exactly = any(file.startswith(":") or set(file) & set("*?[\\") for file in files)  # Git would see a pattern
+    git = ["git", "--literal-pathspecs"] if exactly else ["git"]
+    return " ".join([*git, does, *map(shlex.quote, words), "--", *map(shlex.quote, files)])

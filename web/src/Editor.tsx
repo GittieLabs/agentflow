@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { asApiError, call, type Choices, type EditKind, type EditStart, type Problem, type Project } from "./api";
 import { AgentFields, Body } from "./AgentFields";
 import { ProblemList } from "./App";
-import { useEdit, type Editing } from "./edit";
+import { keptAt, useEdit, type Editing } from "./edit";
 import { fieldId, mistakesIn, TextField } from "./Field";
 import { findAt } from "./find";
 import { Versions } from "./Manage";
@@ -27,7 +27,8 @@ const FIELDS = {
 
 /** A form for an agent, shared text or a workflow. */
 export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
-  const editing = useEdit(kind, start, location.hash);
+  const [at] = useState(() => (start.source === "file" ? keptAt(project, kind, start.name) : location.hash));
+  const editing = useEdit(kind, start, at);
   const [choices, setChoices] = useState<Choices | null>(null);
   const [failed, setFailed] = useState("");
   const { opened, problem, conflict, preview } = editing;

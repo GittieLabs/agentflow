@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import random
 import shutil
 import subprocess
 import sys
@@ -343,3 +344,109 @@ def test_a_repository_that_git_refuses(repo, monkeypatch):
     assert look(repo) is None
     monkeypatch.setattr(git_module, "IN_DOCKER", Path(repo))  # As if in a container
     assert state(look(repo), "a") == "committed"
+
+
+# ── Merges ───────────────────────────────────────────────────────────────────
+
+LINES = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n"
+
+
+def merge(repo, side, *words):
+    subprocess.run(["git", "-C", repo, "merge", "-q", "--no-edit", *words, side], capture_output=True)
+
+
+def both_changed(repo):
+    write(repo, "a", LINES)
+    commit(repo)
+    run(repo, "checkout", "-qb", "side")
+    write(repo, "a", LINES.replace("seven", "SEVEN"))
+    commit(repo)
+    run(repo, "checkout", "-q", "main")
+    write(repo, "a", LINES.replace("one", "ONE"))
+    commit(repo)
+
+
+def test_a_merge_that_joined_both_changes_is_the_last_commit(repo):
+    both_changed(repo)
+    merge(repo, "side")
+    assert look(repo).file(f"{AGENTS}/a.prompt.md").commit == run(repo, "rev-parse", "--short", "HEAD")
+
+
+def test_a_merge_resolved_by_hand_is_the_last_commit(repo):
+    both_changed(repo)
+    merge(repo, "side", "--no-commit")
+    write(repo, "a", "by hand")
+    commit(repo)
+    assert look(repo).file(f"{AGENTS}/a.prompt.md").commit == run(repo, "rev-parse", "--short", "HEAD")
+
+
+def test_a_change_that_a_merge_threw_away_is_not_named(repo):
+    commit(repo, "a", "b")
+    kept = last(repo, "a")
+    run(repo, "checkout", "-qb", "side")
+    write(repo, "a", "thrown away")
+    write(repo, "c", "kept")
+    commit(repo)
+    run(repo, "checkout", "-q", "main")
+    commit(repo, "d")
+    merge(repo, "side", "--no-commit")
+    run(repo, "checkout", "main", "--", f"{AGENTS}/a.prompt.md")
+    commit(repo)
+    assert look(repo).file(f"{AGENTS}/a.prompt.md") == kept
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_any_history_agrees_with_git_about_each_file(repo, seed, monkeypatch):
+    chance = random.Random(seed)
+    names = ["a", "b", "c"]
+    commit(repo, *names)
+    branches = ["main"]
+    for step in range(25):
+        monkeypatch.setenv("GIT_COMMITTER_DATE", f"2026-12-14T12:{step:02}:00+00:00")
+        run(repo, "checkout", "-q", chance.choice(branches))
+        does = chance.choice(["edit", "edit", "edit", "branch", "merge", "merge", "outside"])
+        if does == "branch":
+            branches.append(f"b{step}")
+            run(repo, "checkout", "-qb", branches[-1])
+        elif does == "merge":
+            others = chance.sample(branches, min(len(branches), chance.choice([1, 1, 2])))
+            merge(repo, others[0], "--no-commit", "--no-ff", *others[1:])
+            if (repo / ".git/MERGE_HEAD").exists():
+                for name in names:
+                    if chance.random() < 0.7:
+                        run(repo, "checkout", chance.choice(["HEAD", *others]), "--", f"{AGENTS}/{name}.prompt.md")
+                    else:
+                        write(repo, name, str(chance.randrange(4)))
+                run(repo, "add", "-A")
+                run(repo, "commit", "-qm", "merge", "--allow-empty")
+            else:
+                run(repo, "reset", "-q", "--hard")
+        else:
+            write(repo, chance.choice(names) if does == "edit" else "outside.txt", str(chance.randrange(4)))
+            run(repo, "add", "-A")
+            run(repo, "commit", "-qm", "more", "--allow-empty")
+    for branch in branches:
+        run(repo, "checkout", "-q", branch)
+        view = look(repo)
+        assert {name: view.file(f"{AGENTS}/{name}.prompt.md") for name in names} == {name: last(repo, name) for name in names}
+
+
+def test_a_name_that_is_also_a_pattern_commits_only_itself(repo):
+    commit(repo, "a")
+    write(repo, "context/.x.md", "private")
+    write(repo, "context/[.]x.md")
+    found = look(repo).to_commit({})
+    assert found.files == [("context/[.]x.md", "new")]
+    subprocess.run(["bash", "-ec", "\n".join(found.commands)], cwd=repo, check=True, capture_output=True)
+    assert run(repo, "show", "--format=", "--name-only") == "context/[.]x.md"
+
+
+def test_looking_downloads_nothing(tmp_path, repo):
+    for name in "abc":
+        commit(repo, name)
+    run(repo, "config", "uploadpack.allowFilter", "true")
+    copy = tmp_path / "copy"
+    subprocess.run(["git", "clone", "-q", "--filter=tree:0", repo.as_uri(), copy], check=True, capture_output=True)
+    before = everything(copy / ".git/objects")
+    look(copy)
+    assert everything(copy / ".git/objects") == before

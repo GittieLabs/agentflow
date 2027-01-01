@@ -87,7 +87,7 @@ test("each field sends only its change, and a reload keeps it", async () => {
   await userEvent.click(await field("Stop the run"));
   await waitFor(() => expect(last(made)).toEqual({
     steps: { changed: { draft: { agent: "checker", when: "ready", stops_run: true } } } }));
-  expect(JSON.parse(sessionStorage.getItem("edit:#/edit/workflow/report")!).changes).toEqual(last(made));
+  expect(JSON.parse(sessionStorage.getItem(`edit:#/edit/workflow/${encodeURIComponent(FILE)}`)!).changes).toEqual(last(made));
   await choose("What it does", "Split into parts");
   await waitFor(() => expect(last(made).steps.changed.draft).toMatchObject({ agent: null, handler: "split" }));
   await choose("What it does", "writer");

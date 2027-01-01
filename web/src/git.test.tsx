@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test } from "vitest";
 import { App } from "./App";
@@ -125,6 +125,18 @@ test("renaming one starts at its name, and saving other changes stays with it", 
   await userEvent.type(await screen.findByRole("textbox", { name: "Name" }), "author");
   await save();
   await waitFor(() => expect(location.hash).toBe("#/agent/author"));
+});
+
+test.each([
+  ["settled", at("edit/agent", TWO), PAIR, "#/agent/writer", [agent("writer", { file: TWO })]],
+  ["shared", "#/edit/agent/writer", [agent("writer", { file: TWO })], at("agent", TWO), PAIR],
+])("unsaved changes are still there once the name is %s", async (_, edit, before, page, after) => {
+  open(edit, { agents: before });
+  await userEvent.type(await screen.findByRole("textbox", { name: "Description" }), "x");
+  cleanup();
+  open(page, { agents: after });
+  await userEvent.click(await screen.findByRole("link", { name: "Continue editing" }));
+  expect((await screen.findByRole<HTMLInputElement>("textbox", { name: "Description" })).value).toBe("x");
 });
 
 test("an old link to a name that two files share shows one of them, and a file's link works once it's the only one", async () => {
