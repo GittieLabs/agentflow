@@ -120,7 +120,24 @@ test("repeating uses the closest list, and the current item", async () => {
   expect(now.find(({ id }) => id === "side")!.repeats!.value).toBe("cut.artifacts.rest");
   await userEvent.click(screen.getByLabelText("Repeat for each item in a list"));
   expect(now.find(({ id }) => id === "side")!.repeats).toBeNull();
+  expect(inputs("side")).toEqual([["message", "cut.text"]]); // As it was
+});
+
+test("turning Repeat off and on again loses nothing", async () => {
+  open("each", STEPS.map((each) => (each.id === "each" ? { ...each, repeats: result("cut", "odd one", "") } : each)));
+  const before = JSON.stringify(now);
+  await userEvent.click(screen.getByLabelText("Repeat for each item in a list"));
   expect(screen.getByText(/only exists while a step repeats/)).toBeTruthy();
+  await userEvent.click(screen.getByLabelText("Repeat for each item in a list"));
+  expect(JSON.stringify(now)).toBe(before);
+});
+
+test("turning Repeat on and off brings back typed text", async () => {
+  open("side", [...STEPS.slice(0, 3), step("side", [], [output("cut", "cut"), text("Typed", "rules")]), STEPS[4]!]);
+  const before = JSON.stringify(now);
+  await userEvent.click(screen.getByLabelText("Repeat for each item in a list"));
+  await userEvent.click(screen.getByLabelText("Repeat for each item in a list"));
+  expect(JSON.stringify(now)).toBe(before);
 });
 
 test("the results of a repeated step are a list too", async () => {

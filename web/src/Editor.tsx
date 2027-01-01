@@ -82,6 +82,12 @@ export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
           </div>
         </div>
       )}
+      {editing.notes.length > 0 && !conflict && (
+        <div className="notice" role="status">
+          <p>Your changes are now on the new version. Check these before you save:</p>
+          <ul>{editing.notes.map((note) => <li key={note}>{note}</li>)}</ul>
+        </div>
+      )}
       <form onSubmit={(event) => event.preventDefault()}>
         {kind === "agent" && <AgentFields editing={editing} choices={choices!} />}
         {kind === "text" && <TextFields editing={editing} />}

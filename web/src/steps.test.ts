@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { StepValues } from "./api";
 import {
   addStep, applyChanges, canFollow, changesFrom, earlier, FIRST_STEP, gone, handlersAfter, isFirst, lostSources,
-  output, removeStep, renameStep, setNext, updateStep, type EditedStep,
+  output, rebase, removeStep, renameStep, setNext, updateStep, type EditedStep,
 } from "./steps";
 
 const RUN = { name: "message", value: "", step: "__initial__", artifact: null };
@@ -71,6 +71,84 @@ describe("what is sent", () => {
     expect(find(both, "check").parallel).toBe(true);
     expect(gone(newer, sent)).toEqual([]);
     expect(gone([newer[0]!], sent)).toEqual(["check"]);
+  });
+});
+
+describe("moving changes to a file that someone else changed", () => {
+  /** Make the same kind of moves as the page, then move them to the newer file. */
+  const move = (edited: EditedStep[], newer: StepValues[], base = LINE) => {
+    const { changes, notes } = rebase(base, changesFrom(base, edited), newer);
+    return { steps: applyChanges(newer, changes), notes, changes };
+  };
+  const nexts = (steps: EditedStep[]) => Object.fromEntries(steps.map(({ id, next }) => [id, next]));
+
+  it("gives my step another name if theirs has it, and leaves theirs alone", () => {
+    const theirs = step("step-1", [], "check", { agent: "theirs" });
+    const newer = [LINE[0]!, step("check", ["step-1"], "draft"), theirs];
+    let mine = addStep(open(LINE), "check");
+    mine = addStep(mine.steps, mine.added); // Uses the output of the first
+    const { steps, notes } = move(mine.steps, newer);
+    expect(ids(steps)).toEqual(["draft", "check", "step-3", "step-2", "step-1"]);
+    expect(find(steps, "step-1")).toMatchObject(theirs);
+    expect(find(steps, "step-2").inputs).toEqual([output("step-3")]);
+    expect(find(steps, "check").next.sort()).toEqual(["step-1", "step-3"]);
+    expect(notes).toEqual(["Someone else added a step called step-1, so yours is now called step-3."]);
+    expect(nexts(removeStep(steps, "step-3"))["check"]).toContain("step-1");
+  });
+
+  it("does the same for a step that I renamed", () => {
+    const newer = [step("draft", ["check", "final"]), LINE[1]!, step("final", [], "draft")];
+    const { steps } = move(renameStep(open(LINE), "check", "final"), newer);
+    expect(steps.map(({ was, id }) => [was, id])).toEqual([["draft", "draft"], ["check", "final-2"], ["final", "final"]]);
+    expect(find(steps, "draft").next).toEqual(["final-2", "final"]);
+  });
+
+  it("keeps a step that they connected where I inserted one", () => {
+    const newer = [step("draft", ["check", "legal"]), LINE[1]!, step("legal", [], "draft")];
+    const { steps } = move(addStep(open(LINE), "draft").steps, newer);
+    expect(nexts(steps)).toEqual({ draft: ["step-1", "legal"], "step-1": ["check"], check: [], legal: [] });
+  });
+
+  it("keeps steps that they put after, or before, one that I deleted", () => {
+    const after = [LINE[0]!, step("check", ["audit"], "draft"), step("audit", [], null, { inputs: [] })];
+    expect(nexts(move(removeStep(open(LINE), "check"), after).steps)).toEqual({ draft: ["audit"], audit: [] });
+    const before = [step("draft", ["theirs"]), step("theirs", ["check"], "draft"), step("check", [], "theirs")];
+    expect(nexts(move(removeStep(open(LINE), "check"), before).steps)).toEqual({ draft: ["theirs"], theirs: [] });
+  });
+
+  it("follows my new names in what they added", () => {
+    const newer = [step("draft", ["check", "legal"]), LINE[1]!, step("legal", [], "draft")];
+    const { steps } = move(renameStep(open(LINE), "draft", "outline"), newer);
+    expect(find(steps, "legal").inputs).toEqual([output("outline")]);
+    expect(steps.flatMap(({ id }) => lostSources(steps, id))).toEqual([]);
+  });
+
+  it("keeps their change to what I only changed by renaming another step", () => {
+    const theirs = [output("draft", "text"), { name: "rules", value: "Be kind", step: null, artifact: null }];
+    const { steps, notes } = move(renameStep(open(LINE), "draft", "x"), [LINE[0]!, step("check", [], null, { inputs: theirs })]);
+    expect(find(steps, "check").inputs.map(({ value }) => value)).toEqual(["x.text", "Be kind"]);
+    expect(notes).toEqual([]);
+  });
+
+  it("says so when both changed the same thing, or I deleted what they changed", () => {
+    const newer = [LINE[0]!, step("check", [], "draft", { agent: null, handler: "split" })];
+    const { steps, notes } = move(updateStep(open(LINE), "check", { agent: "mine" }), newer);
+    expect(find(steps, "check")).toMatchObject({ agent: "mine", handler: null });
+    expect(notes).toEqual(["You both changed what check does. Your change is used."]);
+    expect(move(removeStep(open(LINE), "check"), newer).notes).toEqual(["You deleted check, which someone else has changed."]);
+  });
+
+  it("still says what they removed, and doesn't lead to it", () => {
+    const mine = addStep(updateStep(open(LINE), "check", { parallel: true }), "draft").steps;
+    const { steps, changes } = move(mine, [step("draft")]);
+    expect(gone([step("draft")], changes)).toEqual(["check"]);
+    expect(nexts(steps)).toEqual({ draft: ["step-1"], "step-1": [] });
+  });
+
+  it("changes nothing if the file is the same", () => {
+    const sent = changesFrom(BRANCH, renameStep(addStep(removeStep(open(BRANCH), "facts"), "draft").steps, "join", "end"));
+    expect(rebase(BRANCH, sent, BRANCH)).toEqual({ changes: sent, notes: [] });
+    expect(rebase(BRANCH, null, LINE)).toEqual({ changes: null, notes: [] });
   });
 });
 

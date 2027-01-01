@@ -199,6 +199,7 @@ figcaption { margin-bottom: 0.4rem; overflow-wrap: anywhere; }
 .tick input { width: 1.15rem; height: 1.15rem; margin: 0.2rem 0 0; flex: none; accent-color: var(--run); }
 
 /* The line */
+.graph { min-height: 5.5rem; max-height: 85vh; overflow: hidden; resize: vertical; }
 .graph .react-flow { background: none; }
 .graph .react-flow__attribution { background: none; color: var(--soft); }
 .graph .react-flow__attribution a { color: inherit; }

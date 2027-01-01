@@ -147,3 +147,38 @@ test("changes to steps can be put onto a file that was changed elsewhere", async
   expect(text).toContain("agent: spare");
   expect(text).toContain("on_error: abort");
 });
+
+test("the diagram can't be dragged out of sight, and can be made taller", async ({ page }) => {
+  await page.goto("/#/edit/workflow/Inserting");
+  const graph = page.locator(".graph");
+  const box = graph.getByRole("button").first();
+  await expect(box).toBeVisible();
+  const drag = async (from: { x: number; y: number }, by: { x: number; y: number }) => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + by.x, from.y + by.y, { steps: 8 });
+    await page.mouse.up();
+  };
+  /** Where the first step is in the diagram, whatever else on the page moves. */
+  const place = async () => {
+    const [outer, inner] = [(await graph.boundingBox())!, (await box.boundingBox())!];
+    return { x: inner.x - outer.x, y: inner.y - outer.y, outer };
+  };
+  const before = await place();
+  for (const by of [{ x: -900, y: 0 }, { x: 0, y: 500 }, { x: 0, y: -500 }, { x: 900, y: 0 }]) {
+    const { outer } = await place();
+    await drag({ x: outer.x + outer.width - 30, y: outer.y + 4 }, by);
+    const after = await place();
+    expect(Math.abs(after.x - before.x), `dragged by ${by.x}, ${by.y}`).toBeLessThan(3);
+    expect(Math.abs(after.y - before.y), `dragged by ${by.x}, ${by.y}`).toBeLessThan(3);
+    if (process.env.WHY) console.log(JSON.stringify([by, before, after]));
+  }
+  const frame = (await graph.boundingBox())!;
+
+  await drag({ x: frame.x + frame.width - 4, y: frame.y + frame.height - 4 }, { x: 0, y: 120 });
+  await expect.poll(async () => (await graph.boundingBox())!.height).toBeGreaterThan(frame.height + 80);
+  const tall = (await graph.boundingBox())!.height;
+  await page.getByRole("button", { name: /^Add a step after/ }).first().click();
+  await expect(graph.getByRole("button")).toHaveCount(await steps(page).getByRole("listitem").count());
+  expect((await graph.boundingBox())!.height).toBe(tall); // Their size is kept
+});

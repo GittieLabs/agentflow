@@ -1,15 +1,16 @@
 /** An edit that hasn't been saved. It is kept for the tab, so that loading the page again doesn't lose it. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  asApiError, call, type ApiError, type Edit, type Editable, type EditKind, type EditStart, type Preview, type Values,
+  asApiError, call, type ApiError, type Edit, type Editable, type EditKind, type EditStart, type Preview, type StepChanges, type StepValues, type Values,
 } from "./api";
 
-import { FIRST_STEP } from "./steps";
+import { FIRST_STEP, rebase } from "./steps";
 
 const PREFIX = "edit:";
 const CHECK_AFTER = 400; // Milliseconds since the last key press
 
-type Kept = { hash: string | null; changes: Values };
+/** The steps as they were in the file that the changes were made to are needed to move them to a newer one. */
+type Kept = { hash: string | null; changes: Values; base?: StepValues[] };
 
 function readKept(address: string): Kept | null {
   try {
@@ -40,10 +41,14 @@ export interface Editing {
   /** Whether the file has changed since editing began. */
   conflict: boolean;
   problem: ApiError | null;
+  /** What happened when changes were moved to a newer file. */
+  notes: string[];
   reapply: () => Promise<void>;
   discard: () => Promise<void>;
   save: () => Promise<string | null>;
 }
+
+const stepsIn = ({ values }: Editable) => values.steps as StepValues[] | undefined;
 
 /** What something new starts with. */
 const fresh = (kind: EditKind, start: EditStart): Values =>
@@ -56,19 +61,31 @@ export function useEdit(kind: EditKind, start: EditStart, address: string): Edit
   const [result, setResult] = useState<{ of: string; preview: Preview } | null>(null);
   const [conflict, setConflict] = useState(false);
   const [problem, setProblem] = useState<ApiError | null>(null);
+  const [notes, setNotes] = useState<string[]>([]);
   const first = useRef({ kind, start }); // They never change, but are made again for each drawing
+  const atStart = useRef(kept);
   const saving = useRef(false);
 
-  const open = useCallback(async (changes: Values | null) => {
+  const open = useCallback(async (changes: Values | null, from?: StepValues[]) => {
     try {
       const found = await call<Editable>("/api/edit/open", first.current);
-      setOpened(found);
+      // Until a person chooses, their steps are shown in the file that they changed, not in a newer one
+      const older = changes ? undefined : atStart.current;
+      const behind = older?.base && older.hash !== found.hash;
+      setOpened(behind ? { ...found, values: { ...found.values, steps: older.base } } : found);
+      const base = stepsIn(found);
+      const moved = changes?.steps && from && base ? rebase(from, changes.steps as StepChanges, base) : null;
+      if (moved) {
+        const { steps: _, ...others } = changes!;
+        changes = moved.changes ? { ...others, steps: moved.changes } : others;
+      }
+      setNotes(moved?.notes ?? []);
       // Changes continue from the file they were made to, unless told to move to this one
       setKept((now) => (
-        changes ? { hash: found.hash, changes }
-          : Object.keys(now.changes).length ? now : { hash: found.hash, changes: {} }
+        changes ? { hash: found.hash, changes, base }
+          : Object.keys(now.changes).length ? { base, ...now } : { hash: found.hash, changes: {}, base }
       ));
-      setConflict(false);
+      setConflict(!!behind);
       setProblem(null);
     } catch (error) {
       setProblem(asApiError(error));
@@ -77,16 +94,16 @@ export function useEdit(kind: EditKind, start: EditStart, address: string): Edit
   }, []);
   useEffect(() => void open(null), [open]);
 
-  const { changes, hash } = kept;
+  const { changes, hash, base } = kept;
   const dirty = JSON.stringify(changes) !== JSON.stringify(fresh(first.current.kind, first.current.start));
   useEffect(() => {
     try {
-      if (dirty) sessionStorage.setItem(PREFIX + address, JSON.stringify({ hash, changes }));
+      if (dirty) sessionStorage.setItem(PREFIX + address, JSON.stringify({ hash, changes, base }));
       else sessionStorage.removeItem(PREFIX + address);
     } catch {
       // There is no room. The tab still has it
     }
-  }, [address, changes, dirty, hash]);
+  }, [address, base, changes, dirty, hash]);
   useEffect(() => {
     if (!dirty) return;
     const ask = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -128,7 +145,7 @@ export function useEdit(kind: EditKind, start: EditStart, address: string): Edit
   });
   const discard = async () => {
     const nothing = fresh(first.current.kind, first.current.start);
-    setKept({ hash: opened?.hash ?? null, changes: nothing }); // Even if the file can't be opened any more
+    setKept({ hash: opened?.hash ?? null, changes: nothing, base: opened ? stepsIn(opened) : undefined }); // Even if the file can't be opened any more
     await open(nothing);
   };
   const save = async () => {
@@ -149,6 +166,6 @@ export function useEdit(kind: EditKind, start: EditStart, address: string): Edit
   return {
     kind, opened, values: { ...opened?.values, ...changes }, edit, dirty, set,
     preview: result?.preview ?? null, checked: result?.of === key && !conflict, conflict, problem,
-    reapply: () => open(changes), discard, save,
+    notes, reapply: () => open(changes, base), discard, save,
   };
 }

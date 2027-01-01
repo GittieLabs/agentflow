@@ -20,6 +20,7 @@ See [Editing workflows](guides/browser.md#editing-workflows).
 ### Changed
 
 - `agentflow check` explains mistakes in workflows in plainer words.
+- A diagram can be made taller, and can no longer be dragged out of sight.
 
 ## 0.17.0
 

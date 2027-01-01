@@ -6,7 +6,7 @@ a newer version of the file.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -166,6 +166,8 @@ def apply_steps(
         at = 0 if after is None else names.index(after) + 1 if after in names else len(names)
         result.insert(at, work_out(None, {}, blank, fields))
 
+    renamed = {name: str(new["id"]) for name, new in changed.items() if new.get("id")}
+    result = [(place, _follow(node, renamed, removed)) for place, node in result]
     names = [str(node.get("id", "")) for _, node in result]
     for (place, node), name in zip(result, names):
         if not problems and names.count(name) > 1 and (place is None or name != steps[place].id):
@@ -386,6 +388,24 @@ def _changed(node: dict[Any, Any], now: StepValues, new: Mapping[str, Any]) -> d
     if "stops_run" in differs:
         put(_on_error(node), "abort" if differs["stops_run"] else None)
     return node
+
+
+def _follow(
+    node: dict[Any, Any], renamed: Mapping[str, str], removed: Collection[str]
+) -> dict[Any, Any]:
+    """Keep inputs that aren't used, and so aren't shown, leading to steps that exist."""
+    inputs = node.get("inputs")
+    if not isinstance(inputs, dict) or "message" not in inputs or len(inputs) < 2:
+        return node
+    kept = {}
+    for name, value in inputs.items():
+        step = source_of(str(name), str(value)).step if name != "message" else None
+        if step is not None and step in removed:
+            continue
+        if step is not None and step in renamed:
+            value = renamed[step] + str(value)[len(step):]
+        kept[name] = value
+    return node if kept == inputs else {**node, "inputs": kept}
 
 
 def _inputs(now: StepValues, sources: list[dict[str, Any]]) -> dict[str, str]:

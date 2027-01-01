@@ -254,15 +254,30 @@ export function Repeats({ step, steps, choices, problems, onChange, lockedBy }: 
   const list = repeats && listIn(repeats.step ?? "", repeats.value);
   const find = (id: string) => steps.find((each) => each.id === id);
   const repeatFor = (from: string, name?: string) => result(from, name ?? listsOf(find(from), choices)[0] ?? "", "");
+  // What was there before the last change, so that changing it back loses nothing
+  const earlierInputs = useRef<Source[] | null>(null);
+  const earlierList = useRef<Source | null>(null);
+  const each = [output(ITEM)];
   const toggle = () => {
     if (repeats) {
-      onChange(updateStep(steps, step.id, { repeats: null }));
+      earlierList.current = repeats;
+      const untouched = JSON.stringify(step.inputs) === JSON.stringify(each);
+      onChange(updateStep(steps, step.id, {
+        repeats: null, ...(untouched && earlierInputs.current && { inputs: earlierInputs.current }),
+      }));
+      return;
+    }
+    const usesItem = step.inputs.some((from) => from.step === ITEM || from.step === SO_FAR);
+    if (!usesItem) earlierInputs.current = step.inputs;
+    const inputs = usesItem ? step.inputs : each;
+    if (earlierList.current && done.includes(earlierList.current.step ?? "")) {
+      onChange(updateStep(steps, step.id, { repeats: earlierList.current, inputs }));
       return;
     }
     // The closest step that is known to make a list, or else the closest
     const closest = [...done].reverse();
     const from = closest.find((id) => listsOf(find(id), choices).length) ?? closest[0]!;
-    onChange(updateStep(steps, step.id, { repeats: repeatFor(from), inputs: [output(ITEM)] }));
+    onChange(updateStep(steps, step.id, { repeats: repeatFor(from), inputs }));
   };
   return (
     <Group

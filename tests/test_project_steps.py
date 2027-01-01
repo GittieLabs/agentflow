@@ -265,3 +265,17 @@ def test_text_that_is_not_allowed():
 ])
 def test_changes_that_make_no_sense(changes):
     assert mistakes(**changes)
+
+
+def test_inputs_that_are_not_used_follow_the_step_they_name():
+    nodes = [
+        {"id": "draft", "agent": "w", "next": "b"},
+        {"id": "b", "agent": "w", "inputs": {
+            "message": "other", "extra": "draft.text", "say": "draft. Then", "more": "b.x"}},
+    ]
+    renamed = apply_steps(nodes, {"changed": {"draft": {"id": "outline"}, "b": {"id": "c"}}})
+    assert renamed[1][1]["inputs"] == {
+        "message": "other", "extra": "outline.text", "say": "draft. Then", "more": "c.x"}
+    removed = apply_steps(nodes, {"removed": ["draft"]})
+    assert removed[0][1]["inputs"] == {"message": "other", "say": "draft. Then", "more": "b.x"}
+    assert nodes[1]["inputs"]["extra"] == "draft.text"  # What it was given is left alone

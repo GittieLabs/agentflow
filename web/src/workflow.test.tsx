@@ -195,6 +195,27 @@ test("changes go onto a version someone else saved", async () => {
   expect((await list()).getByText("theirs")).toBeTruthy();
 });
 
+test("a step of mine and one of theirs with the same name stay apart, even after a reload", async () => {
+  const theirs = step("step-1", [], "save", { agent: "checker" });
+  const newer = [STEPS[0]!, STEPS[1]!, { ...STEPS[2]!, next: ["step-1"] }, theirs];
+  const mine = { after: "save", id: "step-1", agent: "writer", handler: null, inputs: [output("save")], repeats: null,
+    next: [], parallel: false, stops_run: true };
+  sessionStorage.setItem("edit:#/edit/workflow/report", JSON.stringify({
+    hash: "h1", base: STEPS, changes: { steps: { changed: { save: { next: ["step-1"] } }, added: [mine] } } }));
+  const made = open({
+    "POST /api/edit/open": { body: { ...OPENED, hash: "h2", values: { ...OPENED.values, steps: newer } } },
+    "POST /api/edit/preview": ({ hash }) => (hash === "h1" ? { status: 409, body: { message: "changed" } } : { body: PREVIEW }),
+  });
+  const apply = await screen.findByRole("button", { name: "Apply my changes to the new version" });
+  expect((await list()).getAllByRole("button", { name: /^step-1 / })).toHaveLength(1); // Not both, until they choose
+  await userEvent.click(apply);
+  expect(await screen.findByText(/so yours is now called step-2/)).toBeTruthy();
+  await pick("step-2");
+  await userEvent.click(button("Delete step"));
+  await waitFor(() => expect(last(made)).toEqual({}));
+  expect((await list()).getByRole("button", { name: /^step-1 / })).toBeTruthy();
+});
+
 test("a new workflow starts with one step, and nothing is unsaved yet", async () => {
   const made = open({
     "POST /api/edit/open": { body: { ...OPENED, name: "", file: null, hash: null, others: {}, values: { steps: [] } } },

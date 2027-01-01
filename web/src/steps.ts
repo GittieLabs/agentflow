@@ -174,14 +174,99 @@ export function removeStep(steps: EditedStep[], id: string): EditedStep[] {
 }
 
 /** Rename a step everywhere in the workflow. The name must not be another step's. */
-export function renameStep(steps: EditedStep[], id: string, to: string): EditedStep[] {
-  const follow = (from: Source): Source =>
-    (from.step === id ? { ...from, step: to, value: to + from.value.slice(id.length) } : from);
+export const renameStep = (steps: EditedStep[], id: string, to: string) => renameAll(steps, new Map([[id, to]]));
+
+/** Rename steps all at once, so that two can swap names. */
+function renameAll(steps: EditedStep[], names: Map<string, string>): EditedStep[] {
+  const now = (id: string) => names.get(id) ?? id;
+  const follow = (from: Source): Source => (from.step !== null && names.has(from.step)
+    ? { ...from, step: now(from.step), value: now(from.step) + from.value.slice(from.step.length) } : from);
   return steps.map((step) => ({
-    ...step,
-    id: step.id === id ? to : step.id,
-    next: step.next.map((each) => (each === id ? to : each)),
-    inputs: step.inputs.map(follow),
+    ...step, id: now(step.id), next: step.next.map(now), inputs: step.inputs.map(follow),
     repeats: step.repeats && follow(step.repeats),
   }));
+}
+
+// ── When someone else has changed the file ───────────────────────────────────
+
+/** Settings that only make sense together, and how to speak of them. */
+const TOGETHER: [(typeof FIELDS)[number][], (id: string) => string][] = [
+  [["agent", "handler"], (id) => `what ${id} does`], [["inputs"], (id) => `what ${id} receives`],
+  [["repeats"], (id) => `what ${id} repeats for`], [["parallel"], (id) => `when ${id} runs`],
+  [["stops_run"], (id) => `what happens if ${id} fails`],
+];
+
+/**
+ * Make changes again to a newer file, keeping what someone else did to it.
+ *
+ * Returns the changes to send, and what a person should know about them.
+ */
+export function rebase(
+  base: StepValues[], changes: StepChanges | null, newer: StepValues[],
+): { changes: StepChanges | null; notes: string[] } {
+  if (!changes || JSON.stringify(base) === JSON.stringify(newer)) return { changes, notes: [] };
+  const notes: string[] = [];
+  const removed = changes.removed ?? [];
+  const has = (steps: StepValues[], id: string) => steps.some((step) => step.id === id);
+
+  // A name that they have used since can't be used for a step of mine
+  let mine = applyChanges(base, changes);
+  for (const { id, was } of mine) {
+    if (id === was || !has(newer, id) || removed.includes(id) || (changes.changed?.[id]?.id ?? id) !== id) continue;
+    const free = freeName(id, [...mine, ...newer].map((step) => step.id));
+    mine = renameStep(mine, id, free);
+    notes.push(`Someone else added a step called ${id}, so yours is now called ${free}.`);
+  }
+  for (const id of removed) {
+    const theirs = newer.find((step) => step.id === id);
+    if (theirs && JSON.stringify(theirs) !== JSON.stringify(base.find((step) => step.id === id))) {
+      notes.push(`You deleted ${id}, which someone else has changed.`);
+    }
+  }
+
+  // Take the same steps out of all three, and use my names, so that only real differences are left
+  const names = new Map(mine.flatMap(({ was, id }) => (was !== null && was !== id ? [[was, id] as const] : [])));
+  const without = (steps: EditedStep[], ids: string[]) =>
+    ids.reduce((left, id) => (has(left, id) ? removeStep(left, id) : left), steps);
+  const lost = base.map(({ id }) => id).filter((id) => !has(newer, id) && !removed.includes(id));
+  const before = renameAll(without(applyChanges(base, null), [...removed, ...lost]), names);
+  const theirs = renameAll(without(applyChanges(newer, null), removed), names);
+  const ours = without(mine, lost.map((id) => names.get(id) ?? id));
+
+  const merged = theirs.map((their) => {
+    const my = ours.find(({ was }) => was === their.was);
+    const old = before.find(({ was }) => was === their.was);
+    if (!my || !old) return their;
+    const step = { ...their, next: mergeNext(old.next, my.next, their.next) };
+    for (const [fields, words] of TOGETHER) {
+      const [was, now, other] = [old, my, their].map((each) => JSON.stringify(fields.map((name) => each[name])));
+      if (now === was || now === other) continue;
+      Object.assign(step, Object.fromEntries(fields.map((name) => [name, my[name]])));
+      if (other !== was) notes.push(`You both changed ${words(my.id)}. Your change is used.`);
+    }
+    return step;
+  });
+  ours.forEach((step, index) => {
+    if (step.was === null) merged.splice(merged.findIndex(({ id }) => id === ours[index - 1]?.id) + 1, 0, step);
+  });
+
+  const sending = changesFrom(newer, settle(merged));
+  // Changes to steps that they removed are kept, so that a person can be told
+  const unusable = Object.entries(changes.changed ?? {}).filter(([id]) => lost.includes(id));
+  if (!unusable.length) return { changes: sending, notes };
+  return { changes: { ...sending, changed: { ...sending?.changed, ...Object.fromEntries(unusable) } }, notes };
+}
+
+/** Their steps, with those that I added and without those that I took away. */
+function mergeNext(old: string[], mine: string[], theirs: string[]): string[] {
+  if (JSON.stringify(old) === JSON.stringify(theirs)) return mine;
+  const added = mine.filter((id) => !old.includes(id));
+  return [...new Set([...added, ...theirs.filter((id) => mine.includes(id) || !old.includes(id))])];
+}
+
+function freeName(id: string, taken: string[]): string {
+  const stem = id.replace(/-\d+$/, "").slice(0, 50);
+  let number = 2;
+  while (taken.includes(`${stem}-${number}`)) number++;
+  return `${stem}-${number}`;
 }

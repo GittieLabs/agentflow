@@ -79,7 +79,8 @@ of those agents.
 A workflow is a list of steps. Each runs an agent or a Python function, and can pass its output on. Choose a
 workflow and press **Edit**, or choose **New workflow**. Make the agents first, as steps choose from them.
 
-Select a step in the diagram or in the list to change it. **Add after** puts a new step between that one and
+Select a step in the diagram or in the list to change it. Drag the background to see the rest of a large
+diagram, and drag its bottom right corner to make it taller. **Add after** puts a new step between that one and
 what follows it. To start a branch instead, use **Add another step to follow this** in the step's form.
 
 - **What it does** is the agent or Python function that the step runs. Python functions come from the
