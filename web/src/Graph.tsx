@@ -3,7 +3,7 @@ import {
   type Edge, type EdgeProps, type Node, type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/base.css";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import type { Approval, Run, Step } from "./api";
 import { useDrawing, type Drawing, type Pulling } from "./drawing";
 import { fartherBack, marks } from "./flow";
@@ -12,7 +12,7 @@ import { BOX, layout, pathOf, type Layout, type Point } from "./layout";
 import { bringIn, fit, hold, inside, inView, move, reach, zoomBy, ZOOM, type View } from "./view";
 
 const EDGE = 6; // Room for the outline of a selected step
-const SHOWN_FROM = 0.5; // The zoom below which there is no room for what is pressed to add and connect
+const SHOWN_FROM = 0.59; // The zoom below which there is no room for what is pressed to add and connect
 const NEAR = 24; // How wide a line is to press
 const STEP = 40; // How far an arrow key moves the diagram
 
@@ -48,13 +48,13 @@ export interface Shown {
 type StepNode = Node<{
   step: Step; shown?: Shown; marks: string[]; selected: boolean; onSelect?: (id: string) => void;
   /** While editing. */
-  pulling?: Pulling; canStart: boolean; faded: boolean;
+  pulling?: Pulling; canStart: boolean; faded: boolean; onAdd?: () => void;
 }, "step">;
 
 const whatItDoes = ({ agent, handler }: Step) =>
   (agent ? `Agent: ${agent}` : handler ? `Python: ${handler}` : "Nothing chosen");
 
-function StepBox({ data: { step, shown, marks: said, selected, onSelect, pulling, canStart, faded } }: NodeProps<StepNode>) {
+function StepBox({ data: { step, shown, marks: said, selected, onSelect, pulling, canStart, faded, onAdd } }: NodeProps<StepNode>) {
   const words = [step.id, shown?.words ?? whatItDoes(step), said.join(", ")];
   const look = `step ${shown?.state ?? ""} ${step.repeats ? "repeats" : ""} ${faded ? "faded" : ""}`;
   const from = pulling?.from ?? null;
@@ -85,14 +85,24 @@ function StepBox({ data: { step, shown, marks: said, selected, onSelect, pulling
           title={`Drag to the step that comes after ${step.id}, or press this and then that step`}
         />
       ) : <Handle type="source" position={Position.Right} isConnectable={false} />}
+      {canStart && from === null && <Plus title={`Add a step after ${step.id}`} className="after" onAdd={onAdd!} />}
     </>
   );
 }
 
-type LineEdge = Edge<{ points: Point[]; label: string; at: Point; pressable: boolean }, "line">;
+/** Not for the keyboard, which has “Add after” in the list. */
+const Plus = ({ title, className = "", style, onAdd }: { title: string; className?: string; style?: CSSProperties; onAdd: () => void }) => (
+  <button type="button" className={`plus nodrag nopan ${className}`} style={style} title={title} aria-hidden="true" tabIndex={-1}
+    onClick={(event) => { event.stopPropagation(); onAdd(); }} // Otherwise the line under it is pressed too
+  >
+    <span>+</span>
+  </button>
+);
 
-function LineDrawing({ data }: EdgeProps<LineEdge>) {
-  const { points, label, at, pressable } = data!;
+type LineEdge = Edge<{ points: Point[]; label: string; at: Point; plus?: Point; pressable: boolean; onAdd?: () => void }, "line">;
+
+function LineDrawing({ data, source, target }: EdgeProps<LineEdge>) {
+  const { points, label, at, plus, pressable, onAdd } = data!;
   return (
     <>
       <BaseEdge path={pathOf(points)} interactionWidth={pressable ? NEAR : 0} />
@@ -101,6 +111,14 @@ function LineDrawing({ data }: EdgeProps<LineEdge>) {
           <span className="line-label" title={label} style={{ transform: `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)` }}>
             {label}
           </span>
+        </EdgeLabelRenderer>
+      )}
+      {plus && onAdd && (
+        <EdgeLabelRenderer>
+          <Plus
+            title={`Add a step between ${source} and ${target}`} onAdd={onAdd}
+            style={{ transform: `translate(-50%, -50%) translate(${plus.x}px, ${plus.y}px)` }}
+          />
         </EdgeLabelRenderer>
       )}
     </>
@@ -145,15 +163,17 @@ export const Graph = (props: Props) => <ReactFlowProvider><Diagram {...props} />
 
 function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine, fill, chosenStep, again = 0, held, fresh, said, drawing, buttons }: Props) {
   const frame = useRef<HTMLDivElement>(null);
+  const adding = !!drawing;
   // Polling brings an equal graph each time, and arranging it is the slow part
   const shape = JSON.stringify(steps);
-  const { boxes, lines, width, height } = useMemo(() => layout(JSON.parse(shape)), [shape]);
+  const { boxes, lines, width, height } = useMemo(() => layout(JSON.parse(shape), adding), [shape, adding]);
   const moved = useRef(() => {});
   const pulling = useDrawing(drawing, steps, frame, () => moved.current());
   const nodes: StepNode[] = steps.map((step, index) => ({
     id: step.id, type: "step", position: boxes[index]!, ...SIZED,
     data: { step, shown: shown?.[step.id], marks: marks(steps, step.id), selected: selected === step.id, onSelect,
       pulling: drawing && pulling, canStart: !!drawing?.canStart(step.id),
+      onAdd: () => drawing!.onAdd({ after: step.id, branch: step.next.length > 0 }),
       faded: pulling.from !== null && pulling.from !== step.id && !!drawing?.whyNot(pulling.from, step.id),
     },
   }));
@@ -162,7 +182,8 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
   const edges: LineEdge[] = lines.map(({ from, to, carries, ...data }) => {
     const reached = shown?.[to]?.state ?? "waiting";
     return {
-      id: JSON.stringify([from, to]), source: from, target: to, type: "line", data: { ...data, pressable },
+      id: JSON.stringify([from, to]), source: from, target: to, type: "line",
+      data: { ...data, pressable, ...(drawing?.canStart(from) && { onAdd: () => drawing.onAdd({ after: from, before: to }) }) },
       className: `${chosen(from, to)} ${fresh?.[0] === from && fresh[1] === to ? "new" : ""} ${reached === "skipped" ? "waiting" : reached} ${carries?.length === 0 ? "order" : ""}`,
     };
   });
@@ -207,6 +228,10 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
         className={`graph ${connecting ? "connecting" : ""} ${look.scale < SHOWN_FROM ? "small" : ""}`}
         ref={frame} role="group" aria-label="Diagram. The arrow keys move it." tabIndex={0}
         onKeyDown={(event) => {
+          if (drawing && (event.key === "Delete" || event.key === "Backspace")) {
+            event.preventDefault();
+            drawing.onDelete();
+          }
           const by = ARROWS[event.key];
           if (!by || event.target !== event.currentTarget) return;
           event.preventDefault();
@@ -215,7 +240,7 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
       >
         {look.start && <ReactFlow
           nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES} defaultViewport={look.start}
-          onEdgeClick={(_, { source, target }) => (connecting ? pulling.cancel() : onSelectLine?.(source, target))}
+          onEdgeClick={(_, { source, target }) => (connecting ? pulling.cancel() : (onSelectLine?.(source, target), drawing && frame.current!.focus({ preventScroll: true })))}
           onPaneClick={() => { if (connecting) { pulling.cancel(); drawing!.onSay(""); } }}
           onConnectStart={pulling.onConnectStart} onConnectEnd={pulling.onConnectEnd} isValidConnection={pulling.isValidConnection}
           connectOnClick={false} connectionRadius={0}

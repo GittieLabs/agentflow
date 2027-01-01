@@ -10,8 +10,9 @@ import type { Drawing } from "./drawing";
 import { useFill } from "./fill";
 import { asStep, marks } from "./flow";
 import { Graph, Marks, type Shown } from "./Graph";
-import { canNotReceive, StepForm } from "./StepForm";
-import { addStep, applyChanges, changesFrom, connect, gone, lostSources, removeStep, whyNot, type Does, type EditedStep, type Place } from "./steps";
+import { LinePanel } from "./LinePanel";
+import { canNotReceive, isUsed, StepForm } from "./StepForm";
+import { addStep, applyChanges, changesFrom, connect, disconnect, gone, lostSources, removeStep, whyNot, type Does, type EditedStep, type Place } from "./steps";
 
 /** The problems of one step, by its name. Names can contain full stops, so the longest that fits is meant. */
 function byStep(problems: Problem[], steps: EditedStep[]): Map<string, Problem[]> {
@@ -45,11 +46,16 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
   const steps = applyChanges(base, changes);
   const [selected, choose] = useState(steps[0]?.id);
   const [adding, setAdding] = useState<Place | null>(null);
+  const lineOpener = useRef<{ element: Element | null; words: string }>({ element: null, words: "" });
   const [last, setLast] = useState<Last>({ said: "", again: 0 });
+  const [line, setLine] = useState<{ from: string; to: string; inDiagram: boolean } | null>(null);
+  const [asking, setAsking] = useState(false);
   const opener = useRef<{ element: Element | null; words: string }>({ element: null, words: "" });
   const setSelected = (id: string | undefined) => {
     choose(id);
     setAdding(null);
+    setLine(null);
+    setAsking(false);
   };
   const [focus, setFocus] = useState<"heading" | "name" | "list" | "opener" | null>(null);
   const list = useRef<HTMLOListElement>(null);
@@ -105,26 +111,56 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
 
   const plain = steps.map(asStep);
   const locked = editing.opened!.locked.steps;
+  const lockedIn = (id: string, setting: string): string | undefined => editing.opened!.locked[`steps.${steps.find((each) => each.id === id)!.was}.${setting}`];
   const fixed = canNotReceive(steps, editing.opened!.locked);
   /** `held` is the step to keep where it is, if it isn't the chosen one. */
   const change = (next: EditedStep[], held = step?.id) => {
     setLast((last) => ({ ...last, said: whatHappened(steps, next), fresh: whatChanged({ steps }, { steps: next }).line, held }));
     editing.set({ steps: changesFrom(base, next) });
   };
-  const openAdd = (place: Place) => {
+  const opened = () => {
     const element = document.activeElement;
-    opener.current = { element, words: element?.textContent ?? "" };
+    return { element, words: element?.textContent ?? "" };
+  };
+  const openAdd = (place: Place) => {
+    opener.current = opened();
     setAdding(place);
     fill.bring();
   };
   const drawing: Drawing = {
     whyNot: (from, to) => whyNot(steps, from, to),
-    canStart: (id) => !editing.opened!.locked[`steps.${steps.find((each) => each.id === id)!.was}.next`],
+    canStart: (id) => !lockedIn(id, "next"),
     onConnect: (from, to) => change(connect(steps, from, to, !fixed.includes(to)), to),
     onAdd: openAdd,
+    onDelete: () => {
+      if (place) return;
+      if (shownLine) removeLine();
+      else if (step && isUsed(steps, step.id)) setAsking(true);
+      else if (step) remove();
+    },
     onSay: (said) => setLast((last) => ({ ...last, said })),
   };
   const place = adding && [adding.after, adding.before].every((id) => id == null || steps.some((each) => each.id === id)) ? adding : null;
+  const shownLine = line && steps.find(({ id }) => id === line.from)?.next.includes(line.to) && steps.some(({ id }) => id === line.to) ? line : null;
+  const openLine = (from: string, to: string, inDiagram: boolean) => {
+    lineOpener.current = opened();
+    setAdding(null);
+    setAsking(false);
+    setLine({ from, to, inDiagram });
+    if (inDiagram) fill.bring();
+  };
+  const removeLine = () => {
+    const { from, to, inDiagram } = shownLine!;
+    change(disconnect(steps, from, to, !fixed.includes(to)), to);
+    setSelected(to);
+    if (!inDiagram) setFocus("heading");
+  };
+  const remove = () => {
+    const near = (steps[shownIndex - 1] ?? steps[shownIndex + 1])?.id;
+    change(removeStep(steps, step!.id, fixed), near);
+    setSelected(near);
+    setFocus("list");
+  };
   const add = (does?: Does) => {
     const { steps: next, added } = addStep(steps, place!, does, fixed);
     change(next, place!.after ?? undefined);
@@ -151,7 +187,8 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
             {steps.length > 0 && (
               <Graph
                 steps={plain}
-                shown={shown} selected={step?.id} chosenStep={step?.id} fill={fill} buttons={undoing} {...last} drawing={drawing}
+                shown={shown} selected={shownLine ? undefined : step?.id}
+                selectedLine={shownLine && [shownLine.from, shownLine.to]} onSelectLine={(from, to) => openLine(from, to, true)} chosenStep={step?.id} fill={fill} buttons={undoing} {...last} drawing={drawing}
                 onSelect={(id) => { setSelected(id); fill.bring(); }}
               />
             )}
@@ -164,7 +201,7 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
                   {steps.map(({ id, agent, handler }) => (
                     <li key={id}>
                       <button
-                        type="button" aria-pressed={id === step?.id}
+                        type="button" aria-pressed={id === step?.id && !shownLine}
                         onClick={() => { setSelected(id); setFocus("heading"); }}
                       >
                         {id} <span className="state">{mark(id)
@@ -186,19 +223,23 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
                   onChoose={add} onClose={() => { setAdding(null); setFocus("opener"); }}
                 />
               )}
-              {step && !place && (
+              {shownLine && !place && (
+                <LinePanel
+                  from={shownLine.from} to={shownLine.to} {...{ steps, choices }} back={step?.id} takesFocus={!shownLine.inDiagram}
+                  lockedInputs={lockedIn(shownLine.to, "inputs")} lockedLine={lockedIn(shownLine.from, "next")}
+                  onChange={(next) => change(next, shownLine.to)} onAdd={() => openAdd({ after: shownLine.from, before: shownLine.to })}
+                  onRemove={removeLine} onOpen={(id) => { setSelected(id); setFocus("heading"); }}
+                  onClose={() => { opener.current = lineOpener.current; setLine(null); setFocus("opener"); }}
+                />
+              )}
+              {step && !place && !shownLine && (
                 <StepForm
                   key={`${step.was ?? "new"} ${step.was === null ? shownIndex : ""}`} // Not its name, which can be typed here
                   step={step} steps={steps} choices={choices} problems={problems.get(step.id)!}
                   locked={editing.opened!.locked}
                   grouped={base.some(({ id, when }) => id === step.was && when === "group")}
                   onChange={(next) => change(next)} onRenamed={setSelected} onAddAfter={(how) => openAdd({ after: step.id, branch: how === "branch" })}
-                  onDelete={() => {
-                    const near = (steps[shownIndex - 1] ?? steps[shownIndex + 1])?.id;
-                    change(removeStep(steps, step.id, fixed), near);
-                    setSelected(near);
-                    setFocus("list");
-                  }}
+                  asking={asking} onAsk={setAsking} onDelete={remove} onOpenLine={(from, to) => openLine(from, to, false)}
                 />
               )}
             </div>

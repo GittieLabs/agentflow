@@ -10,6 +10,8 @@ export interface Drawing {
   onConnect: (from: string, to: string) => void;
   onAdd: (place: Place) => void;
   onSay: (words: string) => void;
+  /** Delete the chosen step or line. */
+  onDelete: () => void;
 }
 
 export interface Pulling {

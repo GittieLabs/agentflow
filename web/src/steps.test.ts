@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { StepValues } from "./api";
+import type { Source, StepValues } from "./api";
 import {
   addStep, allReady, applyChanges, connect, converted, disconnect, canFollow, changesFrom, earlier, FIRST_STEP, gone, handlersAfter, isFirst, lostSources,
-  output, rebase, result, removeStep, renameStep, setNext, updateStep, type EditedStep, whyNot,
+  output, pass, rebase, result, removeStep, renameStep, setNext, updateStep, type EditedStep, whyNot,
 } from "./steps";
 
 const RUN = { name: "message", value: "", step: "__initial__", artifact: null };
@@ -263,6 +263,20 @@ describe("connecting", () => {
     expect(whyNot(steps, "join", "draft")).toBe("draft already leads to join, so join can't lead back to draft.");
     expect(whyNot(steps, "facts", "facts")).toBe("A step can't lead to itself.");
     expect(whyNot(steps, "draft", "join")).toBe("");
+  });
+
+  it("passes its output, a named result or nothing, in the same place and with the same name", () => {
+    const received = (what: Parameters<typeof pass>[3], inputs: Source[]) => {
+      const steps = open([step("a", ["b"]), step("b", [], null, { inputs })]);
+      return find(pass(steps, "a", "b", what), "b").inputs;
+    };
+    const text = { name: "tone", value: "Be kind", step: null, artifact: null };
+    expect(received({ result: "title" }, [output("a")])).toEqual([result("a", "title")]);
+    expect(received({ result: "title" }, [output("a", "notes"), text])).toEqual([result("a", "title", "notes"), text]);
+    expect(received("output", [text, result("a", "title", "a")])).toEqual([text, output("a", "a")]);
+    expect(received("nothing", [output("a", "a"), text])).toEqual([text]);
+    expect(received("output", [])).toEqual([output("a")]);
+    expect(received({ result: "title" }, [text])).toEqual([text, result("a", "title", "a")]);
   });
 
   it("never makes a loop", () => {

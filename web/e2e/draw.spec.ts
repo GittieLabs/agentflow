@@ -156,7 +156,13 @@ test("the diagram moves when a connection is dragged to its edge", async ({ page
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
   await page.mouse.move(frame.x + frame.width - 8, from.y + 5, { steps: 6 });
-  await expect(box(page, "s12")).toBeInViewport({ timeout: 10_000 });
+  let place = "";
+  await expect.poll(async () => { // Until it has stopped
+    const now = JSON.stringify(await middle(box(page, "s12")));
+    const same = now === place;
+    place = now;
+    return same;
+  }, { intervals: [200], timeout: 10_000 }).toBe(true);
   const to = await middle(box(page, "s12"));
   await page.mouse.move(to.x - 5, to.y, { steps: 3 });
   await page.mouse.up();
@@ -184,4 +190,63 @@ test("dots are large enough to press or aren't there, and the keyboard passes th
   await page.goto("/#/workflow/sizes"); // Only for reading
   await expect(graph(page)).toBeVisible();
   await expect(graph(page).locator(".dot")).toHaveCount(0);
+});
+
+for (const kind of ["mouse", "touch"] as const) {
+  test.describe(`lines and plus buttons, ${kind}`, () => {
+    test.use({ hasTouch: kind === "touch" });
+    const press = async (page: Page, { x, y }: Point) => (kind === "mouse" ? page.mouse.click(x, y) : page.touchscreen.tap(x, y));
+    const halfway = (page: Page, from: string, to: string) => line(page, from, to).locator("path").first().evaluate((path) => {
+      const drawn = path as SVGPathElement;
+      const at = drawn.getPointAtLength(drawn.getTotalLength() * 0.2).matrixTransform(drawn.getScreenCTM()!);
+      return { x: at.x, y: at.y };
+    });
+
+    test("add on a line or after a step, and open a line", async ({ page }) => {
+      await open(page, `plus-${kind}`);
+      await press(page, await middle(graph(page).getByTitle("Add a step between draft and facts")));
+      await expect(page.getByRole("region", { name: "Add a step between draft and facts" })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await press(page, await middle(graph(page).getByTitle("Add a step after draft")));
+      await page.getByRole("list", { name: "What it can do" }).getByRole("button", { name: /^spare/ }).click();
+      await expect(line(page, "draft", "facts")).toHaveCount(1); // Beside it, not before it
+      await expect(line(page, "draft", "spare")).toHaveCount(1);
+      await graph(page).evaluate((element) => element.scrollIntoView({ block: "center" })); // The form had the focus
+      await press(page, await halfway(page, "draft", "facts"));
+      await expect(page.getByRole("region", { name: "From draft to facts" })).toBeVisible();
+      await expect(line(page, "draft", "facts")).toHaveClass(/chosen/);
+      await button(page, "Remove this connection").click();
+      await expect(line(page, "draft", "facts")).toHaveCount(0);
+    });
+  });
+}
+
+test("the Delete key removes what is chosen, and asks if something uses it", async ({ page }) => {
+  await open(page, "deleting");
+  const at = (await graph(page).getByTitle("Add a step between draft and facts").boundingBox())!;
+  const start = await middle(dot(page, "draft"));
+  await page.mouse.click((start.x + 14 + at.x) / 2, start.y + 0);
+  await expect(page.getByRole("region", { name: "From draft to facts" })).toBeVisible();
+  await page.keyboard.press("Delete");
+  await expect(line(page, "draft", "facts")).toHaveCount(0);
+  await button(page, "Undo: remove the connection from draft to facts").click();
+  await expect(line(page, "draft", "facts")).toHaveCount(1);
+
+  await page.getByLabel("Step name").focus();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Backspace"); // Only a letter
+  await expect(graph(page).getByRole("button")).toHaveCount(3);
+  await page.keyboard.type("s");
+
+  await box(page, "join").click();
+  await page.keyboard.press("Backspace");
+  await expect(graph(page).getByRole("button")).toHaveCount(2); // Nothing used it
+  await box(page, "draft").click();
+  await page.keyboard.press("Delete");
+  await expect(graph(page).getByRole("button")).toHaveCount(2);
+  await expect(button(page, "Delete draft")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(graph(page).getByRole("button")).toHaveCount(1);
+  await button(page, "Undo: delete draft").click();
+  await expect(graph(page).getByRole("button")).toHaveCount(2);
 });

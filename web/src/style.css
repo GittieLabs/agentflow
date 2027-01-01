@@ -244,6 +244,18 @@ figcaption { margin-bottom: 0.4rem; overflow-wrap: anywhere; }
 }
 .graph.connecting .react-flow__handle.goal:hover, .graph.connecting .react-flow__handle.goal.connectingto { outline: 3px solid var(--run); outline-offset: 2px; }
 .step.faded { opacity: 0.45; }
+/* Like the dot: what can be seen is smaller than what can be pressed */
+.graph .plus {
+  --at: calc(25px * var(--unzoom)); position: absolute; width: var(--at); height: var(--at); min-height: 0; padding: 0; border: 0;
+  background: none; pointer-events: all; z-index: 1;
+}
+.graph .plus span {
+  display: grid; place-items: center; width: 68%; height: 68%; margin: auto; border-radius: 50%; line-height: 1;
+  font-size: calc(14px * var(--unzoom)); color: var(--ink); background: var(--plate); box-shadow: 0 0 0 calc(1.5px * var(--unzoom)) var(--soft);
+}
+.graph .plus:hover span { color: var(--on-strong); background: var(--run); box-shadow: none; }
+.graph .plus.after { left: 86%; top: 105%; transform: translate(-50%, -50%); }
+.graph.small .plus, .graph.connecting .plus { display: none; }
 .graph .react-flow__connection-path { stroke: var(--ink); stroke-width: 4; }
 .graph:not(.connecting) .react-flow__connection { display: none; } /* Given up, but still held */
 .graph .react-flow__edge-path { stroke: var(--edge); stroke-width: 7; }

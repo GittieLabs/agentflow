@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Step } from "./api";
-import { BOX, bends, labelOf, layout, type Layout, type Placed } from "./layout";
+import { BOX, bends, labelOf, layout, PLUS, type Layout, type Placed, type Point } from "./layout";
 
 type To = [string, (string | null)[]]; // null carries its output
 /** Steps from what each leads to, and what it passes there. */
@@ -39,6 +39,20 @@ describe("layout", () => {
     expect(made.lines.flatMap((line) => crossed(line, made))).toEqual([]);
     expect(overlapping(made)).toEqual([]);
     for (const { x, y } of made.boxes) expect([x >= 0, y >= 0, x + BOX.width <= made.width, y + BOX.height <= made.height]).not.toContain(false);
+  });
+  it.each(Object.entries({ BRANCH, SKIPS_A_STEP, TWELVE, MANY_JOIN }))("has room to add a step on every line: %s", (_, given) => {
+    const made = layout(given, true);
+    const far = (one: Point, other: Point, width: number, height: number) =>
+      Math.abs(one.x - other.x) >= width || Math.abs(one.y - other.y) >= height;
+    for (const [index, { plus, label, at }] of made.lines.entries()) {
+      expect(plus).toBeDefined();
+      for (const box of made.boxes) expect(far(plus!, { x: box.x + BOX.width / 2, y: box.y + BOX.height / 2 }, (BOX.width + PLUS) / 2, (BOX.height + PLUS) / 2)).toBe(true);
+      for (const other of made.lines.slice(index + 1)) expect(far(plus!, other.plus!, PLUS, PLUS)).toBe(true);
+      for (const other of made.lines.filter((each) => each.label)) expect(far(plus!, other.at, PLUS / 2 + 12, PLUS / 2 + 11)).toBe(true);
+      if (label) expect(plus!.x - at.x).toBeGreaterThanOrEqual(PLUS / 2 + (Math.min(120, label.length * 8 + 10)) / 2);
+    }
+    expect(made.lines.flatMap((line) => crossed(line, made))).toEqual([]);
+    expect(layout(given).lines.every(({ plus }) => plus === undefined)).toBe(true);
   });
   it("labels only what isn't a plain output", () => {
     const labels = (carries: string[] | null) => labelOf({ from: "a", to: "b", carries });

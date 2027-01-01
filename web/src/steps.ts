@@ -173,6 +173,13 @@ export function disconnect(steps: EditedStep[], from: string, to: string, passes
   return setNext(left, from, start.next.filter((id) => id !== to));
 }
 
+/** Change what a line passes. The part keeps its place, and the name that someone gave it. */
+export function pass(steps: EditedStep[], from: string, to: string, what: "output" | "nothing" | { result: string }): EditedStep[] {
+  if (what === "nothing") return withInputs(steps, to, (inputs) => stopReceiving(inputs, from));
+  return withInputs(steps, to, (inputs) => receive(inputs, from).map((each) => (
+    each.step !== from ? each : what === "output" ? output(from, each.name) : result(from, what.result, each.name))));
+}
+
 /** Where a step goes: after another or at the start, between it and those that follow, or only on the line to one of them. */
 export interface Place {
   after: string | null;

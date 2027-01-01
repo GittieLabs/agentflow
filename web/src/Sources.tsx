@@ -20,7 +20,7 @@ function choiceOf({ step, value }: Source): string {
   return list !== null && !list.includes(".") ? `result ${step}` : "other";
 }
 
-const listIn = (step: string, value: string) =>
+export const listIn = (step: string, value: string) =>
   (value.startsWith(`${step}.artifacts.`) ? value.slice(`${step}.artifacts.`.length) : null);
 
 const describe = ({ step, value }: Source) => (
@@ -38,7 +38,7 @@ function whyLost(source: Source, steps: EditedStep[]): string {
 }
 
 /** The names of the lists that a step is known to make. */
-function listsOf(step: EditedStep | undefined, choices: Choices): string[] {
+export function listsOf(step: EditedStep | undefined, choices: Choices): string[] {
   if (!step) return [];
   if (step.repeats) return ["results"];
   return choices.handlers.find(({ name }) => name === step.handler)?.lists ?? [];
@@ -221,7 +221,7 @@ interface ListNameProps {
   onChange: (name: string) => void;
 }
 
-function ListName({ id, label, notes, value, locked, known, onChange }: ListNameProps) {
+export function ListName({ id, label, notes, value, locked, known, onChange }: ListNameProps) {
   return (
     <>
       <label htmlFor={id}>{label}</label>

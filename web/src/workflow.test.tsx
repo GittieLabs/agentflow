@@ -507,3 +507,68 @@ test("what a change did is said under the diagram, until the next", async () => 
   await userEvent.click(await field("Carry on"));
   expect(said()).toBe("");
 });
+
+const panel = (from: string, to: string) => within(screen.getByRole("region", { name: `From ${from} to ${to}` }));
+
+test("a line can be opened from either of its steps, and changed", async () => {
+  const made = open();
+  await field("Step name");
+  await userEvent.click(button("To cut: passes its output"));
+  const heading = screen.getByRole("heading", { name: "From draft to cut" });
+  expect(document.activeElement).toBe(heading);
+  expect(screen.queryByLabelText("Step name")).toBeNull();
+  await userEvent.click(panel("draft", "cut").getByLabelText("A named result"));
+  type(panel("draft", "cut").getByLabelText("Name of the result"), "title");
+  await waitFor(() => expect(last(made).steps.changed.cut.inputs).toMatchObject([{ name: "message", value: "draft.artifacts.title" }]));
+  await userEvent.click(panel("draft", "cut").getByLabelText("Nothing. It only sets the order."));
+  await waitFor(() => expect(last(made).steps.changed.cut.inputs).toEqual([]));
+  await userEvent.click(panel("draft", "cut").getByLabelText("Its output"));
+  await waitFor(() => expect(last(made)).toEqual({}));
+  await userEvent.click(button("Back to draft"));
+  expect(document.activeElement).toBe(button("To cut: passes its output"));
+  await pick("save");
+  await userEvent.click(button("From cut: passes its output"));
+  await userEvent.click(panel("cut", "save").getByLabelText("A named result"));
+  expect(panel("cut", "save").getByText("It has made items before.")).toBeTruthy();
+});
+
+test("a line can be removed, or given a step", async () => {
+  const made = open();
+  await field("Step name");
+  await userEvent.click(button("To cut: passes its output"));
+  await userEvent.click(button("Add a step here"));
+  expect(screen.getByRole("region", { name: "Add a step between draft and cut" })).toBeTruthy();
+  await userEvent.keyboard("{Escape}");
+  expect(document.activeElement).toBe(button("Add a step here"));
+  await userEvent.click(button("Remove this connection"));
+  expect((await field("Step name")).value).toBe("cut");
+  expect(document.querySelector(".said")!.textContent).toBe("cut no longer receives anything from draft. It receives the run's message.");
+  await waitFor(() => expect(last(made).steps.changed).toEqual({ draft: { next: [] }, cut: { inputs: [RUN] } }));
+});
+
+test("a line that passes several things, or a list, says so", async () => {
+  const title = { name: "title", value: "draft.artifacts.title", step: "draft", artifact: "title" };
+  open(withSteps([step("draft", ["cut", "each"], null), step("cut", [], null, { inputs: [output("draft", "draft"), title] }),
+    step("each", [], null, { repeats: { ...title, name: "" }, inputs: [output("__loop__")] })]));
+  await field("Step name");
+  await userEvent.click(button("To each: passes title"));
+  expect(panel("draft", "each").getByText("each repeats for each item in title.")).toBeTruthy();
+  expect(screen.queryByLabelText("Its output")).toBeNull();
+  await userEvent.click(button("Back to draft"));
+  await userEvent.click(button("To cut: passes its output, title"));
+  expect(panel("draft", "cut").getByText("cut receives its output and title.")).toBeTruthy();
+  await userEvent.click(button("Change what cut receives"));
+  expect((await field("Step name")).value).toBe("cut");
+});
+
+test("what can't be changed here in a line says why", async () => {
+  const locked = { "steps.cut.inputs": "It uses an anchor.", "steps.draft.next": "It is shared." };
+  open(withSteps(STEPS, { locked }));
+  await field("Step name");
+  await userEvent.click(button("To cut: passes its output"));
+  expect(panel("draft", "cut").getByText(/It uses an anchor/)).toBeTruthy();
+  expect(panel("draft", "cut").getByText(/It is shared/)).toBeTruthy();
+  expect((panel("draft", "cut").getByLabelText("Its output") as HTMLInputElement).disabled).toBe(true);
+  expect(button("Remove this connection").disabled).toBe(true);
+  expect(button("Add a step here").disabled).toBe(true);
+});
