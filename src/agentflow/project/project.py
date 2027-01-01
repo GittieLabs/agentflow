@@ -55,10 +55,21 @@ from agentflow.project.problems import Problem, ProjectError, closest, listed
 from agentflow.project.python_files import SETUP_FILE, ProjectSetup, hash_files, load_python
 from agentflow.project.runs import RunEvent, RunKind, RunRecord, RunStore, now, secret_values
 from agentflow.project.settings import SETTINGS_FILE, ProjectSettings, load_environment, load_settings
-from agentflow.project.tools import ToolPage, always_ask, page_of, registry_for, tools_of
+from agentflow.project.tools import (
+    MOST_TRIES,
+    ToolPage,
+    ToolTarget,
+    TooManyTries,
+    always_ask,
+    page_of,
+    registry_for,
+    tools_of,
+    try_python,
+)
 from agentflow.protocols import LLMProvider
 from agentflow.session.scratchpad import Scratchpad
 from agentflow.storage.filesystem import FileSystemStorage
+from agentflow.tools._call import Called, WebServiceTool
 from agentflow.tools.registry import ToolRegistry
 from agentflow.transcript import messages_to_json
 from agentflow.types import Message, NodeOutput
@@ -93,6 +104,7 @@ class Project:
         self._setup_context: AbstractAsyncContextManager[Any] | None = None
         self._active: set[Run] = set()
         self._providers: dict[tuple[str, str, str], LLMProvider] = {}
+        self._tries = 0  # Going on now
         self._web_labels: dict[str, str] = {}  # As their files were last read
         self.editor = Editor(self)  # Changes agents and shared text
         self._git: tuple[str, Git] | None = None  # For the config folder with this name
@@ -289,14 +301,65 @@ class Project:
         Raises:
             KeyError: if there isn't one.
         """
+        found, tool = self._find_tool(address)
+        return self._hide_in(page_of(tool, self._python, self._registry, found, self._env))
+
+    def _find_tool(self, address: str) -> tuple[ProjectChecker, ToolTarget]:
         found = self._inspect(running=False, variables=None)[2]
         tools = tools_of(self._python, self._registry, found) if found else []
         for tool in tools:
             if address in (tool.address, tool.file if tool.kind == "web" else None):
                 assert found is not None
-                page = page_of(tool, self._python, self._registry, found, self._env)
-                return self._hide_in(page)
+                return found, tool
         raise KeyError(address)
+
+    async def try_tool(
+        self, name: str, values: Mapping[str, Any], edit: Edit | None = None
+    ) -> Called:
+        """Use a tool without an agent. It isn't kept as a run, and nobody is asked.
+
+        Args:
+            name: Its name or file, as for ``tool_page``. Not used with ``edit``.
+            edit: A change to a web service tool, to try without saving it.
+
+        Raises:
+            KeyError: if there isn't one.
+            ProjectError: if its file, or ``edit``, has mistakes.
+            TooManyTries: if many others are going on.
+            NotThere, Changed: as for ``Editor.preview``.
+        """
+        if self._setup is None:
+            raise RuntimeError("Open the project first, with 'async with project:'")
+        if self._tries >= MOST_TRIES:
+            raise TooManyTries
+        self._tries += 1
+        try:
+            web: WebServiceTool | None = None
+            if edit is not None:
+                web = await in_thread(self._tool_in, edit)
+            else:
+                found, target = await in_thread(self._find_tool, name)
+                if target.kind == "web":
+                    tool = found.tools_by_file[target.file]
+                    if tool is None:
+                        raise ProjectError(self._hide(
+                            [p for p in target.problems if p.severity == "error"]))
+                    web = WebServiceTool(tool, self._env)
+                name = target.name
+            called = await (web.try_it(values) if web else try_python(
+                self._setup.registry, name, values))
+            return self._hide_in(called)
+        finally:
+            self._tries -= 1
+
+    def _tool_in(self, edit: Edit) -> WebServiceTool:
+        """Return a tool as an edit would leave it."""
+        plan = self.editor.plan(edit)
+        if plan.preview.blocked:
+            raise ProjectError([p for p in plan.preview.problems if p.severity == "error"])
+        found = self._inspect(running=False, variables=None, files=plan.files)[2]
+        assert found is not None
+        return WebServiceTool(found.web_tools[plan.preview.name][1], self._env)
 
     @property
     def _registry(self) -> ToolRegistry | None:

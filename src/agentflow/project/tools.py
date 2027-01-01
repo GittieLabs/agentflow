@@ -1,7 +1,9 @@
 """A project's tools, of every kind: listing them, describing one, and offering them to a run."""
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
@@ -10,7 +12,7 @@ from agentflow.agent.tool_runner import tool_name
 from agentflow.project.git import GitFile
 from agentflow.project.problems import Problem
 from agentflow.results import rows_of
-from agentflow.tools._call import WebServiceTool
+from agentflow.tools._call import Called, WebServiceTool
 from agentflow.tools.registry import ToolRegistry
 from agentflow.tools.web_service import Taken, WebTool, as_sent, key_problem
 
@@ -18,7 +20,17 @@ if TYPE_CHECKING:
     from agentflow.project.checks import ProjectChecker
     from agentflow.project.python_files import PythonFiles
 
+MOST_TRIES = 10  # At once
+LONGEST_TRY = 300  # Seconds to wait for a Python tool. Web services have their own limit
+
 ToolKind = Literal["python", "web", "project"]  # The last is added by project.py
+
+
+class TooManyTries(Exception):
+    """The message is for a person."""
+
+    def __init__(self) -> None:
+        super().__init__(f"{MOST_TRIES} tries are already going. Wait for one to finish.")
 
 
 @dataclass(frozen=True)
@@ -190,6 +202,21 @@ def _kind_of(part: Mapping[str, Any]) -> str | None:
         items = part.get("items") or {}
         return "list" if items.get("type") == "string" and "enum" not in items else None
     return None if "enum" in part else _KINDS.get(str(part.get("type")))
+
+
+async def try_python(registry: ToolRegistry, name: str, values: Mapping[str, Any]) -> Called:
+    """Use a tool from Python, and return what happened. It doesn't raise."""
+    began = time.monotonic()
+    try:
+        async with asyncio.timeout(LONGEST_TRY) as limit:
+            text, failed = str(await registry.dispatch(name, dict(values))), False
+    except Exception as exc:
+        failed = True
+        text = (
+            f"It didn't finish in {LONGEST_TRY} seconds. It may still be going."
+            if limit.expired() else str(exc) or type(exc).__name__
+        )
+    return Called(None, round(time.monotonic() - began, 3), None, text, failed)
 
 
 # ── For a run ────────────────────────────────────────────────────────────────

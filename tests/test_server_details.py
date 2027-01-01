@@ -21,7 +21,7 @@ async def test_an_agent_and_a_workflow(make):
         assert [step["id"] for step in report["steps"]] == ["draft", "check"]
 
 
-@pytest.mark.parametrize("path", ["agent/gone", "workflow/writer", "tool/search", "agent/../writer"])
+@pytest.mark.parametrize("path", ["agent/gone", "workflow/writer", "tool/gone", "agent/../writer"])
 async def test_something_that_is_not_there(make, path):
     async with Page(make()) as page:
         answer = await page.client.get(f"/api/config/{path}")
