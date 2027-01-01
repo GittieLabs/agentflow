@@ -499,11 +499,11 @@ def readable(results: Results, values: Mapping[str, Any]) -> str:
     if [result.kind for result in results.values()] == ["text"]:
         return as_text(values.get(next(iter(results))))
     return "\n\n".join(
-        _with_name(name, values[name]) for name in results if values.get(name) is not None
+        with_name(name, values[name]) for name in results if values.get(name) is not None
     )
 
 
-def _with_name(name: str, value: Any) -> str:
+def with_name(name: str, value: Any) -> str:
     text = as_text(value)
     if isinstance(value, list):
         return f"{name}:\n{text}" if value else f"{name}: none"
