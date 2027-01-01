@@ -147,6 +147,44 @@ def change_steps(text: str, steps: Sequence[tuple[int | None, Mapping[str, Any]]
     return result
 
 
+def change_results(text: str, results: Sequence[tuple[str | None, str, Any]]) -> str:
+    """Return a file's text with its ``returns`` changed.
+
+    Args:
+        results: Everything that should be there, in order: its name in the file now, or
+            None for something new, its name, and its setting. None as a setting keeps what
+            it has, with its lines and comments.
+
+    Raises:
+        CantEdit: if it can't be done without changing something else.
+    """
+    before, body = read_settings(text)
+    old = before.pop("returns", None)
+    if not results:
+        return text if old is None else change(text, {("returns",): REMOVE})
+    if not isinstance(old or {}, dict):
+        raise CantEdit("What this agent gives back can't be read.")
+    wanted = {name: old[was] if new is None else new for was, name, new in results}
+
+    opening, block, closing, below = _split(text)
+    root = _compose(block)
+    newline = "\r\n" if "\r\n" in text else "\n"
+    if not opening:
+        raise CantEdit("There is nowhere to put this setting.")
+    if root is not None and root.flow_style:
+        result = change(text, {("returns",): wanted})
+    else:
+        start, end, new = _result_lines(block, root, results, wanted, newline)
+        result = opening + block[:start] + new + block[end:] + closing + below
+
+    after, body_after = _read(result)
+    if not _same(after.pop("returns", None), wanted) or not _same(after, before) or (
+        body_after != body
+    ):
+        raise CantEdit("This can't be changed without changing something else in the file.")
+    return result
+
+
 # ── Reading ──────────────────────────────────────────────────────────────────
 
 
@@ -368,6 +406,73 @@ def _dropped(block: str, holder: Any, name: str) -> _Edit:
     if number:
         return _end(block, holder.value[number - 1][1]), _end(block, node), ""
     return key.start_mark.index, _end(block, node), ""
+
+
+# ── Results ──────────────────────────────────────────────────────────────────
+
+
+def _result_lines(
+    block: str, root: Any, results: Sequence[tuple[str | None, str, Any]],
+    wanted: Mapping[str, Any], newline: str,
+) -> _Edit:
+    """Write what an agent gives back, one setting to a line."""
+    if root is None or all(name.value != "returns" for name, _ in root.value):
+        beside = "" if not block or block.endswith("\n") else newline
+        outer = " " * root.start_mark.column if root else ""
+        rows = _rows(wanted, f"{outer}  ", newline)
+        return len(block), len(block), f"{beside}{outer}returns:{newline}{rows}"
+
+    name, node = _entry(root, "returns")
+    colon = block.index(":", name.end_mark.index) + 1
+    indent = " " * (name.start_mark.column + 2)
+    lines: dict[str, str] = {}  # Of each result there is now, with the comments above it
+    start, end = colon, _line_end(block, max(colon, _end(block, node)))
+    beside = block[max(colon, _end(block, node)):end].rstrip()
+    if isinstance(node, yaml.MappingNode) and not node.flow_style and node.value:
+        indent = " " * node.value[0][0].start_mark.column
+        beside = block[colon:_line_end(block, colon)].rstrip()
+        at = _line_end(block, colon)
+        names = {was: new for was, new, _ in results}
+        for key, value in node.value:
+            until = _line_end(block, _end(block, value))
+            renamed = names.get(key.value, key.value)
+            kept = block[key.start_mark.index:key.end_mark.index]
+            lines[key.value] = (
+                block[at:key.start_mark.index] + (kept if renamed == key.value else _written(renamed))
+                + block[key.end_mark.index:until]
+            )
+            at = until
+        end = at
+
+    rows = ""
+    for was, called, new in results:
+        if new is None and was in lines:
+            rows += lines[was]
+        else:
+            comments = _comments(_above(lines.get(was or "", "")))
+            rows += comments + _rows({called: wanted[called]}, indent, newline)
+        rows += "" if rows.endswith("\n") else newline
+    return start, end, f"{beside}{newline}{rows}"
+
+
+def _above(lines: str) -> str:
+    """Return the comments and blank lines at the top of some lines."""
+    kept = []
+    for line in lines.splitlines(keepends=True):
+        if line.strip() and not line.lstrip().startswith("#"):
+            break
+        kept.append(line)
+    return "".join(kept)
+
+
+def _rows(settings: Mapping[str, Any], indent: str, newline: str) -> str:
+    """Write settings with each one on its own line, and those inside them below."""
+    return "".join(
+        f"{indent}{_written(name)}:{newline}{_rows(value, f'{indent}  ', newline)}"
+        if isinstance(value, Mapping) and value
+        else f"{indent}{_written(name)}: {_written(value)}{newline}"
+        for name, value in settings.items()
+    )
 
 
 # ── Writing ──────────────────────────────────────────────────────────────────

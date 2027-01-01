@@ -10,10 +10,12 @@ import difflib
 import hashlib
 import re
 import threading
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
+
+from pydantic import ValidationError
 
 from agentflow.config.parser import parse_prompt_string
 from agentflow.config.schemas import AgentConfig
@@ -25,17 +27,20 @@ from agentflow.project.models import choose_model, key_problem, package_problem
 from agentflow.project.problems import Problem
 from agentflow.project.runs import HIDDEN
 from agentflow.project.saving import FileChange, NotSaved, Version, Versions, write_all
-from agentflow.project.settings import PROVIDER_TYPES, ProjectSettings
+from agentflow.project.settings import PROVIDER_TYPES, ProjectSettings, value_problem
 from agentflow.project.settings_text import (
     REMOVE,
     CantEdit,
     SettingPath,
     change,
+    change_results,
     change_steps,
     new_file,
     read_settings,
 )
 from agentflow.project.steps import SETTINGS, StepProblem, apply_steps, steps_of
+from agentflow.results import Results, read_results, rows_of, setting_of
+from agentflow.workflow.node import is_plain_text
 
 if TYPE_CHECKING:
     from agentflow.project.project import Project
@@ -43,7 +48,7 @@ if TYPE_CHECKING:
 EditKind = Literal["agent", "text", "workflow"]
 LIMITS = ("max_tokens", "max_tool_rounds", "max_total_tokens", "max_seconds")
 LISTS = ("tools", "require_approval", "context_files")
-AGENT_FIELDS = ("name", "description", "provider", "model", *LISTS, *LIMITS, "body")
+AGENT_FIELDS = ("name", "description", "provider", "model", *LISTS, *LIMITS, "returns", "body")
 TEXT_FIELDS = ("name", "body")
 WORKFLOW_FIELDS = ("name", "description", "steps")
 NEW_TEXT_FOLDER = "shared"
@@ -57,6 +62,10 @@ _PLACES = {"agent": ("agents", _AGENT_ENDING), "workflow": ("workflows", ".workf
 _AGENT_NAME = re.compile(r"[^\W_][\w -]{0,59}")
 _TEXT_NAME = re.compile(r"[^\W_][\w-]{0,59}")
 _HOLDS_A_KEY = "This contains an API key, so it can't be shown or edited here."
+
+
+_BY_HAND = "This has a mistake that has to be fixed in the file:"
+_NOT_READ = "This change couldn't be read."
 
 
 class NotThere(KeyError):
@@ -128,6 +137,14 @@ class ToolChoice:
 
 
 @dataclass(frozen=True)
+class NamedResult:
+    """Something that an agent or a function gives back."""
+
+    name: str
+    kind: str
+
+
+@dataclass(frozen=True)
 class HandlerChoice:
     """A Python function that a step can use."""
 
@@ -135,6 +152,7 @@ class HandlerChoice:
     label: str
     description: str
     lists: list[str]  # The names of the lists it has made in past runs
+    results: list[NamedResult] | None = None  # None if it doesn't say what it gives back
 
 
 @dataclass(frozen=True)
@@ -160,6 +178,7 @@ class Choices:
     defaults: dict[str, Any]
     agents: list[str]
     handlers: list[HandlerChoice]
+    results: dict[str, list[NamedResult]] = field(default_factory=dict)  # By agent
 
 
 @dataclass(frozen=True)
@@ -205,6 +224,18 @@ class _Opened:
     current: str | None  # What is there now
     text: str  # What the edit starts from
     name: str | None  # What it is called now, if that is known
+
+
+@dataclass(frozen=True)
+class _Taken:
+    """A step's use of one of an agent's results."""
+
+    path: Path
+    workflow: str
+    step: str
+    place: SettingPath
+    reference: str  # Such as "plan.artifacts.title"
+    result: str
 
 
 class _Refused(Exception):
@@ -300,9 +331,16 @@ class Editor:
             defaults={**defaults, "provider": settings.provider, "model": settings.model},
             agents=sorted(name for name in found.agents if not self._holds_a_key(name)),
             handlers=[
-                HandlerChoice(name, label, about, sorted(lists.get(name, ())))
+                HandlerChoice(
+                    name, label, about, sorted(lists.get(name, ())),
+                    _named(found.handler_results.get(name)),
+                )
                 for name, (label, about) in sorted(self._project._handlers().items())
             ],
+            results={
+                name: _named(config.returns) or []
+                for name, (_, config, _) in found.agents.items() if not self._holds_a_key(name)
+            },
         ))
 
     def _lists_made(self) -> dict[str, set[str]]:
@@ -479,10 +517,21 @@ class Editor:
             values = {name: settings[name] for name in names if name in settings}
             others = {name: value for name, value in settings.items() if name not in names}
             values["body"] = body
+        wrong = {}
+        if "returns" in values:
+            try:
+                values["returns"] = [
+                    {**row, "was": row["name"]} for row in rows_of(read_results(values["returns"]))
+                ]
+            except ValidationError as exc:
+                wrong["returns"] = " ".join([_BY_HAND, *value_problem(exc.errors()[0])])
         locked = {
             name: why or _HOLDS_A_KEY
             for name in names if why or self._holds_a_key(values.get(name))
         }
+        if wrong:
+            locked = {**wrong, **locked}
+            values["returns"] = []
         if kind == "workflow":
             nodes = others.pop("nodes", None)
             try:
@@ -539,11 +588,16 @@ class Editor:
             assert opened.path is not None
             planned.append(
                 FileChange(opened.path, opened.current, None, why="renamed", moved_to=path))
-        if opened.name and name != opened.name and not (
+        renamed = opened.name and name != opened.name and not (
             _is_as_kept(edit) and _settings_of(opened.current or "") is None
-        ):  # A broken file is known by its file name, which nothing meant to use
+        )  # A broken file is known by its file name, which nothing meant to use
+        results = self._results_renamed(before, opened, changes, text) if (
+            edit.kind == "agent") else {}
+        if opened.name and (renamed or results):
+            planned += self._follow(
+                before, edit.kind, opened.name, name if renamed else opened.name, results)
+        if renamed and opened.name:
             planned[0] = FileChange(path, planned[0].before, text, why="renamed")
-            planned += self._follow(before, edit.kind, opened.name, name)
             left = self._same_name(before, edit.kind, opened.name, before.show(opened.path or path))
         planned = [change for change in planned if change.before != change.after]
 
@@ -607,6 +661,12 @@ class Editor:
                 if steps is not None:
                     changes[name] = steps
                 continue
+            elif name == "returns":
+                rows, wrong_rows = self._rows(found, opened, value, values.get(name))
+                problems += wrong_rows
+                if not wrong_rows and (rows or values.get(name) or value is None and name in values):
+                    changes[name] = rows
+                continue
             else:
                 value = value.strip() if name == "name" and isinstance(value, str) else value
                 wrong = self._wrong(edit.kind, name, value)
@@ -633,7 +693,7 @@ class Editor:
         """Return a workflow's changed steps, or None if they are the same, and mistakes."""
         nodes = read_settings(opened.text)[0].get("nodes") if opened.text else None
         if not isinstance(changes, dict):
-            return None, [_mistake("steps", "This change couldn't be read.", found, opened.path)]
+            return None, [_mistake("steps", _NOT_READ, found, opened.path)]
         changed = changes.get("changed")
         problems = [
             _mistake(f"nodes.{step}.{SETTINGS.get(name, name)}", why, found, opened.path)
@@ -653,6 +713,61 @@ class Editor:
             ]
         same = [place for place, _ in steps] == list(range(len(nodes or [])))
         return (None if same and [step for _, step in steps] == (nodes or []) else steps), []
+
+    def _rows(
+        self, found: ProjectChecker, opened: _Opened, value: Any, now: list[dict[str, Any]] | None
+    ) -> tuple[list[dict[str, Any]], list[Problem]]:
+        """Return what an agent should give back, and the mistakes in it, by position."""
+        rows = [] if value is None else value
+        names = [row["name"] for row in now or []]
+        was = [row.get("was") for row in rows if isinstance(row, dict)] if (
+            isinstance(rows, list)) else []
+        was = [name for name in was if name is not None]
+        if not _are_rows(rows) or any(name not in names for name in was) or (
+            any(was.count(name) > 1 for name in was)
+        ):
+            return [], [_mistake("returns", _NOT_READ, found, opened.path)]
+        wrong = [
+            _mistake(f"returns.{place}", message, found, opened.path)
+            for place, message in self._wrong_rows(rows)
+        ]
+        return rows, wrong
+
+    def _wrong_rows(self, rows: list[dict[str, Any]], what: str = "result") -> Iterator[
+        tuple[str, str]
+    ]:
+        """Yield where a mistake is, and what it is. Parts of a list's items are rows too."""
+        seen: set[str] = set()
+        for number, row in enumerate(rows):
+            name, each = row["name"], row.get("each")
+            secret = [
+                (field, why) for field in ("name", "about", "choices")
+                if (why := self._not_allowed(row.get(field)))
+            ]
+            yield from ((f"{number}.{field}", why) for field, why in secret)
+            if not name:
+                yield f"{number}.name", "Give it a name."
+            elif name in seen:
+                yield f"{number}.name", f"Another {what} has this name."
+            seen.add(name)
+            if each:
+                yield from (
+                    (f"{number}.each.{place}", why) for place, why in self._wrong_rows(each, "part"))
+            if secret or what == "part":  # Parts are checked with the list they are in
+                continue
+            try:
+                # With a stand-in for a name that was reported above
+                read_results({name or "a": setting_of(row)})
+            except ValidationError as exc:
+                for detail in exc.errors():
+                    place = [str(part) for part in detail["loc"][1:]]
+                    if len(place) > 1 and each:
+                        part = next(n for n, part in enumerate(each) if part["name"] == place[1])
+                        if not each[part]["name"] or self._not_allowed([each[part]["name"]]):
+                            continue
+                        place = ["each", str(part), *(place[2:] or ["name"])]
+                    yield ".".join([str(number), *(place or ["name"])]), " ".join(
+                        value_problem(detail))
 
     def _not_allowed(self, value: Any) -> str | None:
         """Say why some text can't be in a file."""
@@ -738,29 +853,113 @@ class Editor:
         return name, path
 
     def _follow(
-        self, found: ProjectChecker, kind: EditKind, old: str, new: str
+        self, found: ProjectChecker, kind: EditKind, old: str, new: str,
+        results: Mapping[str, str],
     ) -> list[FileChange]:
-        """Update everything that refers to something by its old name."""
+        """Update everything that refers to something, or to its results, by an old name."""
         if kind != "text" and len(_files(found, kind)[old]) > 1:
             return []  # Another one still has the old name
-        uses, in_the_way = self._uses(found, kind, old)
+        uses, in_the_way = self._uses(found, kind, old) if new != old else ([], [])
         problems = [
             _mistake("name", f"{file} mentions this name, and has to be edited by hand.", found, None)
             for file in in_the_way
         ]
+        # Every new value in a file, so that it is only written once
+        wanted: dict[Path, dict[SettingPath, Any]] = {
+            path: dict.fromkeys(places, new) for _, path, places in uses
+        }
+        taken, unclear = self._results_taken(found, old, results)
+        for use in taken:
+            step, field, _, *rest = use.reference.split(".")
+            reference = ".".join([step, field, results[use.result], *rest])
+            wanted.setdefault(use.path, {})[use.place] = reference
+        problems += [
+            _mistake("returns", f"{found.show(path)} may use this, and has to be edited by hand.",
+                     found, None)
+            for path in unclear if found.show(path) not in in_the_way
+        ]
         changes = []
-        for use, path, places in uses:
+        for path, values in wanted.items():
             text = _read(path)
             try:
                 _plain(text)
-                after = change(text, dict.fromkeys(places, new))
+                after = change(text, values)
             except CantEdit as exc:
-                problems.append(_mistake("name", f"{use.file} uses this name. {exc}", found, None))
+                setting = "name" if new != old else "returns"
+                problems.append(
+                    _mistake(setting, f"{found.show(path)} uses this name. {exc}", found, None))
             else:
                 changes.append(FileChange(path, text, after, why="edited"))
         if problems:
             raise _Refused(*problems)
         return changes
+
+    def _results_renamed(
+        self, found: ProjectChecker, opened: _Opened, changes: Mapping[str, Any], text: str
+    ) -> dict[str, str]:
+        """Return the new name of each result that steps may use, by its name in the file now.
+
+        Raises:
+            _Refused: if a step uses one that would be gone.
+        """
+        now = _results_in(opened.current or "")
+        if not now or not opened.name or len(_files(found, "agent").get(opened.name, ())) != 1:
+            return {}
+        rows = changes["returns"] if "returns" in changes else [
+            {"name": name, "was": name} for name in _results_in(text)]
+        names = {row["was"]: row["name"] for row in rows if row.get("was")}
+        # Steps that use one of these mean what has the name from now on
+        new = {row["name"] for row in rows if row.get("was") not in now}
+        gone = {name for name in now if name not in names and name not in new}
+        taken = self._results_taken(found, opened.name, gone)[0]
+        if taken:
+            said = dict.fromkeys((use.step, use.workflow, use.result) for use in taken)
+            raise _Refused(*(
+                _mistake("returns", f"The step '{step}' in {workflow} uses '{result}'. Change what "
+                         "it receives first.", found, opened.path)
+                for step, workflow, result in said
+            ))
+        return {was: name for was, name in names.items() if was in now and name != was}
+
+    def _results_taken(
+        self, found: ProjectChecker, agent: str, results: Collection[str]
+    ) -> tuple[list[_Taken], list[Path]]:
+        """Find the steps that take some of an agent's results.
+
+        Returns:
+            What each one takes, and the workflows that can't be read and may take some.
+        """
+        taken, unclear = [], []
+        paths = found.files.matching("workflows", "*.workflow.md") if results else []
+        for path in paths:
+            try:
+                settings = found.files.read(path)[0]
+            except Exception:  # Whatever is wrong with it, it may use one
+                text = _read(path)
+                if agent in text and any(result in text for result in results):
+                    unclear.append(path)
+                continue
+            nodes = settings.get("nodes")
+            steps = [(number, node) for number, node in enumerate(
+                nodes if isinstance(nodes, list) else []) if isinstance(node, dict)]
+            # A repeated step gives back one list, whatever its agent does
+            makers = {str(node.get("id")) for _, node in steps
+                      if node.get("agent") == agent and not node.get("foreach")}
+            for number, node in steps:
+                inputs = node.get("inputs")
+                for place, reference in [
+                    (("foreach",), node.get("foreach")),
+                    *((("inputs", key), value) for key, value in (
+                        inputs.items() if isinstance(inputs, dict) else ())),
+                ]:
+                    if not isinstance(reference, str) or is_plain_text(reference):
+                        continue
+                    step, field, *names = reference.split(".")
+                    if step in makers and field == "artifacts" and names and names[0] in results:
+                        taken.append(_Taken(
+                            path, name_of(path, settings), str(node.get("id")),
+                            ("nodes", number, *place), reference, names[0]))
+        return taken, unclear
 
     def _now_used(
         self, found: ProjectChecker, kind: EditKind, name: str, left: list[str]
@@ -917,7 +1116,10 @@ def _apply(edit: Edit, opened: _Opened, changes: Mapping[str, Any]) -> str:
     """Return a file's new text."""
     if _is_as_kept(edit):
         return opened.text
-    settings = {name: value for name, value in changes.items() if name not in ("body", "steps")}
+    settings = {
+        name: value for name, value in changes.items() if name not in ("body", "steps", "returns")
+    }
+    results = _results_to_write(opened.text, changes["returns"]) if "returns" in changes else None
     body = changes.get("body")
     if edit.kind == "text":
         return opened.text if body is None else change(opened.text, {}, body)
@@ -926,6 +1128,7 @@ def _apply(edit: Edit, opened: _Opened, changes: Mapping[str, Any]) -> str:
             name: settings[name] for name in AGENT_FIELDS if not _is_unset(settings.get(name))
         }
         text = new_file(chosen, body or "")
+        text = change_results(text, results) if results else text
         return change_steps(text, changes["steps"]) if "steps" in changes else text
     _plain(opened.text)
     existing = read_settings(opened.text)[0]
@@ -935,7 +1138,42 @@ def _apply(edit: Edit, opened: _Opened, changes: Mapping[str, Any]) -> str:
         (name,): REMOVE if value is None else value for name, value in settings.items()
     }
     text = change(opened.text, places, body)
+    text = text if results is None else change_results(text, results)
     return change_steps(text, changes["steps"]) if "steps" in changes else text
+
+
+def _results_in(text: str) -> Results:
+    """Return what a file says that its agent gives back, or nothing if that can't be read."""
+    try:
+        return read_results((_settings_of(text) or {}).get("returns"))
+    except ValidationError:
+        return {}
+
+
+def _results_to_write(text: str, rows: list[dict[str, Any]]) -> list[tuple[str | None, str, Any]]:
+    """Return an agent's results, with no setting for those that stay as they are."""
+    now = _results_in(text)
+    written = []
+    for row in rows:
+        was, setting = row.get("was"), setting_of(row)
+        same = was is not None and read_results({"a": setting})["a"] == now.get(was)
+        written.append((was, row["name"], None if same else setting))
+    return written
+
+
+def _are_rows(rows: Any) -> bool:
+    return isinstance(rows, list) and all(
+        isinstance(row, dict) and isinstance(row.get("name"), str)
+        and isinstance(row.get("was"), (str, type(None)))
+        and (row.get("each") is None or _are_rows(row["each"]))
+        for row in rows
+    )
+
+
+def _named(results: Results | None) -> list[NamedResult] | None:
+    if results is None:
+        return None
+    return [NamedResult(name, result.kind) for name, result in results.items()]
 
 
 def _read(path: Path) -> str:

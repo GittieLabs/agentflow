@@ -295,8 +295,10 @@ class Project:
         if isinstance(value, (list, tuple)):
             return type(value)(self._hide_in(item) for item in value)
         if isinstance(value, dict):
-            return {self.runs.hide(key): self._hide_in(item) for key, item in sendable(value).items()}
-        return self.runs.hide(value) if isinstance(value, str) else value
+            return {self.runs.hide(str(key)): self._hide_in(item) for key, item in value.items()}
+        if isinstance(value, set):
+            return self._hide_in(list(value))
+        return self.runs.hide(value) if isinstance(value, str) else sendable(value)
 
     def _check(
         self, running: bool = False, variables: Collection[str] | None = ()

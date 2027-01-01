@@ -90,6 +90,34 @@ def read_results(value: Any) -> Results:
     return read
 
 
+def rows_of(results: Mapping[str, Part]) -> list[dict[str, Any]]:
+    """Return results as the rows of a form. ``setting_of`` does the opposite."""
+    rows = []
+    for name, result in results.items():
+        row: dict[str, Any] = {
+            "name": name, "kind": result.kind, "about": result.about,
+            "choices": list(result.choices), "optional": result.optional,
+        }
+        if isinstance(result, Result):
+            row["each"] = rows_of(result.each) if result.each else None
+        rows.append(row)
+    return rows
+
+
+def setting_of(row: Mapping[str, Any]) -> Any:
+    """Return a row of a form as the ``returns`` setting has it, in its short form if it can be."""
+    kind, each = row.get("kind"), row.get("each")
+    setting = {
+        "kind": kind,
+        "choices": row.get("choices") or None,
+        "about": row.get("about") or None,
+        "each": None if each is None else {part["name"]: setting_of(part) for part in each},
+        "optional": row.get("optional") or None,
+    }
+    setting = {name: value for name, value in setting.items() if value is not None}
+    return kind if list(setting) == ["kind"] and isinstance(kind, str) else setting
+
+
 def name_problem(name: str, *, of_part: bool = False) -> tuple[str, str] | None:
     """Say why a result can't have a name, and what to do."""
     if not _NAME.fullmatch(name):
