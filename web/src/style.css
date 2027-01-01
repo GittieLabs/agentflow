@@ -34,6 +34,7 @@
   }
 }
 *, ::before, ::after { box-sizing: border-box; }
+html { scrollbar-gutter: stable; } /* Otherwise a diagram changes size when the page gets longer */
 body, h1, h2, h3, h4, h5, p, ul, ol, dl, dd, pre { margin: 0; }
 ul, ol { padding: 0; list-style: none; }
 h1 { font-size: 1.25rem; line-height: 1.2; font-weight: 750; }
@@ -200,11 +201,16 @@ figcaption { margin-bottom: 0.4rem; overflow-wrap: anywhere; }
 .tick input { width: 1.15rem; height: 1.15rem; margin: 0.2rem 0 0; flex: none; accent-color: var(--run); }
 
 /* The line */
-.look, .beside { display: grid; gap: 1.25rem; grid-template-columns: minmax(0, 1fr); }
+.look, .first, .beside { display: grid; gap: 1.25rem; grid-template-columns: minmax(0, 1fr); }
 .look.filled {
   position: fixed; inset: 0; z-index: 10; padding: 1rem 1.25rem; background: var(--panel);
-  grid-template-columns: minmax(0, 1fr) minmax(20rem, 34rem); grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(20rem, 34rem); grid-template-rows: auto minmax(0, 1fr);
 }
+.look.filled > .diagram { grid-column: 1; grid-row: 1 / -1; }
+.look.filled > :not(.diagram) { grid-column: 2; }
+.look.filled > :not(.diagram):not(.first) { grid-row: 2; }
+.look.filled > .first { grid-row: 1; max-height: 50vh; }
+.look.filled > .first > :not(.approvals):not(.notice):not(.announce) { display: none; }
 .look.filled > :not(.diagram) { overflow-y: auto; overscroll-behavior: contain; padding-right: 0.5rem; }
 .look.filled .steps { grid-template-columns: minmax(0, 1fr); align-content: start; }
 .look.filled .diagram { grid-template-rows: auto minmax(0, 1fr) auto; }
@@ -338,7 +344,11 @@ button.step { pointer-events: all; } /* React Flow turns this off for steps that
 @media (max-width: 760px) {
   .timeline button, .timeline .scale { grid-template-columns: minmax(0, 1fr) auto; gap: 0.2rem 0.75rem; }
   .timeline .track, .timeline .scale .track { grid-column: 1 / -1; order: 3; }
-  .look.filled { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); }
+  .look.filled { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) auto minmax(0, 2fr); }
+  .look.filled > .diagram { grid-row: 1; }
+  .look.filled > :not(.diagram) { grid-column: 1; }
+  .look.filled > .first { grid-row: 2; max-height: 40vh; }
+  .look.filled > :not(.diagram):not(.first) { grid-row: 3; }
   .page { grid-template-columns: minmax(0, 1fr); align-content: start; }
   .page > nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--edge); padding: 1rem; }
   .page > main { padding: 1rem 1rem 3rem; min-height: 100vh; } /* Room to scroll to it while it loads */

@@ -3,12 +3,12 @@ import {
   type Edge, type EdgeProps, type Node, type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/base.css";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { Approval, Run, Step } from "./api";
 import { fartherBack, marks } from "./flow";
 import type { Fill } from "./fill";
 import { BOX, layout, pathOf, type Point } from "./layout";
-import { fit, inView, move, reach, zoomBy, ZOOM } from "./view";
+import { bringIn, fit, inside, inView, move, reach, zoomBy, ZOOM, type View } from "./view";
 
 const EDGE = 6; // Room for the outline of a selected step
 const NEAR = 24; // How wide a line is to press
@@ -110,11 +110,13 @@ interface Props {
   selectedLine?: readonly [string, string] | null;
   /** Whether it can fill the window, and does. */
   fill?: Fill;
+  /** The step that a person chose, which is brought into view. */
+  chosenStep?: string;
 }
 
 export const Graph = (props: Props) => <ReactFlowProvider><Diagram {...props} /></ReactFlowProvider>;
 
-function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine, fill }: Props) {
+function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine, fill, chosenStep }: Props) {
   const frame = useRef<HTMLDivElement>(null);
   // Polling brings an equal graph each time, and arranging it is the slow part
   const shape = JSON.stringify(steps);
@@ -150,7 +152,11 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
     if (style.height !== set.current) return; // A person has chosen another
     style.height = set.current = `${fitting}px`;
   }, [fitting]);
-  const look = useLooking(frame, { width, height });
+  const chosenIndex = steps.findIndex(({ id }) => id === chosenStep);
+  const look = useLooking(frame, { width, height }, {
+    filled: !!fill?.filled, step: boxes[chosenIndex],
+    which: chosenIndex < 0 ? "" : `${chosenIndex} of ${steps.length}`, // Not its name, which can be typed
+  });
   return (
     <div className="diagram">
       <div className="buttons small">
@@ -171,7 +177,7 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
         {look.start && <ReactFlow
           nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES} defaultViewport={look.start}
           onEdgeClick={(_, { source, target }) => onSelectLine?.(source, target)}
-          translateExtent={look.extent} minZoom={ZOOM.least} maxZoom={ZOOM.most}
+          onMove={(event) => event && look.moved()} translateExtent={look.extent} minZoom={ZOOM.least} maxZoom={ZOOM.most}
           nodesDraggable={false} nodesConnectable={false} nodesFocusable={false} edgesFocusable={false} disableKeyboardA11y
           elementsSelectable={false} zoomOnScroll={false} preventScrolling={false} zoomOnDoubleClick={false}
         />}
@@ -181,7 +187,7 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
           passes={lines.some(({ carries }) => carries?.length)} order={lines.some(({ carries }) => carries?.length === 0)}
           farther={farther.length > 0}
         />
-        {look.partly && <div className="map" aria-hidden="true"><MiniMap pannable position="bottom-right" /></div>}
+        {look.partly && <div className="map" aria-hidden="true" onPointerDown={look.moved}><MiniMap pannable position="bottom-right" /></div>}
       </div>
     </div>
   );
@@ -205,7 +211,10 @@ function Key({ passes, order, farther }: { passes: boolean; order: boolean; fart
 const NO_SPACE = { width: 0, height: 0 };
 
 /** Looking around a diagram: buttons above it, and a map when some of it is out of view. */
-function useLooking(element: RefObject<HTMLElement | null>, size: { width: number; height: number }) {
+function useLooking(
+  element: RefObject<HTMLElement | null>, size: { width: number; height: number },
+  { filled, step, which }: { filled: boolean; step?: { x: number; y: number }; which: string },
+) {
   const { setViewport, getViewport } = useReactFlow();
   const [measured, setFrame] = useState<{ width: number; height: number }>();
   const frame = measured ?? NO_SPACE;
@@ -221,18 +230,41 @@ function useLooking(element: RefObject<HTMLElement | null>, size: { width: numbe
   }, [element]);
   const view = useViewport();
   const { width: wide, height: high } = size;
-  const show = useCallback((least: number) => {
-    if (frame.width) void setViewport(fit({ width: wide, height: high }, frame, least));
-  }, [setViewport, frame, wide, high]);
-  // Too small to read is only for those who ask to see all of it
-  useEffect(() => show(ZOOM.readable), [show]);
+  /** The smallest zoom at which to show all of it, or null once a person has chosen what to look at. */
+  const least = useRef<number | null>(ZOOM.readable); // Smaller than that is only for those who ask to see all of it
+  const before = useRef({ filled, which });
+  const latest = useRef(step);
+  latest.current = step;
+  useEffect(() => {
+    if (!frame.width) return;
+    const all = { width: wide, height: high };
+    if (before.current.filled !== filled) least.current = ZOOM.readable;
+    let next = least.current === null ? inside(getViewport(), all, frame) : fit(all, frame, least.current);
+    if (before.current.which !== which && latest.current) {
+      const seen = bringIn(next, { ...latest.current, ...BOX }, all, frame);
+      if (seen.x !== next.x || seen.y !== next.y) least.current = null;
+      next = seen;
+    }
+    before.current = { filled, which };
+    void setViewport(next);
+  }, [setViewport, getViewport, frame, wide, high, filled, which]);
+  const theirs = (next: View) => {
+    least.current = null;
+    void setViewport(next);
+  };
   return {
     start: measured && fit(size, frame, ZOOM.readable),
     extent: frame.width ? reach(view.zoom, size, frame) : undefined,
     partly: frame.width > 0 && !inView(view, size, frame),
-    showAll: () => show(ZOOM.least),
-    zoom: (times: number) => void setViewport(zoomBy(getViewport(), times, size, frame)),
-    move: (right: number, down: number) => void setViewport(move(getViewport(), right, down, size, frame)),
+    showAll: () => {
+      least.current = ZOOM.least;
+      void setViewport(fit(size, frame, ZOOM.least));
+    },
+    zoom: (times: number) => theirs(zoomBy(getViewport(), times, size, frame)),
+    move: (right: number, down: number) => theirs(move(getViewport(), right, down, size, frame)),
+    moved: () => {
+      least.current = null;
+    },
   };
 }
 

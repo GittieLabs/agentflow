@@ -29,7 +29,8 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
   const [focus, setFocus] = useState<"heading" | "name" | "list" | null>(null);
   const list = useRef<HTMLOListElement>(null);
   const look = useRef<HTMLDivElement>(null);
-  const fill = useFill(look);
+  const missing = gone(base, changes);
+  const fill = useFill(look, editing.conflict || missing.length > 0);
   const shownIndex = Math.max(0, steps.findIndex(({ id }) => id === selected));
   const step = steps[shownIndex];
 
@@ -59,7 +60,6 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
     setSelected(added);
     setFocus("name");
   };
-  const missing = gone(base, changes);
   const locked = editing.opened!.locked.steps;
   const notes = String(editing.values.body ?? "").trim();
   return (
@@ -80,7 +80,8 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
             {steps.length > 0 && (
               <Graph
                 steps={plain}
-                shown={shown} selected={step?.id} onSelect={setSelected} fill={fill}
+                shown={shown} selected={step?.id} chosenStep={step?.id} fill={fill}
+                onSelect={(id) => { setSelected(id); fill.bring(); }}
               />
             )}
             <div className="steps">

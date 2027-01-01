@@ -289,7 +289,8 @@ class WorkflowExecutor:
             # Other nodes may still be running, and whoever waits for them
             # only sees this exception later
             if self._events:
-                await self._events.emit(ERROR, {"node": node_id, "error": str(exc)})
+                cause = exc.original if isinstance(exc, WorkflowNodeError) else exc
+                await self._events.emit(ERROR, {"node": node_id, "error": str(cause)})
             raise
 
     async def _run_node_by_type(

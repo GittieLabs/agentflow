@@ -297,7 +297,7 @@ test("a step's output is shown where it was passed on", async () => {
 test("a named result is shown by what the next step received", async () => {
   const panel = await opened("cut", "last");
   expect(panel.textContent).toContain(
-    "cut passed its result title to last. Runs don't keep named results, so this is what last received:");
+    "last takes the result title from cut. Runs don't keep named results, so this is what last received:");
   expect(panel.textContent).toContain("input of last");
   expect(panel.textContent).not.toContain("output of cut");
 });
@@ -310,10 +310,20 @@ test("a list is shown by what each repetition received", async () => {
     data: { node: "write", index, total: 3, input: `given ${index};`, output: `made ${index};` },
   })));
   const text = screen.getByRole("region", { name: "From cut to write" }).textContent!;
-  const order = ["cut passed its result items to write", "Item 1", "given 0;", "Item 2", "given 1;"].map((part) => text.indexOf(part));
+  const order = ["write takes the result items from cut", "Item 1", "given 0;", "Item 2", "given 1;"].map((part) => text.indexOf(part));
   expect(order).toEqual([...order].sort((a, b) => a - b));
   expect(order).not.toContain(-1);
   expect(text).not.toContain("made 0;");
+});
+
+test.each([
+  ["completed", "write takes the result items from cut, but received nothing. cut may not have a result with that name, or its list was empty."],
+  ["running", "write takes the result items from cut. None of them has finished yet."],
+])("a list isn't said to be passed when nothing was received: %s", async (status, words) => {
+  const run = status === "running" ? { status, finished_at: null } : {};
+  const panel = await opened("cut", "write", { ...run, steps: { ...DONE, write: progress(status, { input: "" }) } });
+  expect(panel.textContent).toContain(words);
+  expect(panel.textContent).not.toContain("passed");
 });
 
 test("a line that only sets the order says so", async () => {

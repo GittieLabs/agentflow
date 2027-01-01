@@ -33,7 +33,12 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
     setLine({ ends: [from, to], open: true });
   };
   const look = useRef<HTMLDivElement>(null);
-  const fill = useFill(look);
+  const fill = useFill(look, connection === "missing");
+  /** Choose a step away from its details, which may be out of view. */
+  const choose = (name: string) => {
+    pick(name);
+    fill.bring();
+  };
   const [stopping, setStopping] = useState(false);
   const [problem, setProblem] = useState("");
   const running = state?.run.status === "running";
@@ -101,17 +106,19 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
         <p className="notice">This was started in a terminal, so stop it and answer its questions there.</p>
       )}
       {problem && <p className="notice bad" role="alert">{problem}</p>}
-      <Approvals runId={id} approvals={approvals} />
-      {run.error && <p className="notice bad">{run.error}</p>}
-      <p className="asked">{run.message}</p>
-      {Object.entries(run.variables).length > 0 && (
-        <p className="quiet">{Object.entries(run.variables).map(([key, value]) => `${key}: ${value}`).join(", ")}</p>
-      )}
       <div ref={look} className="look">
+        <div className="first">
+          <Approvals runId={id} approvals={approvals} />
+          {run.error && <p className="notice bad">{run.error}</p>}
+          <p className="asked">{run.message}</p>
+          {Object.entries(run.variables).length > 0 && (
+            <p className="quiet">{Object.entries(run.variables).map(([key, value]) => `${key}: ${value}`).join(", ")}</p>
+          )}
+        </div>
         {steps.length > 1 && (
           <Graph
-            steps={steps} shown={shown} selected={step?.id} onSelect={pick}
-            selectedLine={line?.open ? line.ends : null} onSelectLine={openLine} fill={fill}
+            steps={steps} shown={shown} selected={step?.id} chosenStep={picked ?? undefined} onSelect={choose}
+            selectedLine={line?.open ? line.ends : null} onSelectLine={(from, to) => { openLine(from, to); fill.bring(); }} fill={fill}
           />
         )}
         <div className="beside">
@@ -119,7 +126,7 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
             <section aria-label="Answer" className="answer"><h3>Answer</h3><Markdown text={run.answer} original /></section>
           )}
           <Timeline
-            steps={steps} run={run} times={times} approvals={approvals} shown={shown} now={now} selected={step?.id} onSelect={pick}
+            steps={steps} run={run} times={times} approvals={approvals} shown={shown} now={now} selected={step?.id} onSelect={choose}
           />
           <div className="steps">
             <ol aria-label="Steps">

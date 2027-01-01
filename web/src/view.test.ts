@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fit, inView, move, reach, zoomBy, type View } from "./view";
+import { bringIn, fit, inView, move, reach, zoomBy, type View } from "./view";
 
 const FRAME = { width: 800, height: 400 };
 const SMALL = { width: 400, height: 100 };
@@ -41,4 +41,13 @@ describe("looking at a diagram", () => {
     expect(right * 0.6).toBeCloseTo(1206);
     expect((bottom - top) * 0.6).toBeCloseTo(400);
   });
+});
+
+it("moves only as far as a step needs to be seen", () => {
+  const view = { x: 6, y: 50, zoom: 1 };
+  const step = (x: number) => ({ x, y: 0, width: 200, height: 76 });
+  expect(bringIn(view, step(300), WIDE, FRAME)).toEqual(view); // It is in view already
+  const later = bringIn(view, step(1000), WIDE, FRAME);
+  expect(later.x + 1200).toBe(FRAME.width - 6);
+  expect(bringIn(later, step(300), WIDE, FRAME).x + 300).toBe(6);
 });

@@ -23,7 +23,8 @@ function limits(size: number, frame: number, zoom: number, where: "start" | "mid
 
 const between = (value: number, [least, most]: [number, number]) => Math.min(most, Math.max(least, value));
 
-const inside = ({ x, y, zoom }: View, size: Size, frame: Size): View => ({
+/** As near to where it was as the frame allows. */
+export const inside = ({ x, y, zoom }: View, size: Size, frame: Size): View => ({
   x: between(x, limits(size.width, frame.width, zoom, "start")), y: between(y, limits(size.height, frame.height, zoom, "middle")), zoom,
 });
 
@@ -35,6 +36,17 @@ export function fit(size: Size, frame: Size, least: number): View {
 
 export const move = ({ x, y, zoom }: View, right: number, down: number, size: Size, frame: Size) =>
   inside({ x: x + right, y: y + down, zoom }, size, frame);
+
+/** Move as little as is needed to see all of one step. */
+export function bringIn(view: View, step: { x: number; y: number } & Size, size: Size, frame: Size): View {
+  const into = (at: number, start: number, length: number, room: number) => {
+    const [from, to] = [at + start * view.zoom, at + (start + length) * view.zoom];
+    return from < EDGE ? at + EDGE - from : to > room - EDGE ? at - Math.min(to - room + EDGE, from - EDGE) : at;
+  };
+  return inside({
+    x: into(view.x, step.x, step.width, frame.width), y: into(view.y, step.y, step.height, frame.height), zoom: view.zoom,
+  }, size, frame);
+}
 
 /** Zoom around the middle of the frame. */
 export function zoomBy(view: View, times: number, size: Size, frame: Size): View {

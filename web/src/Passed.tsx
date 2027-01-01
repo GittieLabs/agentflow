@@ -51,6 +51,12 @@ function What({ from, to, run, rounds }: Omit<Props, "onClose">) {
     );
   }
   const named = carries.filter((name) => name !== OUTPUT);
+  // A name can be mistyped, so this doesn't say that they were passed
+  const repeats = following!.repeats;
+  const said = !target ? `, but ${running ? "hasn't started" : "didn't run"}.`
+    : target.input || rounds.some(({ input }) => input) ? `. Runs don't keep named results, so this is what ${to} received:`
+      : target.status === "running" ? `. ${repeats ? "None of them has finished yet." : "It hasn't finished yet."}`
+        : `, but received nothing. ${from} may not have a result with that name${repeats ? ", or its list was empty" : ""}.`;
   return (
     <>
       {carries.includes(OUTPUT) && (
@@ -64,8 +70,7 @@ function What({ from, to, run, rounds }: Omit<Props, "onClose">) {
       {named.length > 0 && (
         <>
           <p>
-            {from} {verb} its {named.length > 1 ? "results" : "result"} {named.join(", ")} to {to}{ending}
-            {target && ` Runs don't keep named results, so this is what ${to} received:`}
+            {to} takes the {named.length > 1 ? "results" : "result"} {named.join(", ")} from {from}{said}
           </p>
           {target?.input && <Text title="Input" text={target.input} open />}
           {rounds.some(({ input }) => input) && (

@@ -121,11 +121,17 @@ async def test_a_failure_is_reported_before_other_steps_end(mode):
 
 @pytest.mark.parametrize("mode", ["sync", "parallel", "async"])
 @pytest.mark.parametrize("on_error", ["continue", "abort"])
-async def test_a_failure_is_reported_once(mode, on_error):
+@pytest.mark.parametrize("repeated", [False, True])
+async def test_a_failure_is_reported_once(mode, on_error, repeated):
+    async def items(message, prior):
+        return NodeOutput(node_id="list", agent_id="", text="", artifacts={"items": ["a"]})
+
     seen = Recorder(ERROR)
     nodes = [{"id": "bad", "handler": "broken", "mode": mode, "on_error": on_error}]
+    if repeated:
+        nodes = [{"id": "list", "handler": "items", "next": ["bad"]}, {**nodes[0], "foreach": "list.artifacts.items"}]
     try:
-        await executor(nodes, {"broken": broken}, seen.bus).run("hi")
+        await executor(nodes, {"broken": broken, "items": items}, seen.bus).run("hi")
     except WorkflowNodeError:
         assert on_error == "abort"
     assert seen.events == [(ERROR, {"node": "bad", "error": "no luck"})]

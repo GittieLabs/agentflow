@@ -24,6 +24,7 @@ See [Reading a workflow](guides/browser.md#reading-a-workflow).
 
 - New steps added in the browser run as soon as they're ready. Steps that you already have don't change.
 - When steps run together and one fails, its `error` event is now sent at once, not after the others have finished.
+  For a repeated step with `onError: abort`, it has the original error's message, as for other steps.
 - The hints beside tick boxes and choices are read out by screen readers.
 
 ### Fixed
