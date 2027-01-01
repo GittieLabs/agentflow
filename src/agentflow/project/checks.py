@@ -21,7 +21,7 @@ from agentflow.project.config_files import ConfigFiles
 from agentflow.project.models import choose_model, key_problem, package_problem
 from agentflow.project.problems import Problem, closest, listed, suggest
 from agentflow.project.python_files import SETUP_FILE, PythonFiles
-from agentflow.project.runs import RunKind
+from agentflow.project.runs import RunKind, secret_values
 from agentflow.project.settings import (
     SETTINGS_FILE,
     ProjectSettings,
@@ -31,6 +31,7 @@ from agentflow.project.settings import (
 from agentflow.results import REPEATED, Result, Results
 from agentflow.router.rules import RuleConditionError, RuleEvaluator
 from agentflow.tools.decorators import results_of
+from agentflow.tools.web_service import WebTool, key_problems, read_tool, readable_name
 from agentflow.workflow.dag import WorkflowDAG
 from agentflow.workflow.node import is_plain_text
 
@@ -73,7 +74,8 @@ def inspect_project(
     checker.for_everything = [*settings_problems, *python.problems]
     checker.problems = list(checker.for_everything)
     checker.setup_not_run = python.setup is not None and extra_tools is None
-    checker.tools |= set(extra_tools or ())
+    checker.from_setup = set(extra_tools or ()) - set(python.tools)
+    checker.tools |= checker.from_setup
     checker.handlers |= set(extra_handlers or ())
     if isinstance(extra_handlers, Mapping):
         checker.handler_results |= {name: results_of(fn) for name, fn in extra_handlers.items()}
@@ -93,7 +95,7 @@ class UsedFile:
     """A config file that an agent or workflow uses."""
 
     file: str
-    kind: Literal["workflow", "agent", "text"]
+    kind: Literal["workflow", "agent", "text", "tool"]
     name: str
     maybe: bool = False  # Whether it is only used on a condition
 
@@ -121,6 +123,12 @@ class ProjectChecker:
         self.paths: dict[str, Path] = {}  # By the name that problems use for a file
         self.workflow_files: dict[str, list[str]] = {}
         self.tools = set(python.tools)
+        self.python_tools = python.tool_files
+        self.from_setup: set[str] = set()  # Tools added by project.py
+        self.tool_files: dict[str, list[str]] = {}
+        self.web_tools: dict[str, tuple[str, WebTool]] = {}  # Those that can be used, by name
+        self.tools_by_file: dict[str, WebTool | None] = {}  # None if it has a mistake
+        self.labels: dict[str, str] = {}  # By file, also if it has a mistake
         self.handlers = set(python.handlers)
         self.handler_results: dict[str, Results | None] = {
             name: info.returns for name, info in python.handlers.items()
@@ -143,6 +151,7 @@ class ProjectChecker:
             self.for_everything.append(self.problems[-1])
             return
         self.read_context()
+        self.read_tools(env, running)
         self.read_agents()
         repeated = self.check_workflows()
         for file, config, prompt in self.agents.values():
@@ -244,6 +253,50 @@ class ProjectChecker:
 
     def context_path(self, name: str) -> Path:
         return self.root / name if "/" in name else self.root / "agents" / name
+
+    def read_tools(self, env: Mapping[str, str], running: bool) -> None:
+        """Read the web service tools."""
+        secrets = secret_values(env)
+        for path in self.files.matching("tools", "*.tool.md"):
+            file = self.show(path)
+            found = self.read(path)
+            meta, about = found or ({}, "")
+            name, label = name_of(path, meta), meta.get("label")
+            self.labels[file] = label if label and isinstance(label, str) else readable_name(name)
+            self.tools_by_file[file] = None
+            self.check_tool_name(name, file)
+            self.tool_files.setdefault(name, []).append(file)
+            if found is None:
+                continue
+            if any(secret in self.files.text(path) for secret in secrets):
+                self.error("This file has the value of a key in it.", file, None,
+                           "Remove it, and put its variable's name under keys.")
+            try:
+                tool = read_tool(name, meta, about)
+            except ValidationError as exc:
+                for detail in exc.errors():
+                    self.error(value_problem(detail)[0], file,
+                               ".".join(map(str, detail["loc"])) or None, value_problem(detail)[1])
+                continue
+            self.tools_by_file[file] = tool
+            for setting, message, fix in key_problems(tool, env):
+                (self.error if running else self.warn)(message, file, setting, fix)
+            if name not in self.tools:
+                self.tools.add(name)
+                self.web_tools[name] = (file, tool)
+
+    def check_tool_name(self, name: str, file: str) -> None:
+        """One name must never mean two tools, also where capitals make no difference."""
+        known = {**{each: SETUP_FILE for each in self.from_setup}, **self.python_tools,
+                 **{each: files[0] for each, files in self.tool_files.items()}}
+        if name in known:
+            self.error(f"The tool '{name}' is also defined in {known[name]}.", file, "name",
+                       "Rename one of them.")
+            return
+        for other, where in known.items():
+            if other.lower() == name.lower():
+                self.error(f"This has the same name as '{other}' in {where}, apart from capitals.",
+                           file, "name", "Rename one of them.")
 
     def read_agents(self) -> None:
         for path in self.files.matching("agents", "*.prompt.md"):
@@ -461,7 +514,10 @@ class ProjectChecker:
 
     def check_tools(self, file: str, config: AgentConfig) -> None:
         for name in config.tools:
-            if name not in self.tools:
+            if name in self.tool_files and name not in self.tools:
+                self.error(f"The tool '{name}' has a mistake in {self.tool_files[name][0]}.", file,
+                           "tools", "Correct it there.")
+            elif name not in self.tools:
                 self.missing_code("tool", name, self.tools, file, "tools")
         for name in config.require_approval:
             if name in config.tools:
@@ -610,6 +666,12 @@ class ProjectChecker:
         used += [
             UsedFile(file, "agent", agent)
             for agent in agents for file in self.agent_files.get(agent, ())
+        ]
+        tools = [name for agent in agents if agent in self.agents
+                 for name in self.agents[agent][1].tools]
+        used += [
+            UsedFile(file, "tool", tool)
+            for tool in dict.fromkeys(tools) for file in self.tool_files.get(tool, ())
         ]
         texts: dict[str, bool] = {}
         for agent in agents:

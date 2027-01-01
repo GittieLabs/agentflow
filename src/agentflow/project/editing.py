@@ -39,6 +39,7 @@ from agentflow.project.settings_text import (
     read_settings,
 )
 from agentflow.project.steps import SETTINGS, StepProblem, apply_steps, steps_of
+from agentflow.project.tools import ToolKind, tools_of
 from agentflow.results import Results, read_results, rows_of, setting_of
 from agentflow.workflow.node import is_plain_text
 
@@ -133,7 +134,8 @@ class ToolChoice:
     name: str
     label: str
     description: str
-    always_asks: bool  # Its code says it needs approval
+    always_asks: bool  # Its code, or its file, says it needs approval
+    kind: ToolKind = "python"
 
 
 @dataclass(frozen=True)
@@ -324,8 +326,12 @@ class Editor:
             providers=providers,
             models={name: sorted(known) for name, known in models.items()},
             tools=[
-                ToolChoice(name, label, about, name in self._project._needs_approval)
-                for name, (label, about) in sorted(self._project._tools().items())
+                ToolChoice(tool.name, tool.label, tool.description, tool.asks, tool.kind)
+                for tool in sorted(
+                    {tool.name: tool for tool in reversed(tools_of(
+                        self._project._python, self._project._registry, found))}.values(),
+                    key=lambda tool: tool.name,
+                )
             ],
             texts=self.texts_in(found),
             defaults={**defaults, "provider": settings.provider, "model": settings.model},

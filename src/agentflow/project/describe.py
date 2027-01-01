@@ -9,6 +9,7 @@ from agentflow.project.checks import ALWAYS_FILLED_IN, LOOP_NAMES, ProjectChecke
 from agentflow.project.details import Source, received, source_of
 from agentflow.project.git import GitFile, ToCommit
 from agentflow.project.problems import Problem
+from agentflow.project.tools import ToolTarget
 
 if TYPE_CHECKING:
     from agentflow.project.editing import TextTarget
@@ -44,6 +45,7 @@ class ProjectDescription:
     tool_labels: dict[str, str] = field(default_factory=dict)
     restart_needed: list[str] = field(default_factory=list)  # Changed files that are read once
     texts: list[TextTarget] = field(default_factory=list)
+    tools: list[ToolTarget] = field(default_factory=list)
     deleted: list[Version] = field(default_factory=list)  # The last of each, newest first
     editing: str | None = None  # Why nothing can be changed here
     to_commit: ToCommit | None = None  # None without Git

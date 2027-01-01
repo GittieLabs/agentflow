@@ -112,9 +112,11 @@ async def describe(request: Request) -> Response:
 async def show_config(request: Request) -> Response:
     project: Project = request.app.state.project
     kind, name = request.path_params["kind"], request.path_params["name"]
-    if kind not in ("agent", "workflow"):
+    if kind not in ("agent", "workflow", "tool"):
         raise HTTPException(404)
     try:
+        if kind == "tool":
+            return JSONResponse(asdict(await in_thread(project.tool_page, name)))
         return JSONResponse(asdict(await in_thread(project.details, kind, name)))
     except KeyError as exc:
         raise HTTPException(404) from exc

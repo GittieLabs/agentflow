@@ -252,7 +252,7 @@ async def test_requests_are_asked_one_at_a_time(monkeypatch, capsys):
 
     monkeypatch.setattr(cli, "_can_ask", lambda: True)
     monkeypatch.setattr(cli, "_read_answer", slowly)
-    ask = cli.approver(lambda name: name)
+    ask = cli.approver()
     request = ToolApprovalRequest(ToolCall("c", "send", {}), "a")
     assert await asyncio.gather(ask(request), ask(request))
     assert asking == ["start", "end", "start", "end"]
