@@ -60,7 +60,7 @@ function StepBox({ data: { step, shown, selected, onSelect } }: NodeProps<StepNo
   const content = (
     <>
       <span className="step-name">{step.id}</span>
-      <span className="step-words">{shown?.words ?? (step.repeats ? "Repeats" : step.agent ?? step.handler)}</span>
+      <span className="step-words">{shown?.words ?? (step.repeats ? "Repeats" : step.agent ?? step.handler ?? "Nothing chosen")}</span>
     </>
   );
   return (

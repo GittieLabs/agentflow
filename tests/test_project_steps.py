@@ -232,9 +232,9 @@ def test_names_that_are_there_already_are_allowed():
 
 
 def test_steps_that_are_not_there_any_more():
-    for changes in ({"changed": {"gone": {"next": []}}}, {"removed": ["gone"]}):
-        assert mistakes(**changes) == [
-            ("gone", "", "The step 'gone' isn't in this workflow any more.")]
+    assert mistakes(changed={"gone": {"next": []}}) == [
+        ("gone", "", "The step 'gone' isn't in this workflow any more.")]
+    assert apply(removed=["gone"]) == list(enumerate(NODES))
 
 
 def test_changes_go_onto_a_newer_file():

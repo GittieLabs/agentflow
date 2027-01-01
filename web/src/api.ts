@@ -144,7 +144,29 @@ export interface Draft {
   variables: Record<string, string>;
 }
 
-export type EditKind = "agent" | "text";
+export type EditKind = "agent" | "text" | "workflow";
+
+/** One step of a workflow, as its form shows it. */
+export interface StepValues {
+  id: string;
+  agent: string | null;
+  handler: string | null;
+  inputs: Source[];
+  repeats: Source | null;
+  next: string[];
+  parallel: boolean;
+  stops_run: boolean;
+  /** Settings that have no field. */
+  others: Values;
+}
+
+/** Changes to a workflow's steps. Those in the file are known by the names they have there. */
+export interface StepChanges {
+  changed?: Record<string, Partial<StepValues>>;
+  /** In order, each with the step before it, by its new name. */
+  added?: (Partial<StepValues> & { id: string; after: string | null })[];
+  removed?: string[];
+}
 
 /** Text that agents can share. */
 export interface TextTarget {
@@ -175,7 +197,7 @@ export interface Edit {
 }
 
 export interface Use {
-  kind: "workflow" | EditKind;
+  kind: EditKind;
   name: string;
   file: string;
 }
@@ -202,6 +224,9 @@ export interface Choices {
   tools: { name: string; label: string; description: string; always_asks: boolean }[];
   texts: TextTarget[];
   defaults: Values;
+  agents: string[];
+  /** Python functions, with the names of the lists they have made in past runs. */
+  handlers: { name: string; label: string; description: string; lists: string[] }[];
 }
 
 export interface Preview {
@@ -209,7 +234,7 @@ export interface Preview {
   files: { file: string; was: string | null; lines: ["same" | "added" | "removed" | "gap", string][] }[];
   problems: Problem[];
   blocked: boolean;
-  /** Agents that the edit can be tried with. */
+  /** What the edit can be tried with: agents, or the workflow. */
   tries: { name: string; variables: string[] }[];
 }
 

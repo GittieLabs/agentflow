@@ -1,0 +1,235 @@
+/** The form for one step of a workflow. */
+import { useState, type ReactNode } from "react";
+import type { Choices, Problem, StepValues } from "./api";
+import { OtherSettings } from "./AgentFields";
+import { Notes } from "./Field";
+import { addressOf } from "./Manage";
+import { Receives, Repeats } from "./Sources";
+import { canFollow, handlersAfter, renameStep, setNext, updateStep, usersOf, type EditedStep } from "./steps";
+
+export interface StepProps {
+  step: EditedStep;
+  steps: EditedStep[];
+  choices: Choices;
+  /** Only this step's. */
+  problems: Problem[];
+  locked: Record<string, string>;
+  onChange: (steps: EditedStep[]) => void;
+}
+
+interface Props extends StepProps {
+  onRenamed: (name: string) => void;
+  onAddAfter: (how?: "branch") => void;
+  onDelete: () => void;
+}
+
+const SETTINGS = ["id", "agent", "handler", "inputs", "foreach", "next", "mode", "on_error", "onError"];
+const NAME = /^[\p{L}\p{N}][\p{L}\p{M}\p{N}_-]{0,59}$/u;
+
+/** The problems with some of a step's settings, or with what is inside them. */
+export const problemsWith = (step: StepValues, problems: Problem[], ...settings: string[]) =>
+  problems.filter(({ setting }) => settings.some((name) => `${setting}.`.startsWith(`nodes.${step.id}.${name}.`)));
+
+const inWords = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+
+export function StepForm(props: Props) {
+  const { step, steps, choices, problems, locked, onChange, onAddAfter } = props;
+  const lockedField = (field: string) => locked[`steps.${step.was}.${field}`];
+  const set = (values: Partial<StepValues>) => onChange(updateStep(steps, step.id, values));
+  const known = new Set(SETTINGS.flatMap((name) => problemsWith(step, problems, name)));
+  const possible = canFollow(steps, step.id);
+  const follow = steps.map(({ id }) => id).filter((id) => possible.includes(id) || step.next.includes(id));
+  const missing = step.next.filter((id) => !follow.includes(id));
+  return (
+    <section className="detail step-form" aria-labelledby="step-heading">
+      <h4 id="step-heading" tabIndex={-1}>{step.id}</h4>
+      <Notes id="notes-step" problems={problems.filter((problem) => !known.has(problem))} />
+      <NameField {...props} />
+      <Does step={step} choices={choices} problems={problemsWith(step, problems, "agent", "handler")} locked={lockedField("agent") ?? lockedField("handler")} set={set} />
+      <Repeats {...props} lockedBy={lockedField("repeats")} />
+      <Receives {...props} lockedBy={lockedField("inputs")} />
+      <Group legend="Then" id="next" problems={problemsWith(step, problems, "next")} locked={lockedField("next")}>
+        {!follow.length && !missing.length && <p>Nothing. This is the last step.</p>}
+        {[...follow, ...missing].map((id) => (
+          <Check
+            key={id} label={follow.includes(id) ? id : `${id}, which doesn't exist`} checked={step.next.includes(id)}
+            disabled={!!lockedField("next")}
+            onChange={() => onChange(setNext(steps, step.id, step.next.includes(id)
+              ? step.next.filter((each) => each !== id) : [...step.next, id]))}
+          />
+        ))}
+        <button type="button" onClick={() => onAddAfter(step.next.length ? "branch" : undefined)}>
+          {step.next.length ? "Add another step to follow this" : "Add a step to follow this"}
+        </button>
+      </Group>
+      <Group legend="If it fails" id="fails" problems={problemsWith(step, problems, "on_error", "onError")}>
+        <Radio name="fails" label="Stop the run" checked={step.stops_run} onChange={() => set({ stops_run: true })} />
+        <Radio
+          name="fails" label="Carry on" hint="Later steps receive the error message as its output."
+          checked={!step.stops_run} onChange={() => set({ stops_run: false })}
+        />
+      </Group>
+      <Group id="mode" problems={problemsWith(step, problems, "mode")}>
+        <Check
+          label="Run at the same time as other steps" hint="Only those that are ready at the same moment."
+          checked={step.parallel} onChange={() => set({ parallel: !step.parallel })}
+        />
+      </Group>
+      <OtherSettings values={step.others} />
+      <Delete {...props} />
+    </section>
+  );
+}
+
+function NameField({ step, steps, problems, onChange, onRenamed }: Props) {
+  const [typed, setTyped] = useState<string | null>(null); // Only while it can't be used
+  const [before, setBefore] = useState(step.id); // What it was called when typing began
+  const handlers = handlersAfter(steps, step.id);
+  const why = (name: string) => (
+    !name ? "Give this step a name."
+      : !NAME.test(name) ? "Use up to 60 letters, numbers, “-” and “_”, starting with a letter or number. Spaces aren't allowed."
+        : steps.some(({ id }) => id === name && id !== step.id) ? "Another step has this name." : ""
+  );
+  const rename = (to: string) => {
+    if (to === step.id) return;
+    onChange(renameStep(steps, step.id, to));
+    onRenamed(to);
+  };
+  const wrong = typed === null ? "" : why(typed);
+  const mistakes = wrong
+    ? [{ severity: "error" as const, message: wrong, fix: `It is still called ${step.id}.` }] : problemsWith(step, problems, "id");
+  return (
+    <div className="field">
+      <label htmlFor="step-id">Step name</label>
+      <input
+        id="step-id" autoComplete="off" aria-describedby="notes-step-id" aria-invalid={mistakes.length > 0 || undefined}
+        value={typed ?? step.id} onFocus={() => setBefore(step.id)}
+        onChange={({ target }) => {
+          // Half a name could be another step's, so nothing is renamed to one that can't be used
+          const unusable = why(target.value) !== "";
+          setTyped(unusable ? target.value : null);
+          rename(unusable ? before : target.value);
+        }}
+      />
+      <Notes
+        id="notes-step-id" problems={mistakes}
+        hint={handlers.length > 0 && `${inWords(handlers)} ${handlers.length > 1 ? "run Python functions" : "runs a Python function"} later, which may look this step up by name. Ask a developer before renaming it.`}
+      />
+    </div>
+  );
+}
+
+interface DoesProps {
+  step: EditedStep;
+  choices: Choices;
+  problems: Problem[];
+  locked?: string;
+  set: (values: Partial<StepValues>) => void;
+}
+
+function Does({ step, choices, problems, locked, set }: DoesProps) {
+  const { agent, handler } = step;
+  const used = choices.handlers.find(({ name }) => name === handler);
+  const value = agent !== null ? `agent ${agent}` : handler !== null ? `handler ${handler}` : "";
+  const isKnown = agent !== null ? choices.agents.includes(agent) : handler === null || used !== undefined;
+  return (
+    <div className="field">
+      <label htmlFor="step-does">What it does</label>
+      <select
+        id="step-does" value={value} disabled={!!locked} aria-describedby="notes-step-does"
+        aria-invalid={problems.some(({ severity }) => severity === "error") || undefined}
+        onChange={({ target }) => {
+          const [kind, ...name] = target.value.split(" ");
+          const chosen = name.join(" ");
+          set({ agent: kind === "agent" ? chosen : null, handler: kind === "handler" ? chosen : null });
+        }}
+      >
+        {!value && <option value="">Choose an agent or a Python function</option>}
+        {!isKnown && <option value={value}>{agent ?? handler}</option>}
+        <optgroup label="Agents">
+          {choices.agents.map((name) => <option key={name} value={`agent ${name}`}>{name}</option>)}
+        </optgroup>
+        {choices.handlers.length > 0 && (
+          <optgroup label="Python functions">
+            {choices.handlers.map(({ name, label }) => <option key={name} value={`handler ${name}`}>{label}</option>)}
+          </optgroup>
+        )}
+      </select>
+      <Notes
+        id="notes-step-does" locked={locked} problems={problems}
+        hint={agent !== null && isKnown ? <a href={addressOf("agent", agent)}>How {agent} is set up</a>
+          : used?.description ? <span className="lines">{used.description}</span> : undefined}
+      />
+    </div>
+  );
+}
+
+function Delete({ step, steps, onDelete }: Props) {
+  const [asking, setAsking] = useState(false);
+  const users = usersOf(steps, step.id);
+  const handlers = handlersAfter(steps, step.id);
+  if (!asking) {
+    return (
+      <button type="button" className="start-aligned" onClick={() => (users.length || handlers.length ? setAsking(true) : onDelete())}>
+        Delete step
+      </button>
+    );
+  }
+  return (
+    <section className="notice" aria-label={`Delete ${step.id}`}>
+      {users.length > 0 && <p>{inWords(users)} {users.length > 1 ? "use" : "uses"} its output, and will need something else.</p>}
+      {handlers.length > 0 && <p>{inWords(handlers)} {handlers.length > 1 ? "run Python functions" : "runs a Python function"}, which may look this step up by name.</p>}
+      <div className="buttons">
+        <button type="button" className="danger" autoFocus onClick={onDelete}>Delete {step.id}</button>
+        <button type="button" onClick={() => setAsking(false)}>Keep it</button>
+      </div>
+    </section>
+  );
+}
+
+// ── Controls ─────────────────────────────────────────────────────────────────
+
+interface GroupProps {
+  legend?: string;
+  id: string;
+  hint?: ReactNode;
+  locked?: string;
+  problems: Pick<Problem, "severity" | "message" | "fix">[];
+  children: ReactNode;
+}
+
+export function Group({ legend, id, hint, locked, problems, children }: GroupProps) {
+  return (
+    <fieldset aria-describedby={`notes-step-${id}`}>
+      {legend && <legend>{legend}</legend>}
+      {children}
+      <Notes id={`notes-step-${id}`} hint={hint} locked={locked} problems={problems} />
+    </fieldset>
+  );
+}
+
+interface TickProps {
+  label: string;
+  hint?: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: () => void;
+}
+
+export function Check({ label, hint, ...control }: TickProps) {
+  return (
+    <label className="tick">
+      <input type="checkbox" aria-label={label} {...control} />
+      <span>{label}{hint && <span className="quiet">{hint}</span>}</span>
+    </label>
+  );
+}
+
+function Radio({ label, hint, name, ...control }: TickProps & { name: string }) {
+  return (
+    <label className="tick">
+      <input type="radio" name={name} aria-label={label} {...control} />
+      <span>{label}{hint && <span className="quiet">{hint}</span>}</span>
+    </label>
+  );
+}

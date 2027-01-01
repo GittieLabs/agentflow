@@ -14,7 +14,7 @@ export function Sidebar({ project, runs, place }: Props) {
   return (
     <nav aria-label="Project">
       <h1><a href="#/">{project.name}</a></h1>
-      <Targets title="Workflows" page="workflow" targets={project.workflows} place={place} />
+      <Targets title="Workflows" page="workflow" targets={project.workflows} place={place} create={!project.editing && "New workflow"} />
       <Targets title="Agents" page="agent" targets={project.agents} place={place} create={!project.editing && "New agent"} />
       <Targets
         title="Shared text" page="text" targets={project.texts} place={place} create={!project.editing && "New shared text"}

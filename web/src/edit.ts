@@ -4,6 +4,8 @@ import {
   asApiError, call, type ApiError, type Edit, type Editable, type EditKind, type EditStart, type Preview, type Values,
 } from "./api";
 
+import { FIRST_STEP } from "./steps";
+
 const PREFIX = "edit:";
 const CHECK_AFTER = 400; // Milliseconds since the last key press
 
@@ -43,10 +45,14 @@ export interface Editing {
   save: () => Promise<string | null>;
 }
 
+/** What something new starts with. */
+const fresh = (kind: EditKind, start: EditStart): Values =>
+  (kind === "workflow" && start.source === "new" ? { steps: FIRST_STEP } : {});
+
 /** Start or continue an edit. Give the component a key, so that each one starts afresh. */
 export function useEdit(kind: EditKind, start: EditStart, address: string): Editing {
   const [opened, setOpened] = useState<Editable | null>(null);
-  const [kept, setKept] = useState<Kept>(() => readKept(address) ?? { hash: null, changes: {} });
+  const [kept, setKept] = useState<Kept>(() => readKept(address) ?? { hash: null, changes: fresh(kind, start) });
   const [result, setResult] = useState<{ of: string; preview: Preview } | null>(null);
   const [conflict, setConflict] = useState(false);
   const [problem, setProblem] = useState<ApiError | null>(null);
@@ -72,7 +78,7 @@ export function useEdit(kind: EditKind, start: EditStart, address: string): Edit
   useEffect(() => void open(null), [open]);
 
   const { changes, hash } = kept;
-  const dirty = Object.keys(changes).length > 0;
+  const dirty = JSON.stringify(changes) !== JSON.stringify(fresh(first.current.kind, first.current.start));
   useEffect(() => {
     try {
       if (dirty) sessionStorage.setItem(PREFIX + address, JSON.stringify({ hash, changes }));
@@ -116,12 +122,14 @@ export function useEdit(kind: EditKind, start: EditStart, address: string): Edit
 
   const set = (next: Values) => setKept((now) => {
     const merged = { ...now.changes, ...next };
-    const different = Object.entries(merged).filter(([name, value]) => !isSame(value, opened?.values[name]));
+    const different = Object.entries(merged).filter(([name, value]) => (
+      name === "steps" ? value !== null : !isSame(value, opened?.values[name]))); // Steps are already only what changed
     return { ...now, changes: Object.fromEntries(different) };
   });
   const discard = async () => {
-    setKept({ hash: opened?.hash ?? null, changes: {} }); // Even if the file can't be opened any more
-    await open({});
+    const nothing = fresh(first.current.kind, first.current.start);
+    setKept({ hash: opened?.hash ?? null, changes: nothing }); // Even if the file can't be opened any more
+    await open(nothing);
   };
   const save = async () => {
     if (saving.current) return null; // Pressed twice

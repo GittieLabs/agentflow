@@ -136,7 +136,7 @@ def apply_steps(
     steps = steps_of(nodes)
     changed, added, removed = _read(changes)
     here = {step.id for step in steps}
-    if gone := [name for name in (*changed, *removed) if name not in here]:
+    if gone := [name for name in changed if name not in here]:  # Removing one twice is fine
         raise StepProblem([
             (name, "", f"The step '{name}' isn't in this workflow any more.") for name in gone
         ])

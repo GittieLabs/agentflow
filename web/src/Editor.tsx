@@ -6,6 +6,7 @@ import { useEdit, type Editing } from "./edit";
 import { mistakesIn, TextField } from "./Field";
 import { Versions } from "./Manage";
 import { Review } from "./Review";
+import { WorkflowFields } from "./WorkflowFields";
 
 interface Props {
   project: Project;
@@ -15,21 +16,22 @@ interface Props {
   onStarted: (id: string) => void;
 }
 
-const WORDS = { agent: "agent", text: "shared text" };
+const WORDS = { agent: "agent", text: "shared text", workflow: "workflow" };
 const FIELDS = {
   agent: ["name", "description", "body", "provider", "model", "tools", "require_approval", "context_files",
     "max_tokens", "max_tool_rounds", "max_total_tokens", "max_seconds"],
   text: ["name", "body"],
+  workflow: ["name", "description", "steps", "nodes"],
 };
 
-/** A form for an agent or shared text. */
+/** A form for an agent, shared text or a workflow. */
 export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
   const editing = useEdit(kind, start, location.hash);
   const [choices, setChoices] = useState<Choices | null>(null);
   const [failed, setFailed] = useState("");
   const { opened, problem, conflict, preview } = editing;
   useEffect(() => {
-    if (kind === "agent") {
+    if (kind !== "text") {
       call<Choices>("/api/edit/choices").then(setChoices, (error) => setFailed(asApiError(error).message));
     }
   }, [kind]);
@@ -38,7 +40,7 @@ export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
   const title = start.source === "new" ? `New ${WORDS[kind]}`
     : start.source === "copy" ? `Copy of ${called(start.name)}`
       : start.source === "file" ? `Edit ${called(start.name)}` : `Restore ${opened?.values.name ?? ""}`;
-  if (!opened || (kind === "agent" && !choices)) {
+  if (!opened || (kind !== "text" && !choices)) {
     const wrong = problem?.message || failed;
     return <section><h2>{title}</h2><p role={wrong ? "alert" : undefined}>{wrong || "Loading…"}</p></section>;
   }
@@ -81,7 +83,9 @@ export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
         </div>
       )}
       <form onSubmit={(event) => event.preventDefault()}>
-        {kind === "agent" ? <AgentFields editing={editing} choices={choices!} /> : <TextFields editing={editing} />}
+        {kind === "agent" && <AgentFields editing={editing} choices={choices!} />}
+        {kind === "text" && <TextFields editing={editing} />}
+        {kind === "workflow" && <WorkflowFields editing={editing} choices={choices!} />}
       </form>
       {problem && <div className="notice bad" role="alert"><p>{problem.message}</p><ProblemList problems={problem.problems} /></div>}
       <ProblemList problems={elsewhere(editing)} />

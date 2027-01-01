@@ -1,4 +1,4 @@
-/** Copying, deleting and restoring agents and shared text. */
+/** Copying, deleting and restoring agents, shared text and workflows. */
 import { useCallback, useEffect, useState } from "react";
 import { asApiError, call, type Editable, type EditKind, type Project, type Use, type Version } from "./api";
 import { hasUnsaved } from "./edit";
@@ -90,7 +90,7 @@ function Delete({ kind, name, label, onDeleted }: { kind: EditKind; name: string
   );
 }
 
-function UsedBy({ uses }: { uses: Use[] }) {
+export function UsedBy({ uses }: { uses: Pick<Use, "kind" | "name">[] }) {
   return (
     <ul aria-label="Used by">
       {uses.map(({ kind, name }) => <li key={`${kind}/${name}`}><a href={addressOf(kind, name)}>{name}</a></li>)}

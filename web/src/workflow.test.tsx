@@ -1,0 +1,241 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, test } from "vitest";
+import type { Problem, StepValues } from "./api";
+import { App } from "./App";
+import { output } from "./steps";
+import { serve } from "./testing";
+
+const PROJECT = {
+  name: "Helper", problems: [], tool_labels: {}, restart_needed: [], editing: null, texts: [], deleted: [],
+  agents: [{ name: "writer", description: "", variables: [], graph: [], problems: [] }],
+  workflows: [{ name: "report", description: "", variables: [], graph: [], problems: [] }],
+};
+const RUN = { name: "message", value: "", step: "__initial__", artifact: null };
+const step = (id: string, next: string[], from: string | null, more: Partial<StepValues> = {}): StepValues => ({
+  id, agent: "writer", handler: null, inputs: [from ? output(from) : RUN], repeats: null, next, parallel: false,
+  stops_run: false, others: {}, ...more,
+});
+const STEPS = [
+  step("draft", ["cut"], null), step("cut", ["save"], "draft", { agent: null, handler: "split" }),
+  step("save", [], "cut", { stops_run: true, others: { house_rule: 1 } }),
+];
+const FILE = "context/workflows/report.workflow.md";
+const OPENED = {
+  kind: "workflow", name: "report", file: FILE, hash: "h1", others: { trigger: "api" }, problems: [] as Problem[],
+  values: { name: "report", description: "", steps: STEPS, body: "For developers" }, locked: {}, unreadable: null, used_by: [],
+};
+const CHOICES = {
+  providers: [], models: {}, texts: [], tools: [], defaults: {}, agents: ["checker", "writer"],
+  handlers: [{ name: "split", label: "Split into parts", description: "Cuts at commas", lists: ["items"] }],
+};
+const PREVIEW = {
+  name: "report", problems: [] as Problem[], blocked: false, tries: [{ name: "report", variables: [] as string[] }],
+  files: [{ file: FILE, was: null, lines: [["added", "new"]] }],
+};
+type Answers = Parameters<typeof serve>[0];
+const open = (answers: Answers = {}, address = "#/edit/workflow/report") => {
+  history.replaceState(null, "", `/${address}`);
+  const made = serve({
+    "GET /api/session": { status: 204 }, "GET /api/project": { body: PROJECT }, "GET /api/runs": { body: { runs: [] } },
+    "GET /api/edit/choices": { body: CHOICES }, "POST /api/edit/open": { body: OPENED },
+    "POST /api/edit/preview": { body: PREVIEW }, ...answers,
+  });
+  render(<App />);
+  return made;
+};
+const withSteps = (steps: StepValues[], more = {}): Answers =>
+  ({ "POST /api/edit/open": { body: { ...OPENED, values: { ...OPENED.values, steps }, ...more } } });
+const problem = (setting: string, message: string): Problem => ({ severity: "error", message, file: FILE, setting, fix: null });
+const last = (made: ReturnType<typeof serve>) =>
+  (made.filter((request) => request[1] === "/api/edit/preview").at(-1)?.[2] as any)?.changes;
+const field = (name: string | RegExp) => screen.findByLabelText<HTMLInputElement>(name);
+const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>("button", { name });
+const type = (element: HTMLElement, value: string) => {
+  element.focus();
+  fireEvent.change(element, { target: { value } });
+};
+const list = async () => within(await screen.findByRole("list", { name: "Steps" }));
+const pick = async (name: string) =>
+  userEvent.click((await list()).getByRole("button", { name: new RegExp(`^${name} `) }));
+const form = (name: string) => within(screen.getByRole("region", { name }));
+const choose = async (label: string, words: string) => userEvent.selectOptions(await field(label), words);
+afterEach(() => sessionStorage.clear());
+
+// ── The steps ────────────────────────────────────────────────────────────────
+
+test("a step is chosen from the list or the diagram", async () => {
+  open();
+  expect((await field("Step name")).value).toBe("draft");
+  await pick("cut");
+  expect(document.activeElement?.textContent).toBe("cut");
+  expect((await field("What it does")).value).toBe("handler split");
+  expect(screen.getByText("Cuts at commas")).toBeTruthy();
+  const diagram = document.querySelector<HTMLElement>(".graph")!;
+  fireEvent.click(within(diagram).getByText("save"));
+  expect((await field("Step name")).value).toBe("save");
+  expect(form("save").getByText("house_rule")).toBeTruthy();
+  expect(screen.getByText("trigger")).toBeTruthy();
+  expect(screen.getByText("For developers")).toBeTruthy();
+});
+
+test("each field sends only its change, and a reload keeps it", async () => {
+  const made = open();
+  await field("Step name");
+  await choose("What it does", "checker");
+  await userEvent.click(await field("Run at the same time as other steps"));
+  await userEvent.click(await field("Stop the run"));
+  await waitFor(() => expect(last(made)).toEqual({
+    steps: { changed: { draft: { agent: "checker", parallel: true, stops_run: true } } } }));
+  expect(JSON.parse(sessionStorage.getItem("edit:#/edit/workflow/report")!).changes).toEqual(last(made));
+  await choose("What it does", "Split into parts");
+  await waitFor(() => expect(last(made).steps.changed.draft).toMatchObject({ agent: null, handler: "split" }));
+  await choose("What it does", "writer");
+  await userEvent.click(await field("Run at the same time as other steps"));
+  await userEvent.click(await field("Carry on"));
+  await waitFor(() => expect(last(made)).toEqual({}));
+});
+
+test("what comes next can't make a loop", async () => {
+  const made = open();
+  await pick("cut");
+  const then = within(screen.getByRole("group", { name: "Then" }));
+  expect(then.getAllByRole("checkbox").map((box) => box.getAttribute("aria-label"))).toEqual(["save"]);
+  await userEvent.click(then.getByLabelText("save"));
+  await waitFor(() => expect(last(made)).toEqual({ steps: { changed: { cut: { next: [] } } } }));
+  expect((await list()).getByText("Needs a new source")).toBeTruthy();
+});
+
+test("adding a step selects it, ready to be named", async () => {
+  const made = open();
+  await userEvent.click((await list()).getByRole("button", { name: "Add a step after draft" }));
+  const name = await field("Step name");
+  expect([name.value, document.activeElement]).toEqual(["step-1", name]);
+  type(name, "check");
+  await choose("What it does", "checker");
+  await waitFor(() => expect(last(made).steps).toEqual({
+    changed: { draft: { next: ["check"] } },
+    added: [{
+      after: "draft", id: "check", agent: "checker", handler: null, inputs: [output("draft")], repeats: null,
+      next: ["cut"], parallel: false, stops_run: true }],
+  }));
+  await userEvent.click(button("Add another step to follow this"));
+  await waitFor(() => expect(last(made).steps.added.map((each: any) => [each.id, each.after, each.next])).toEqual([
+    ["check", "draft", ["cut", "step-1"]], ["step-1", "check", []]]));
+});
+
+test("deleting a step asks when something uses it, and marks what did", async () => {
+  const made = open();
+  await field("Step name");
+  await userEvent.click(button("Delete step"));
+  const asked = screen.getByRole("region", { name: "Delete draft" });
+  expect(asked.textContent).toContain("cut uses its output");
+  expect(asked.textContent).toContain("may look this step up by name");
+  await userEvent.click(within(asked).getByRole("button", { name: "Delete draft" }));
+  expect((await field("Step name")).value).toBe("cut");
+  expect(document.activeElement?.textContent).toContain("cut");
+  expect(screen.getByText(/This used the output of draft, which isn't in this workflow any more/)).toBeTruthy();
+  await waitFor(() => expect(last(made)).toEqual({ steps: { removed: ["draft"] } }));
+  await pick("save"); // Nothing uses it, so there is nothing to ask
+  await userEvent.click(button("Delete step"));
+  await waitFor(() => expect(last(made).steps.removed).toEqual(["draft", "save"]));
+});
+
+test("renaming a step changes what refers to it, but never to a name that can't be used", async () => {
+  const made = open();
+  const name = await field("Step name");
+  expect(screen.getByText(/cut runs a Python function later/)).toBeTruthy();
+  for (const typed of ["c", "cu", "cut"]) type(name, typed);
+  expect(name.value).toBe("cut");
+  expect(screen.getByText("Another step has this name.")).toBeTruthy();
+  await waitFor(() => expect(last(made)).toEqual({}));
+  type(name, "cut 2");
+  expect(screen.getByText(/Spaces aren't allowed/)).toBeTruthy();
+  type(name, "cuts");
+  expect(document.activeElement).toBe(name);
+  await waitFor(() => expect(last(made)).toEqual({
+    steps: { changed: { draft: { id: "cuts" }, cut: { inputs: [output("cuts")] } } } }));
+});
+
+test("mistakes are shown in their step, and marked on the others", async () => {
+  const problems = [
+    problem("nodes.draft.agent", "There is no agent called 'writer'."), problem("nodes.save.inputs.message", "No such step."),
+    problem("nodes.save", "Something is odd."), problem("nodes", "These steps lead back to each other."),
+  ];
+  open({ "POST /api/edit/preview": { body: { ...PREVIEW, problems, blocked: true } } });
+  const does = await field("What it does");
+  await waitFor(() => expect(does.getAttribute("aria-invalid")).toBe("true"));
+  const message = screen.getByText("There is no agent called 'writer'.");
+  expect(does.getAttribute("aria-describedby")).toBe(message.closest("[id]")!.id);
+  expect((await list()).getAllByText("Has a mistake")).toHaveLength(2);
+  expect(screen.getByText("These steps lead back to each other.")).toBeTruthy();
+  expect(screen.queryByRole("list", { name: "Problems" })).toBeNull();
+  await pick("save");
+  expect(form("save").getByText("No such step.")).toBeTruthy();
+  expect(form("save").getByText("Something is odd.")).toBeTruthy();
+});
+
+test("changes go onto a version someone else saved", async () => {
+  let newer = false;
+  const theirs = [step("draft", ["theirs"], null), step("theirs", ["save"], "draft"), step("save", [], "theirs")];
+  const made = open({
+    "POST /api/edit/open": () => ({ body: newer ? { ...OPENED, hash: "h2", values: { ...OPENED.values, steps: theirs } } : OPENED }),
+    "POST /api/edit/preview": ({ hash, changes }) => (
+      newer && hash === "h1" ? { status: 409, body: { message: "changed" } } : { body: { ...PREVIEW, changes } }),
+  });
+  await pick("save");
+  await userEvent.click(await field("Run at the same time as other steps"));
+  await pick("cut");
+  newer = true;
+  await userEvent.click(await field("Run at the same time as other steps"));
+  await userEvent.click(await screen.findByRole("button", { name: "Apply my changes to the new version" }));
+  expect((await screen.findByText(/Someone else removed cut/))).toBeTruthy();
+  await userEvent.click(button("Continue without them"));
+  await waitFor(() => expect(last(made)).toEqual({ steps: { changed: { save: { parallel: true } } } }));
+  expect((await list()).getByText("theirs")).toBeTruthy();
+});
+
+test("a new workflow starts with one step, and nothing is unsaved yet", async () => {
+  const made = open({
+    "POST /api/edit/open": { body: { ...OPENED, name: "", file: null, hash: null, others: {}, values: { steps: [] } } },
+  }, "#/new/workflow");
+  await screen.findByRole("heading", { name: "New workflow" });
+  expect((await field("Step name")).value).toBe("step-1");
+  expect((await field("Comes from") as unknown as HTMLSelectElement).selectedOptions[0]!.text).toBe("The run's message");
+  expect(screen.getByText("No changes yet.")).toBeTruthy();
+  expect(sessionStorage.length).toBe(0);
+  type(await field("Name"), "News");
+  await waitFor(() => expect(last(made)).toMatchObject({ name: "News", steps: { added: [{ id: "step-1", after: null }] } }));
+  await userEvent.click(button("Discard changes"));
+  expect((await field("Step name")).value).toBe("step-1");
+  await waitFor(() => expect(screen.getByText("No changes yet.")).toBeTruthy());
+});
+
+test("steps and fields that can't be edited say why", async () => {
+  open({ ...withSteps(STEPS, { locked: { "steps.draft.inputs": "This contains an API key." } }) });
+  expect((await field("Comes from")).disabled).toBe(true);
+  expect(screen.getByText("This contains an API key.")).toBeTruthy();
+  expect((await field("What it does")).disabled).toBe(false);
+});
+
+test("steps with the same name can't be edited at all", async () => {
+  open(withSteps([], { locked: { steps: "Two steps are called 'a'. Edit this file by hand." } }));
+  expect(await screen.findByText(/Two steps are called/)).toBeTruthy();
+  expect(screen.queryByText("Add the first step")).toBeNull();
+});
+
+test("trying runs the workflow with its changes", async () => {
+  const made = open({
+    "POST /api/edit/preview": { body: { ...PREVIEW, tries: [{ name: "report", variables: ["topic"] }] } },
+    "POST /api/runs": { status: 201, body: { id: "r1" } },
+  });
+  await userEvent.click(await field("Run at the same time as other steps"));
+  await waitFor(() => expect(button("Try it").disabled).toBe(false));
+  await userEvent.click(button("Try it"));
+  type(await field("Message"), "hello");
+  type(await field("topic"), "tea");
+  await userEvent.click(button("Run without saving"));
+  await waitFor(() => expect(made.find(([method, path]) => method === "POST" && path === "/api/runs")?.[2]).toMatchObject({
+    kind: "workflow", target: "report", message: "hello", variables: { topic: "tea" },
+    edit: { kind: "workflow", changes: { steps: { changed: { draft: { parallel: true } } } } } }));
+});
