@@ -70,6 +70,20 @@ nodes:
   - {id: edit, agent: editor, inputs: {message: draft.text}}
 ---
 """,
+    "context/workflows/inserting.workflow.md": """---
+name: Inserting
+nodes:
+  - {id: draft, agent: writer, next: edit}  # Keep this
+  - {id: edit, agent: spare, inputs: {message: draft.text}}
+---
+""",
+    "context/workflows/shared.workflow.md": """---
+name: Shared
+nodes:
+  - {id: draft, agent: writer, next: edit}  # Keep this
+  - {id: edit, agent: spare, inputs: {message: draft.text}}
+---
+""",
     "context/workflows/news.workflow.md": """---
 name: Send the news
 nodes:
