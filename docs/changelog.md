@@ -7,7 +7,8 @@ All notable changes to AgentFlow are documented here.
 See [What an agent gives back](guides/browser.md#what-an-agent-gives-back) and
 [Plan, then write each section](guides/browser.md#plan-then-write-each-section).
 
-The new checks in `examples/live_check.py` haven't been run with a real model from any provider yet.
+Named results have been tried with a real model from Anthropic (`claude-sonnet-5-6`), using `examples/live_check.py`. They haven't been tried
+with one from OpenAI, Gemini or a compatible server yet.
 
 ### Added
 
