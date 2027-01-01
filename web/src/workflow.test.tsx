@@ -26,8 +26,9 @@ const OPENED = {
   values: { name: "report", description: "", steps: STEPS, body: "For developers" }, locked: {}, unreadable: null, used_by: [],
 };
 const CHOICES = {
-  providers: [], models: {}, texts: [], tools: [], defaults: {}, agents: ["checker", "writer"],
-  handlers: [{ name: "split", label: "Split into parts", description: "Cuts at commas", lists: ["items"] }],
+  providers: [], models: {}, texts: [], tools: [], defaults: {}, agents: ["checker", "planner", "writer"],
+  handlers: [{ name: "split", label: "Split into parts", description: "Cuts at commas", lists: ["items"], results: null }],
+  results: { checker: [], writer: [], planner: [{ name: "title", kind: "text" }, { name: "sections", kind: "list" }] },
 };
 const PREVIEW = {
   name: "report", problems: [] as Problem[], blocked: false, tries: [{ name: "report", variables: [] as string[] }],
@@ -511,14 +512,15 @@ test("what a change did is said under the diagram, until the next", async () => 
 const panel = (from: string, to: string) => within(screen.getByRole("region", { name: `From ${from} to ${to}` }));
 
 test("a line can be opened from either of its steps, and changed", async () => {
-  const made = open();
+  const made = open(withSteps([{ ...STEPS[0]!, agent: "planner" }, ...STEPS.slice(1)]));
   await field("Step name");
   await userEvent.click(button("To cut: passes its output"));
   const heading = screen.getByRole("heading", { name: "From draft to cut" });
   expect(document.activeElement).toBe(heading);
   expect(screen.queryByLabelText("Step name")).toBeNull();
   await userEvent.click(panel("draft", "cut").getByLabelText("A named result"));
-  type(panel("draft", "cut").getByLabelText("Name of the result"), "title");
+  expect(within(panel("draft", "cut").getByLabelText("Name of the result")).getAllByRole("option").map(({ textContent }) => textContent))
+    .toEqual(["title (Text)", "sections (List)"]);
   await waitFor(() => expect(last(made).steps.changed.cut.inputs).toMatchObject([{ name: "message", value: "draft.artifacts.title" }]));
   await userEvent.click(panel("draft", "cut").getByLabelText("Nothing. It only sets the order."));
   await waitFor(() => expect(last(made).steps.changed.cut.inputs).toEqual([]));
@@ -530,6 +532,27 @@ test("a line can be opened from either of its steps, and changed", async () => {
   await userEvent.click(button("From cut: passes its output"));
   await userEvent.click(panel("cut", "save").getByLabelText("A named result"));
   expect(panel("cut", "save").getByText("It has made items before.")).toBeTruthy();
+});
+
+test("a line that passes something that doesn't exist says so", async () => {
+  const wrong = { ...output("draft"), value: "draft.artifacts.titel", artifact: "titel" };
+  const planner = { ...STEPS[0]!, agent: "planner" };
+  open(withSteps([planner, { ...STEPS[1]!, inputs: [wrong] }, STEPS[2]!]));
+  await field("Step name");
+  const label = document.querySelector(".line-label")!;
+  expect(label.textContent).toBe("titel, which doesn't exist");
+  expect(label.className).toContain("bad");
+  await userEvent.click(button("To cut: passes titel, which doesn't exist"));
+  await userEvent.selectOptions(panel("draft", "cut").getByLabelText("Name of the result"), "title (Text)");
+  expect(document.querySelector(".line-label")!.textContent).toBe("title");
+  expect(document.querySelector(".line-label")!.className).not.toContain("bad");
+});
+
+test("a line from a step that gives back text has no named results to choose", async () => {
+  open();
+  await field("Step name");
+  await userEvent.click(button("To cut: passes its output"));
+  expect(panel("draft", "cut").queryByLabelText("A named result")).toBeNull();
 });
 
 test("a line can be removed, or given a step", async () => {
@@ -548,11 +571,12 @@ test("a line can be removed, or given a step", async () => {
 
 test("a line that passes several things, or a list, says so", async () => {
   const title = { name: "title", value: "draft.artifacts.title", step: "draft", artifact: "title" };
-  open(withSteps([step("draft", ["cut", "each"], null), step("cut", [], null, { inputs: [output("draft", "draft"), title] }),
-    step("each", [], null, { repeats: { ...title, name: "" }, inputs: [output("__loop__")] })]));
+  const sections = { ...title, name: "", value: "draft.artifacts.sections", artifact: "sections" };
+  open(withSteps([step("draft", ["cut", "each"], null, { agent: "planner" }), step("cut", [], null, { inputs: [output("draft", "draft"), title] }),
+    step("each", [], null, { repeats: sections, inputs: [output("__loop__")] })]));
   await field("Step name");
-  await userEvent.click(button("To each: passes title"));
-  expect(panel("draft", "each").getByText("each repeats for each item in title.")).toBeTruthy();
+  await userEvent.click(button("To each: passes sections"));
+  expect(panel("draft", "each").getByText("each repeats for each item in sections.")).toBeTruthy();
   expect(screen.queryByLabelText("Its output")).toBeNull();
   await userEvent.click(button("Back to draft"));
   await userEvent.click(button("To cut: passes its output, title"));

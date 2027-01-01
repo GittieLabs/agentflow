@@ -11,6 +11,7 @@ import { useFill } from "./fill";
 import { asStep, marks } from "./flow";
 import { Graph, Marks, type Shown } from "./Graph";
 import { LinePanel } from "./LinePanel";
+import { findFlaws } from "./Sources";
 import { canNotReceive, isUsed, StepForm } from "./StepForm";
 import { addStep, applyChanges, changesFrom, connect, disconnect, gone, lostSources, removeStep, whyNot, type Does, type EditedStep, type Place } from "./steps";
 
@@ -121,7 +122,7 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
   const shown: Record<string, Shown> = Object.fromEntries(
     steps.filter(({ id }) => mark(id)).map(({ id }) => [id, { state: "failed", words: mark(id) }]));
 
-  const plain = steps.map(asStep);
+  const plain = steps.map((each) => asStep(each, findFlaws(steps, choices)));
   const locked = editing.opened!.locked.steps;
   const lockedIn = (id: string, setting: string): string | undefined => editing.opened!.locked[`steps.${steps.find((each) => each.id === id)!.was}.${setting}`];
   const fixed = canNotReceive(steps, editing.opened!.locked);

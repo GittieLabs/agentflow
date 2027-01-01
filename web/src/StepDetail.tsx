@@ -2,6 +2,7 @@ import { memo, useState } from "react";
 import type { Project, Step, StepRecord } from "./api";
 import { carried, fartherBack, lines, OUTPUT } from "./flow";
 import { Markdown } from "./Markdown";
+import { Results } from "./Results";
 import { SetupLink } from "./Setup";
 import type { Item, Round, ToolItem } from "./run";
 import { asText, duration } from "./text";
@@ -23,7 +24,7 @@ interface Props {
 
 export function StepDetail({ step, steps, onReceived, returnTo, record, rounds, words, project }: Props) {
   const [shown, setShown] = useState(AT_FIRST);
-  const all = rounds.flatMap((round, index) => rowsOf(round, index, step.repeats ? round.output : record?.output));
+  const all = rounds.flatMap((round, index) => rowsOf(round, index, step.repeats ? round.output : record?.output, !!record?.results?.length));
   const items = all.slice(-shown);
   const before = [...lines(steps).filter(({ to }) => to === step.id).map(({ from }) => from), ...fartherBack(steps, step.id)];
   const tokens = Object.values(record?.tokens ?? {}).reduce((sum, count) => sum + count, 0);
@@ -73,7 +74,8 @@ export function StepDetail({ step, steps, onReceived, returnTo, record, rounds, 
           </ol>
         </div>
       )}
-      {record?.output && <Text title="Output" text={record.output} open />}
+      {!!record?.results?.length && <Results titled results={record.results} />}
+      {record?.output && <Text title="Output" text={record.output} open={!record.results?.length} />}
     </section>
   );
 }
@@ -90,11 +92,16 @@ interface Row {
   text?: { title: string; text: string };
 }
 
+/** How an answer with named results starts. A repeated step's output has them in words. */
+const IN_A_FORM = /^\s*(```\w*\s*)?\{/;
+
 /** What to show for one repetition: its input, what it did, and its output. */
-function rowsOf(round: Round, index: number, output?: string): Row[] {
+function rowsOf(round: Round, index: number, output?: string, hasResults = false): Row[] {
   let items = round.items;
   const last = items.at(-1);
-  if (last?.kind === "said" && output && last.text.trim() === output.trim()) { // Shown as the output
+  // Its answer is shown as the output, or as the results
+  const isForm = hasResults || (round.done && IN_A_FORM.test(last?.kind === "said" ? last.text : ""));
+  if (last?.kind === "said" && output && (isForm || last.text.trim() === output.trim())) {
     items = [...items.slice(0, -1), ...(last.thinking ? [{ ...last, text: "" }] : [])];
   }
   return [

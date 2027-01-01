@@ -99,16 +99,16 @@ const Plus = ({ title, className = "", style, onAdd }: { title: string; classNam
   </button>
 );
 
-type LineEdge = Edge<{ points: Point[]; label: string; at: Point; plus?: Point; pressable: boolean; onAdd?: () => void }, "line">;
+type LineEdge = Edge<{ points: Point[]; label: string; at: Point; flaws?: object; plus?: Point; pressable: boolean; onAdd?: () => void }, "line">;
 
 function LineDrawing({ data, source, target }: EdgeProps<LineEdge>) {
-  const { points, label, at, plus, pressable, onAdd } = data!;
+  const { points, label, at, flaws, plus, pressable, onAdd } = data!;
   return (
     <>
       <BaseEdge path={pathOf(points)} interactionWidth={pressable ? NEAR : 0} />
       {label && (
         <EdgeLabelRenderer>
-          <span className="line-label" title={label} style={{ transform: `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)` }}>
+          <span className={`line-label ${flaws ? "bad" : ""}`} title={label} style={{ transform: `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)` }}>
             {label}
           </span>
         </EdgeLabelRenderer>

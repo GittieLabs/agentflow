@@ -326,6 +326,79 @@ test.each([
   expect(panel.textContent).not.toContain("passed");
 });
 
+// ── Named results ────────────────────────────────────────────────────────────
+
+const gave = (results: object, changes = {}) =>
+  progress("completed", { input: "in", output: "output of cut", results: Object.entries(results).map(([name, value]) => ({ name, value })), ...changes });
+const withCut = (cut: object, more = {}) => ({ steps: { ...DONE, cut, ...more } });
+
+test("a line shows the value that it passed", async () => {
+  const panel = await opened("cut", "last", withCut(gave({ title: "A **fine** title", verdict: "ready" })));
+  expect(panel.textContent).toContain("cut passed title to last.");
+  expect(panel.querySelector("strong")!.textContent).toBe("fine");
+  expect(panel.textContent).not.toMatch(/ready|input of last|Runs don't keep/);
+});
+
+test("a line to a repeated step shows each item", async () => {
+  const panel = await opened("cut", "write", withCut(gave({ items: ["one", "two", "three"] })));
+  expect(panel.textContent).toContain("write repeated for each of 3 items.");
+  expect(within(panel).getAllByRole("listitem").map(({ textContent }) => textContent)).toEqual(["one", "two", "three"]);
+});
+
+test.each([
+  ["cut failed, so it has no title.", progress("failed", { error: "Overloaded", results: [] })],
+  ["cut left out title.", gave({ title: null })],
+  ["cut didn't give back title.", gave({ name: "x" })],
+])("nothing is said to be passed when it wasn't: %s", async (words, cut) => {
+  const panel = await opened("cut", "last", withCut(cut));
+  expect(panel.textContent).toContain(words);
+  expect(panel.textContent).not.toContain("passed");
+});
+
+test.each([[[], "items was empty, so write had nothing to repeat for."], [["one"], "write ran once, for the only item in items."]])(
+  "a short list is said in words: %j", async (items, words) => {
+    const panel = await opened("cut", "write", withCut(gave({ items })));
+    expect(panel.textContent).toContain(words);
+  });
+
+test("a line to a step that hasn't started says so", async () => {
+  const { last: _, ...steps } = DONE;
+  const panel = await opened("cut", "last", { status: "running", finished_at: null, steps: { ...steps, cut: gave({ title: "T" }) } });
+  expect(panel.textContent).toContain("cut passes title to last, which hasn't started.");
+});
+
+test("a step's results are shown by name, and its output is closed", async () => {
+  await watch({ ...ended, graph: PASSING, ...withCut(gave({ title: "T", items: ["one"] })) });
+  await userEvent.click(within(await screen.findByRole("list", { name: "Steps" })).getByRole("button", { name: /^cut / }));
+  const detail = within(screen.getByRole("region", { name: "cut" }));
+  expect(detail.getByRole("heading", { name: "Results" })).toBeTruthy();
+  expect(detail.getByRole("heading", { name: "title" })).toBeTruthy();
+  expect(detail.getByText("Output").closest("details")!.open).toBe(false);
+  await userEvent.click(within(screen.getByRole("list", { name: "Steps" })).getByRole("button", { name: /^check / }));
+  const plain = within(screen.getByRole("region", { name: "check" }));
+  expect(plain.queryByRole("heading", { name: "Results" })).toBeNull();
+  expect(plain.getByText("Output").closest("details")!.open).toBe(true);
+});
+
+test("an answer that became results isn't shown again as the model wrote it", async () => {
+  await watch({ ...ended, graph: PASSING, status: "running", finished_at: null, ...withCut(gave({ title: "T" })) });
+  const say = (seq: number, node: string, text: string) => ({ seq, time: "", type: "llm_call_completed", data: { node, text, thinking: "" } });
+  send("events", [say(1, "cut", '{"title": 5}'), say(2, "cut", '```json\n{"title": "T"}\n```'), say(3, "check", '{"kept": 1}')]);
+  const look = async (name: string) => {
+    await userEvent.click(within(await screen.findByRole("list", { name: "Steps" })).getByRole("button", { name: new RegExp(`^${name} `) }));
+    return screen.getByRole("region", { name }).textContent;
+  };
+  send("events", [say(4, "write", '{"title": "Each"}'), { seq: 5, time: "", type: "foreach_iteration",
+    data: { node: "write", index: 0, total: 1, input: "one", output: "title: Each" } }]);
+  const write = await look("write");
+  expect(write).toContain("title: Each");
+  expect(write).not.toContain('{"title": "Each"}');
+  const cut = await look("cut");
+  expect(cut).toContain('{"title": 5}'); // It was asked again after this
+  expect(cut).not.toContain('{"title": "T"}');
+  expect(await look("check")).toContain('{"kept": 1}'); // This step has no results to show instead
+});
+
 test("a line that only sets the order says so", async () => {
   const panel = await opened("draft", "count");
   expect(panel.textContent).toContain(

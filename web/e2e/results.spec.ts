@@ -36,8 +36,8 @@ function keyboard(page: Page) {
 const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
 
 for (const width of [1280, 390]) {
-  test(`with only the keyboard, ${width} wide: say what an agent gives back`, async ({ page }) => {
-    test.setTimeout(60_000);
+  test(`with only the keyboard, ${width} wide: say what an agent gives back, and use it`, async ({ page }) => {
+    test.setTimeout(120_000);
     await page.setViewportSize({ width, height: 844 });
     const { write, press, choose } = keyboard(page);
     const agent = `plan${width}`;
@@ -103,5 +103,72 @@ returns:
 
 plan
 `);
+
+    // ── A workflow that uses it ──
+    const [workflow, file] = [`Sections ${width}`, `workflows/sections-${width}.workflow.md`];
+    const review = page.getByRole("region", { name: "What will change" });
+    const shot = async (name: string) => {
+      expect(await sideways(page)).toBeLessThanOrEqual(0);
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}-${width}.png`, fullPage: true });
+    };
+    await page.goto("/#/new/workflow");
+    await write(page.getByLabel("Name", { exact: true }), workflow);
+    await write(page.getByLabel("Step name"), "plan");
+    await choose(page.getByLabel("What it does"), agent);
+    await press(button(page, "Add a step to follow this"));
+    await page.keyboard.type("spare");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(page.getByLabel("Step name")).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("write");
+    await press(page.getByLabel("Repeat for each item in a list"), "Space");
+    await expect(page.getByLabel("Name of the list").locator("option")).toHaveText(["sections (List)"]);
+    await press(button(page, "Add another source"));
+    await choose(page.getByLabel("Part 2 comes from"), "A named result of plan");
+    await choose(page.getByLabel("Name of the result"), "verdict (One of a list)");
+    await expect(button(page, "From plan: passes verdict, sections")).toBeVisible();
+    await shot("choosing");
+    await press(button(page, "Review and save"));
+    await press(review.getByRole("button", { name: "Save" }));
+    await expect(page).toHaveURL(new RegExp(`#/workflow/Sections%20${width}$`));
+    expect(readFileSync(fileOf(file), "utf8")).toMatch(/foreach: plan\.artifacts\.sections[^]*verdict/);
+
+    // ── Run it, and read what was passed ──
+    const readRun = async (list: string) => {
+      await write(page.getByLabel("Message"), "tea");
+      await press(button(page, "Run"));
+      await expect(page.locator(".run > header")).toContainText("Completed", { timeout: 15_000 });
+      await press(page.getByRole("list", { name: "Steps" }).getByRole("button", { name: /^plan / }));
+      const detail = page.getByRole("region", { name: "plan", exact: true });
+      const items = detail.locator(".results ol > li");
+      await expect(items).toHaveCount(2);
+      await expect(items.nth(0)).toContainText("The first heading <b>here</b>");
+      await expect(items.nth(0)).toContainText("120");
+      await expect(items.nth(1)).toContainText("The second heading <b>here</b>");
+      await expect(items.nth(1)).toContainText("Left out");
+      await expect(detail.getByText("Output", { exact: true })).toBeVisible();
+      await shot(`run-${list}`);
+      await press(page.getByRole("list", { name: "Steps" }).getByRole("button", { name: /^write / }));
+      await press(page.getByRole("list", { name: "Received" }).getByRole("button", { name: `plan: verdict, ${list}` }));
+      const passed = page.getByRole("region", { name: "From plan to write" });
+      await expect(passed).toContainText(`write repeated for each of 2 ${list}.`);
+      await expect(passed).toContainText("plan passed verdict to write.");
+      await expect(passed.locator(".results ol > li")).toHaveCount(2);
+      await shot(`passed-${list}`);
+    };
+    await readRun("sections");
+
+    // ── Call the list something else ──
+    await page.goto(`/#/edit/agent/${agent}`);
+    await write(at("sections", "Name"), "parts");
+    await press(button(page, "Review and save"));
+    await expect(review).toContainText(`context/${file}`);
+    await shot("renaming");
+    await press(review.getByRole("button", { name: "Save" }));
+    await expect(page).toHaveURL(new RegExp(`#/agent/${agent}$`));
+    expect(readFileSync(fileOf(file), "utf8")).toContain("foreach: plan.artifacts.parts");
+    await page.goto(`/#/workflow/Sections%20${width}`);
+    await readRun("parts");
   });
 }

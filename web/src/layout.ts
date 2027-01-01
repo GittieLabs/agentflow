@@ -1,7 +1,7 @@
 /** Places for a diagram's steps, lines and labels. */
 import dagre from "@dagrejs/dagre";
 import type { Step } from "./api";
-import { lines, OUTPUT, type Line } from "./flow";
+import { inFull, lines, OUTPUT, type Line } from "./flow";
 
 export const BOX = { width: 200, height: 76 };
 /** Room on a line for the button that adds a step there. */
@@ -31,10 +31,10 @@ export interface Layout {
 }
 
 /** What to write on a line. Most only pass an output, so those say nothing, and the key explains them. */
-export function labelOf({ carries }: Line): string {
+export function labelOf({ carries, flaws }: Line): string {
   if (!carries) return "";
   if (!carries.length) return "then";
-  return carries.length === 1 && carries[0] === OUTPUT ? "" : carries.join(", ");
+  return carries.length === 1 && carries[0] === OUTPUT ? "" : carries.map((name) => inFull(name, flaws)).join(", ");
 }
 
 const wide = (label: string) => (label ? Math.min(LABEL.widest, label.length * LABEL.letter + 10) : 0);

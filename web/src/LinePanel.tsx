@@ -1,8 +1,8 @@
 /** What a line between two steps passes. It takes the place of the step's form. */
 import { useEffect, useRef } from "react";
 import type { Choices } from "./api";
-import { asStep, carried, OUTPUT } from "./flow";
-import { ListName, listIn, listsOf } from "./Sources";
+import { asStep, carried, flawsIn, inFull, OUTPUT } from "./flow";
+import { findFlaws, listIn, ResultName, resultsOf } from "./Sources";
 import { Group, Radio } from "./StepForm";
 import { inWords, pass, type EditedStep } from "./steps";
 
@@ -25,12 +25,13 @@ interface Props {
   onClose: () => void;
 }
 
-const called = (names: string[]) => names.map((name) => (name === OUTPUT ? "its output" : name));
+const called = (names: string[], flaws?: Record<string, string>) => names.map((name) => (name === OUTPUT ? "its output" : inFull(name, flaws)));
 
 /** What a line passes, in a few words. */
-export function passes(steps: EditedStep[], from: string, to: string): string {
-  const carries = carried(from, asStep(steps.find(({ id }) => id === to)!))!;
-  return carries.length ? `passes ${called(carries).join(", ")}` : "only sets the order";
+export function passes(steps: EditedStep[], choices: Choices, from: string, to: string): string {
+  const following = asStep(steps.find(({ id }) => id === to)!, findFlaws(steps, choices));
+  const carries = carried(from, following)!;
+  return carries.length ? `passes ${called(carries, flawsIn(from, following)).join(", ")}` : "only sets the order";
 }
 
 export function LinePanel({ from, to, steps, choices, lockedInputs, lockedLine, back, takesFocus, onChange, onAdd, onRemove, onOpen, onClose }: Props) {
@@ -46,7 +47,8 @@ export function LinePanel({ from, to, steps, choices, lockedInputs, lockedLine, 
   const list = repeats?.step === from ? listIn(from, repeats.value) ?? repeats.value : null;
   // The form for the second step has room for everything
   const isMore = parts.length > 1 || list !== null || (part && !isOutput && (name == null || name.includes(".")));
-  const known = listsOf(steps.find(({ id }) => id === from), choices);
+  const source = steps.find(({ id }) => id === from);
+  const { known, certain } = resultsOf(source, choices);
   const set = (what: Parameters<typeof pass>[3]) => onChange(pass(steps, from, to, what));
   return (
     <section className="detail step-form" aria-labelledby="line-heading">
@@ -61,11 +63,13 @@ export function LinePanel({ from, to, steps, choices, lockedInputs, lockedLine, 
         ) : (
           <div className="choices">
             <Radio name="passes" label="Its output" checked={isOutput} disabled={!!lockedInputs} onChange={() => set("output")} />
-            <Radio name="passes" label="A named result" checked={name != null} disabled={!!lockedInputs} onChange={() => set({ result: known[0] ?? "" })} />
+            {(name != null || known.length > 0 || !certain) && (
+              <Radio name="passes" label="A named result" checked={name != null} disabled={!!lockedInputs} onChange={() => set({ result: known[0]?.name ?? "" })} />
+            )}
             {name != null && (
               <div className="field">
-                <ListName
-                  id="passes-result" label="Name of the result" notes="notes-step-passes" value={name} locked={!!lockedInputs} known={known}
+                <ResultName
+                  id="passes-result" label="Name of the result" notes="notes-step-passes" value={name} locked={!!lockedInputs} {...{ source, steps, choices }}
                   onChange={(result) => set({ result })}
                 />
               </div>

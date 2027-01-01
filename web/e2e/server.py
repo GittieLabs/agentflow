@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import subprocess
 import sys
@@ -51,6 +52,8 @@ context_files: [shared/tone.context.md, shared/facts.context.md]
 
 Write a poem about {{topic}}.
 """,
+    "context/agents/outliner.prompt.md":
+        "---\nname: outliner\nreturns: {title: text, points: list}\n---\noutliner",
     "context/agents/spare.prompt.md": "---\nname: spare\n---\nspare",
     "context/agents/namer.prompt.md": "---\nname: namer\n---\nnamer",
     "context/workflows/naming.workflow.md": "---\nname: Naming\nnodes:\n  - {id: only, agent: namer}  # Kept\n---\n",
@@ -154,10 +157,26 @@ def commit(folder: Path) -> None:
     (folder / "context/agents/new.prompt.md").write_text("---\nname: new\ndescription: Just made\n---\nnew")
 
 
+def filled(form: dict, words: str):
+    """An answer in a form, with the second item of each list as short as it can be."""
+    can_be_null = "anyOf" in form or "null" in form.get("type", "")
+    if can_be_null and words.startswith("second"):
+        return None
+    form = form.get("anyOf", [form])[0]
+    kinds = form["type"]
+    if "object" in kinds:
+        return {name: filled(part, f"{words}{name}") for name, part in form["properties"].items()}
+    if "array" in kinds:
+        return [filled(form["items"], "first "), filled(form["items"], "second ")]
+    if "string" in kinds:
+        return form["enum"][0] if "enum" in form else f"The *{words}* <b>here</b>"
+    return 120 if "number" in kinds else True
+
+
 class Pretend:
     """Does what the message says: "slow", "fail", "busy", or answers."""
 
-    async def chat(self, messages, system="", **options):
+    async def chat(self, messages, system="", answer_form=None, **options):
         asked = next(m.content for m in messages if m.role.value == "user")
         rounds = sum(m.role.value == "assistant" for m in messages)
         usage = {"input_tokens": 900, "output_tokens": 120}
@@ -173,6 +192,8 @@ class Pretend:
         if "slow" in asked and not system.startswith("writer"):
             await asyncio.sleep(600)
         await asyncio.sleep(0.3 if "busy" not in asked else 0)
+        if answer_form:
+            return reply(json.dumps(filled(answer_form, "")))
         if system.startswith("sender") and rounds == 0:
             return reply("", ToolCall("same", "send_email", {
                 "to": "team@example.com", "body": "Hello all,\nthe report is ready.\u202e"}))

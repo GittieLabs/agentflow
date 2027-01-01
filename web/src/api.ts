@@ -31,6 +31,8 @@ export type When = "turn" | "ready" | "group";
 export interface From {
   step: string | null;
   artifact: string | null;
+  /** While editing: what is wrong with it, such as "doesn't exist". */
+  flaw?: string;
 }
 
 export interface Target {

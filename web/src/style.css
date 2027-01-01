@@ -310,6 +310,7 @@ figcaption { margin-bottom: 0.4rem; overflow-wrap: anywhere; }
   position: absolute; max-width: 120px; padding: 0 0.3rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   background: var(--panel); font-size: 0.875rem; font-weight: 600; line-height: 1.4;
 }
+.line-label.bad { color: var(--bad); }
 .diagram { display: grid; gap: 0.5rem; grid-template-columns: minmax(0, 1fr); }
 .key { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; font-size: 0.875rem; color: var(--soft); }
 .key li::before { content: ""; display: inline-block; width: 1.75rem; margin-right: 0.5rem; vertical-align: middle; border-top: 7px solid var(--edge); }
@@ -366,6 +367,22 @@ button.step { pointer-events: all; } /* React Flow turns this off for steps that
 .detail details > pre, .detail details > .markdown { margin-top: 0.5rem; }
 .activity { display: grid; gap: 0.5rem; justify-items: start; }
 .activity ol { display: grid; gap: 0.75rem; width: 100%; grid-template-columns: minmax(0, 1fr); }
+
+.results, .results > div { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); }
+.results button { justify-self: start; }
+.results > div { gap: 0.25rem; }
+.results :is(h4, h5), .results p, .results dt { overflow-wrap: anywhere; }
+.results h5 { font-size: 1rem; }
+.results ol { display: grid; gap: 0.5rem; width: 100%; grid-template-columns: minmax(0, 1fr); counter-reset: item; }
+.results ol > li { counter-increment: item; display: grid; grid-template-columns: 2rem minmax(0, 1fr); padding: 0.6rem 0.75rem; background: var(--plate); border-radius: 4px; }
+.results ol > li::before { content: counter(item); color: var(--soft); font-variant-numeric: tabular-nums; }
+.results dl { display: grid; gap: 0.25rem 1rem; grid-template-columns: fit-content(40%) minmax(0, 1fr); }
+.results dl > div { display: contents; }
+.results dt { color: var(--soft); }
+.results dd { font: inherit; }
+.results .markdown ol { counter-reset: none; }
+.results .markdown ol > li { display: list-item; padding: 0; background: none; }
+.results .markdown ol > li::before { content: none; }
 
 .setup { display: grid; gap: 1.5rem; grid-template-columns: minmax(0, 1fr); padding-top: 1.5rem; border-top: 1px solid var(--edge); }
 .setup > div { display: grid; gap: 0.5rem; justify-items: start; grid-template-columns: minmax(0, 1fr); }

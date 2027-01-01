@@ -13,7 +13,15 @@ const step = (id: string, next: string[], inputs: Source[], more: Partial<StepVa
   id, agent: "writer", handler: null, inputs, repeats: null, next, when: "turn", stops_run: false, others: {}, ...more,
 });
 const CHOICES = {
-  handlers: [{ name: "split", label: "Split", description: "", lists: ["items", "rest"] }], agents: ["writer"],
+  handlers: [
+    { name: "split", label: "Split", description: "", lists: ["items", "rest"], results: null },
+    { name: "sure", label: "Sure", description: "", lists: ["old"], results: [{ name: "total", kind: "number" }] },
+  ],
+  agents: ["planner", "titler", "writer"],
+  results: {
+    writer: [], titler: [{ name: "title", kind: "text" }],
+    planner: [{ name: "title", kind: "text" }, { name: "verdict", kind: "choice" }, { name: "sections", kind: "list" }, { name: "links", kind: "list" }],
+  },
 } as unknown as Choices;
 const EACH = result("cut", "items", "");
 const STEPS = [
@@ -43,7 +51,7 @@ test("only what a step can have is offered", () => {
 test("a later step is offered only steps that have finished", () => {
   open("last");
   expect(options(from())).toEqual([
-    "The output of draft", "The output of cut", "The output of each", "A named result of draft", "A named result of cut",
+    "The output of draft", "The output of cut", "The output of each", "A named result of cut",
     "A named result of each", "Fixed text", "Nothing"]);
 });
 
@@ -54,8 +62,6 @@ test("a named result suggests names from past runs", async () => {
   expect(screen.getByText("It has made items, rest before.")).toBeTruthy();
   type("Name of the result", "other");
   expect(inputs("side")).toEqual([["message", "cut.artifacts.other"]]);
-  await userEvent.selectOptions(from(), "A named result of draft");
-  expect(inputs("side")).toEqual([["message", "draft.artifacts."]]);
   await userEvent.selectOptions(from(), "Fixed text");
   type("Text", "Be kind. Always");
   expect(inputs("side")).toEqual([["message", "Be kind. Always"]]);
@@ -159,4 +165,83 @@ test("a single source with a name of its own keeps it", async () => {
   expect(inputs("side")).toEqual([["parts", "draft.text"]]);
   await userEvent.click(button("Add another source"));
   expect(inputs("side")).toEqual([["parts", "draft.text"], ["cut", "cut.text"]]);
+});
+
+// ── Steps that say what they give back ───────────────────────────────────────
+
+const planned = (value = "plan.text", more: Partial<StepValues> = {}, plan: Partial<StepValues> = {}) => [
+  step("plan", ["name"], [RUN], { agent: "planner", ...plan }), step("name", ["sum"], [output("plan")], { agent: "titler" }),
+  step("sum", ["write"], [output("name")], { agent: null, handler: "sure" }),
+  step("write", [], [{ ...output("plan"), value, artifact: value.split(".artifacts.")[1] ?? null }], more),
+];
+const select = (label: string) => screen.getByLabelText<HTMLSelectElement>(label);
+const repeat = () => userEvent.click(screen.getByLabelText("Repeat for each item in a list"));
+const repeatsFor = () => now.find(({ id }) => id === "write")!.repeats?.value;
+
+test("a named result is chosen from what the step gives back", async () => {
+  open("write", planned());
+  await userEvent.selectOptions(from(), "A named result of plan");
+  expect(inputs("write")).toEqual([["message", "plan.artifacts.title"]]);
+  expect(options(select("Name of the result"))).toEqual(["title (Text)", "verdict (One of a list)", "sections (List)", "links (List)"]);
+  await userEvent.selectOptions(select("Name of the result"), "verdict (One of a list)");
+  expect(inputs("write")).toEqual([["message", "plan.artifacts.verdict"]]);
+  await userEvent.selectOptions(from(), "A named result of sum"); // A function that says what it gives back
+  expect(options(select("Name of the result"))).toEqual(["total (Number)"]);
+});
+
+test("a name that doesn't exist stays chosen, with its mistake", async () => {
+  const wrong: Problem = { severity: "error", message: "'plan' doesn't give back 'titel'.", file: null, setting: "nodes.write.inputs.message", fix: null };
+  open("write", planned("plan.artifacts.titel"), [wrong]);
+  const name = select("Name of the result");
+  expect(name.selectedOptions[0]!.text).toBe("titel (doesn't exist)");
+  expect(name.getAttribute("aria-invalid")).toBe("true");
+  expect(name.getAttribute("aria-describedby")).toBe(screen.getByText(wrong.message).closest("[id]")!.id);
+  await userEvent.selectOptions(name, "title (Text)");
+  expect(inputs("write")).toEqual([["message", "plan.artifacts.title"]]);
+  expect(options(select("Name of the result"))).not.toContain("titel (doesn't exist)");
+});
+
+test("a named result of an agent that gives back text can still be seen, and left", async () => {
+  open("side", [step("draft", ["side"], [RUN]), step("side", [], [result("draft", "title")])]);
+  expect(from().selectedOptions[0]!.text).toBe("A named result of draft");
+  expect(options(select("Name of the result"))).toEqual(["title (doesn't exist)"]);
+  await userEvent.selectOptions(from(), "The output of draft");
+  expect(options(from())).not.toContain("A named result of draft");
+});
+
+test("steps with lists come first, and only their lists are offered", async () => {
+  open("write", planned());
+  await repeat();
+  expect(repeatsFor()).toBe("plan.artifacts.sections"); // Not the closest step, as that has none
+  expect(options(select("Step that makes the list"))).toEqual(["plan", "name", "sum"]);
+  expect(options(select("Name of the list"))).toEqual(["sections (List)", "links (List)"]);
+  await userEvent.selectOptions(select("Name of the list"), "links (List)");
+  expect(repeatsFor()).toBe("plan.artifacts.links");
+});
+
+test("a step without a list says where to add one", async () => {
+  open("write", planned());
+  await repeat();
+  await userEvent.selectOptions(select("Step that makes the list"), "name");
+  const note = screen.getByText(/name doesn't give back a list/);
+  expect(note.textContent).toBe("name doesn't give back a list. Add one on its agent's page.");
+  expect(within(note).getByRole("link", { name: "Add one on its agent's page" }).getAttribute("href")).toBe("#/agent/titler");
+  expect(screen.queryByLabelText("Name of the list")).toBeNull();
+  await userEvent.selectOptions(select("Step that makes the list"), "sum");
+  expect(screen.getByText(/sum doesn't give back a list/).textContent).toBe("sum doesn't give back a list. Its Python code decides that, so ask its developer.");
+});
+
+test("something that isn't a list stays chosen, and says so", () => {
+  open("write", planned("plan.text", { repeats: result("plan", "title", "") }));
+  expect(options(select("Name of the list"))).toEqual(["title (isn't a list)", "sections (List)", "links (List)"]);
+});
+
+test("a repeated step says that it gives back one list", () => {
+  const steps = planned("plan.text", {}, { next: ["name"] }).map((each) => (
+    each.id === "name" ? { ...each, repeats: result("plan", "sections", "") } : each));
+  const { unmount } = open("name", steps);
+  expect(screen.getByText("This step repeats, so it gives back one list, with the output of each repetition.")).toBeTruthy();
+  unmount();
+  open("write", steps.map((each) => (each.id === "write" ? { ...each, inputs: [result("name", "results")] } : each)));
+  expect(options(select("Name of the result"))).toEqual(["results (List)"]);
 });
