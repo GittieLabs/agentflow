@@ -31,6 +31,7 @@ class MockLLMProvider:
         max_tokens: int = 4096,
         temperature: float = 0.7,
         params: dict[str, Any] | None = None,
+        answer_form: dict[str, Any] | None = None,
     ) -> AgentResponse:
         """Return the next scripted response."""
         self.calls.append({
@@ -40,6 +41,7 @@ class MockLLMProvider:
             "params": params,
             "max_tokens": max_tokens,
             "temperature": temperature,
+            "answer_form": answer_form,
         })
 
         if self._call_index >= len(self._responses):

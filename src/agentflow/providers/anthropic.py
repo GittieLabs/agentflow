@@ -10,6 +10,7 @@ import logging
 import inspect
 from typing import Any
 
+from agentflow.providers._form import REFUSED, WRONG_FORM, RefusedForms, beside, takes
 from agentflow.providers._params import merge_params
 from agentflow.providers._replay import (
     CONTINUES_TURN,
@@ -84,6 +85,7 @@ class AnthropicProvider:
             raise ImportError("Install anthropic: pip install 'gittielabs-agentflow[anthropic]'")
         self._client = anthropic.AsyncAnthropic(api_key=api_key)
         self._model = model
+        self._refused_forms = RefusedForms()
 
     async def chat(
         self,
@@ -93,6 +95,7 @@ class AnthropicProvider:
         max_tokens: int = 4096,
         temperature: float = 0.7,
         params: dict[str, Any] | None = None,
+        answer_form: dict[str, Any] | None = None,
     ) -> AgentResponse:
         """Send messages to Claude and return an AgentResponse.
 
@@ -100,6 +103,9 @@ class AnthropicProvider:
         is set this way -- e.g. `params={"thinking": {"type": "adaptive"},
         "output_config": {"effort": "high"}}` -- rather than by decorating the
         model name, which 0.11.0 removed (see the module changelog entry).
+
+        `answer_form` is JSON Schema that the answer should follow. If Claude
+        refuses the request with it, it is sent again without.
         """
         api_messages = self._to_api_messages(messages)
 
@@ -126,24 +132,40 @@ class AnthropicProvider:
             kwargs["temperature"] = temperature
 
         merge_params(kwargs, params, provider="anthropic")
+        form: dict[str, Any] = {}
+        if answer_form:
+            schema = {"format": {"type": "json_schema", "schema": answer_form}}
+            form = beside(kwargs, {"output_config": schema}, provider="anthropic")
+            if self._refused_forms.has(answer_form, tools) or not takes(
+                self._client.messages.create, "output_config"
+            ):
+                form = {}
 
-        try:
-            response = await self._client.messages.create(**kwargs)
-        except anthropic.BadRequestError as e:
-            # Some Claude model lines reject `temperature` outright even
-            # with no explicit thinking suffix (first hit: bare
-            # `claude-sonnet-5`, thinking on by default) -- retry once
-            # without it rather than hardcoding a model-name allowlist
-            # that would need updating for every future model release,
-            # the exact problem this fix exists to get away from.
-            body = e.body if isinstance(e.body, dict) else {}
-            error_message = body.get("error", {}).get("message", "")
-            if "temperature" in kwargs and "temperature" in error_message and "deprecated" in error_message:
-                del kwargs["temperature"]
-                response = await self._client.messages.create(**kwargs)
-            else:
-                raise
-
+        form_refused = False
+        while True:
+            try:
+                response = await self._client.messages.create(**{**kwargs, **form})
+                break
+            except anthropic.BadRequestError as e:
+                # Some Claude model lines reject `temperature` outright even
+                # with no explicit thinking suffix (first hit: bare
+                # `claude-sonnet-5`, thinking on by default) -- retry once
+                # without it rather than hardcoding a model-name allowlist
+                # that would need updating for every future model release,
+                # the exact problem this fix exists to get away from.
+                body = e.body if isinstance(e.body, dict) else {}
+                error_message = body.get("error", {}).get("message", "")
+                if (
+                    "temperature" in kwargs
+                    and "temperature" in error_message and "deprecated" in error_message
+                ):
+                    del kwargs["temperature"]
+                elif form:
+                    form, form_refused = {}, True
+                else:
+                    raise
+        if form_refused and answer_form:
+            self._refused_forms.add(answer_form, tools)
         return self._from_api_response(response)
 
     def _to_api_messages(self, messages: list[Message]) -> list[dict[str, Any]]:
@@ -219,6 +241,11 @@ class AnthropicProvider:
         else:
             stop_reason = "end_turn"
 
+        metadata = thinking_metadata("".join(thinking_parts))
+        ended = {"refusal": REFUSED, "schema_enforcement_failed": WRONG_FORM}
+        if response.stop_reason in ended:
+            metadata["ended"] = ended[response.stop_reason]
+
         usage = {
             "input_tokens": response.usage.input_tokens,
             "output_tokens": response.usage.output_tokens,
@@ -235,6 +262,6 @@ class AnthropicProvider:
             stop_reason=stop_reason,
             usage=usage,
             raw=response,
-            metadata=thinking_metadata("".join(thinking_parts)),
+            metadata=metadata,
             replay=make_replay("anthropic", self._model, dump_all(response.content)),
         )

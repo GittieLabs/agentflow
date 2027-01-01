@@ -14,8 +14,11 @@ Uses the official openai SDK when available, falls back to httpx.
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any
+from urllib.parse import urlsplit
 
+from agentflow.providers._form import REFUSED, RefusedForms, beside, json_schema, takes
 from agentflow.providers._openai import TemperatureSupport, is_unsupported, parse_arguments
 from agentflow.providers._params import merge_params
 from agentflow.providers._replay import thinking_metadata
@@ -55,6 +58,9 @@ class OpenAICompatProvider:
         # request each time.
         self._use_max_completion_tokens = False
         self._temperature = TemperatureSupport(model, logger)
+        self._refused_forms = RefusedForms()
+        host = urlsplit(base_url or os.environ.get("OPENAI_BASE_URL") or "").hostname
+        self._is_openai = host is None or f".{host}".endswith(".api.openai.com")
 
     async def chat(
         self,
@@ -64,6 +70,7 @@ class OpenAICompatProvider:
         max_tokens: int = 4096,
         temperature: float = 0.7,
         params: dict[str, Any] | None = None,
+        answer_form: dict[str, Any] | None = None,
     ) -> AgentResponse:
         """Send messages and return an AgentResponse.
 
@@ -100,17 +107,40 @@ class OpenAICompatProvider:
             kwargs["tools"] = self._to_api_tools(tools)
 
         merge_params(kwargs, params, provider="openai_compat")
+        form: dict[str, Any] = {}
+        if answer_form and self._can_send_form(answer_form, tools):
+            form = beside(kwargs, {"response_format": {
+                "type": "json_schema", "json_schema": json_schema(answer_form),
+            }}, provider="openai_compat")
+        form_refused = False
 
         while True:
             try:
-                response = await self._client.chat.completions.create(**kwargs)
+                response = await self._client.chat.completions.create(**{**kwargs, **form})
                 break
             except openai.BadRequestError as exc:
                 # Each fix removes the rejected key, so this ends after at
                 # most one retry per key.
-                if not self._drop_rejected_param(kwargs, exc, effort):
+                if self._drop_rejected_param(kwargs, exc, effort):
+                    continue
+                if not form:
                     raise
+                form, form_refused = {}, True
+        if form_refused and answer_form:
+            self._refused_forms.add(answer_form, tools)
         return self._from_api_response(response)
+
+    def _can_send_form(self, form: dict[str, Any], tools: Any) -> bool:
+        """Whether to ask for a form. Whoever asks for one checks the answer anyway.
+
+        A server that only copies OpenAI's interface may hold the whole reply to the
+        form, so that the model can't call a tool, and not say so.
+        """
+        return (
+            (self._is_openai or not tools)
+            and not self._refused_forms.has(form, tools)
+            and takes(self._client.chat.completions.create, "response_format")
+        )
 
     def _drop_rejected_param(self, kwargs: dict[str, Any], exc: Any, effort: Any) -> bool:
         """Adjust `kwargs` for a parameter this model does not support.
@@ -208,6 +238,12 @@ class OpenAICompatProvider:
         else:
             stop_reason = "end_turn"
 
+        # Not part of OpenAI's API, but several compatible servers send it
+        metadata = thinking_metadata(getattr(msg, "reasoning_content", None))
+        refusal = getattr(msg, "refusal", None)
+        if choice.finish_reason == "content_filter" or (isinstance(refusal, str) and refusal):
+            metadata["ended"] = REFUSED
+
         usage = {}
         if response.usage:
             usage = {
@@ -221,8 +257,7 @@ class OpenAICompatProvider:
             stop_reason=stop_reason,
             usage=usage,
             raw=response,
-            # Not part of OpenAI's API, but several compatible servers send it
-            metadata=thinking_metadata(getattr(msg, "reasoning_content", None)),
+            metadata=metadata,
         )
 
 

@@ -16,11 +16,15 @@ import logging
 import uuid
 from typing import Any
 
+from agentflow.providers._form import REFUSED, RefusedForms, beside
 from agentflow.providers._params import merge_params
 from agentflow.providers._replay import dump, make_replay, saved_content, thinking_metadata
 from agentflow.types import AgentResponse, Message, Role, ToolCall
 
 logger = logging.getLogger("agentflow.providers.google_genai")
+
+_FORM = "response_json_schema"
+_REFUSALS = ("SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII")
 
 try:
     from google import genai
@@ -47,6 +51,7 @@ class GoogleGenAIProvider:
 
         self._client = genai.Client(api_key=api_key)
         self._model = model
+        self._refused_forms = RefusedForms()
 
     async def chat(
         self,
@@ -56,6 +61,7 @@ class GoogleGenAIProvider:
         max_tokens: int = 4096,
         temperature: float = 0.7,
         params: dict[str, Any] | None = None,
+        answer_form: dict[str, Any] | None = None,
     ) -> AgentResponse:
         """Send messages to Gemini and return an AgentResponse.
 
@@ -79,21 +85,32 @@ class GoogleGenAIProvider:
         if system:
             config_kwargs["system_instruction"] = system
 
-        config = genai_types.GenerateContentConfig(**config_kwargs)
+        given_tools = {"tools": [self._to_api_tools(tools)]} if tools else {}
 
-        kwargs: dict[str, Any] = {
-            "model": current_model,
-            "contents": contents,
-            "config": config,
-        }
+        form: dict[str, Any] = {}
+        if answer_form:
+            form = beside(
+                config_kwargs, {"response_mime_type": "application/json", _FORM: answer_form},
+                provider="google_genai", also=("response_schema",),
+            )
+            known = getattr(genai_types.GenerateContentConfig, "model_fields", {})
+            if self._refused_forms.has(answer_form, tools) or _FORM not in known:
+                form = {}
 
-        if tools:
-            kwargs["config"] = genai_types.GenerateContentConfig(
-                **config_kwargs,
-                tools=[self._to_api_tools(tools)],
+        def send(form: dict[str, Any]) -> Any:
+            return self._client.aio.models.generate_content(
+                model=current_model, contents=contents,
+                config=genai_types.GenerateContentConfig(**config_kwargs, **given_tools, **form),
             )
 
-        response = await self._client.aio.models.generate_content(**kwargs)
+        try:
+            response = await send(form)
+        except Exception as exc:
+            # Models before Gemini 3 can't have a form and tools in one request
+            if not form or not answer_form or getattr(exc, "code", None) != 400:
+                raise
+            response = await send({})
+            self._refused_forms.add(answer_form, tools)
         return self._from_api_response(response)
 
     def _to_api_contents(self, messages: list[Message]) -> list[dict[str, Any]]:
@@ -191,6 +208,8 @@ class GoogleGenAIProvider:
         tool_calls: list[ToolCall] = []
 
         truncated = False
+        blocked = getattr(getattr(response, "prompt_feedback", None), "block_reason", None)
+        refused = not response.candidates and blocked is not None
         replay = None
 
         # Gemini response has candidates[0].content.parts
@@ -198,6 +217,7 @@ class GoogleGenAIProvider:
             candidate = response.candidates[0]
             finish_reason = getattr(candidate, "finish_reason", None)
             truncated = getattr(finish_reason, "name", finish_reason) == "MAX_TOKENS"
+            refused = getattr(finish_reason, "name", finish_reason) in _REFUSALS
             if candidate.content and candidate.content.parts:
                 replay = make_replay("google_genai", self._model, dump(candidate.content))
                 for part in candidate.content.parts:
@@ -226,6 +246,10 @@ class GoogleGenAIProvider:
         else:
             stop_reason = "tool_use" if tool_calls else "end_turn"
 
+        metadata = thinking_metadata("".join(thinking_parts))
+        if refused:
+            metadata["ended"] = REFUSED
+
         usage = {}
         if hasattr(response, "usage_metadata") and response.usage_metadata:
             um = response.usage_metadata
@@ -241,6 +265,6 @@ class GoogleGenAIProvider:
             stop_reason=stop_reason,
             usage=usage,
             raw=response,
-            metadata=thinking_metadata("".join(thinking_parts)),
+            metadata=metadata,
             replay=replay,
         )
