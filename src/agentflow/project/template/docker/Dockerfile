@@ -4,6 +4,9 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp
 
+# So that the page can say which files aren't committed yet
+RUN apt-get update && apt-get install --yes --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+
 COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir "gittielabs-agentflow[serve]>=AGENTFLOW_VERSION" -r /tmp/requirements.txt
 

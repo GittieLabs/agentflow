@@ -145,6 +145,15 @@ def test_new_project_can_run_in_docker():
     assert re.search(r"gittielabs-agentflow\[serve\]>=\d", dockerfile)
 
 
+def test_the_page_shows_the_line_that_adds_git():
+    assert cli.main(["init", "p", "--provider", "anthropic"]) == 0
+    lines = Path("p/Dockerfile").read_text().splitlines()
+    git = next(line for line in lines if "install" in line and " git " in line)
+    page = Path(__file__).parents[1] / "web/src/Commit.tsx"
+    assert f'"{git}"' in page.read_text()
+    assert lines.index(git) < lines.index("COPY requirements.txt /tmp/requirements.txt")  # So changing tools doesn't repeat it
+
+
 def test_docker_files_for_an_existing_project(capsys, monkeypatch):
     Path("agentflow.yaml").write_text("name: p\nprovider: google\nmodel: m\n")
     assert cli.main(["init", "--docker"]) == 0

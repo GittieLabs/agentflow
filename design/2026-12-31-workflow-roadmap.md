@@ -30,8 +30,8 @@ supports. The page gains features in an order where each release is useful alone
 | Tools: Python functions | Yes, with `@tool` in `tools/`. Any agent can use them | 0.17.0, as a list to tick | In Python |
 | Tools: a web service | Only one that follows AgentFlow's own tools-server format, and only from Python | No | No |
 | Tools: MCP | No | | |
-| Which version of a file is in Git | No. The page keeps its own last 20 versions of each file | | |
-| Two agents or workflows with one name | No. It is a mistake, and a project runs neither. From Python, only the last file is used | No | |
+| Which version of a file is in Git | Yes, read only | 0.21.0, with what to commit | |
+| Two agents or workflows with one name | No. It is a mistake, and a project runs neither. From Python, only the last file is used | 0.21.0, both are listed | 0.21.0, to rename or delete one |
 | Sessions and memory | From Python. Project runs start afresh each time | | |
 
 So the page is close to covering today's engine. Most of this roadmap is the engine and the page growing together.

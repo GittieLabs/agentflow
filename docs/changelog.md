@@ -2,6 +2,26 @@
 
 All notable changes to AgentFlow are documented here.
 
+## 0.21.0
+
+See [Finding things](guides/browser.md#finding-things) and [What to commit](guides/browser.md#what-to-commit).
+
+### Added
+
+- **Sections in the sidebar** for workflows, agents, shared text and past runs. Each shows how many it has, and can be closed.
+- **What each one is for**, under its name. Its file is shown if another has the same name.
+- **Find**, in longer lists, by name, description or file.
+- **Where each file stands in Git:** the commit it is in, whether it has changed since, or that it isn't in Git yet.
+- **What to commit:** the files that aren't committed, and the command to copy. The page itself never commits.
+- **Versions used** in each run: its files, and the commit each was in. They are in `run.json` too.
+
+### Changed
+
+- **Two files with the same name are both listed**, and you can open, rename or delete either one in the page. Before, only
+  one was listed. Nothing that uses the name can run until it's settled, as before.
+- New Docker projects include Git, which makes the image about 108 MB larger. For a project that you already have, see
+  [More about Docker](guides/browser.md#more-about-docker).
+
 ## 0.20.0
 
 See [Editing workflows](guides/browser.md#editing-workflows).

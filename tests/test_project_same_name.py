@@ -51,7 +51,8 @@ def called(targets, name):
 
 
 def errors(project):
-    return [p.message for p in project.describe().problems if p.severity == "error"]
+    """Mistakes in the files. Some tests run where the providers' packages aren't installed."""
+    return [p.message for p in project.describe().problems if p.severity == "error" and "needs a package" not in p.message]
 
 
 def warnings(preview):
