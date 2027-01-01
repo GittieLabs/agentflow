@@ -8,6 +8,7 @@ import { useNow, useRun } from "./live";
 import { Markdown } from "./Markdown";
 import { Passed } from "./Passed";
 import { StepDetail } from "./StepDetail";
+import { Timeline } from "./Timeline";
 import { duration, STATUS_WORDS } from "./text";
 
 interface Props {
@@ -19,7 +20,7 @@ interface Props {
 }
 
 export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Props) {
-  const { state, activity, totals, connection } = useRun(id, onSignedOut);
+  const { state, activity, totals, times, connection } = useRun(id, onSignedOut);
   const [picked, setPicked] = useState<string | null>(null);
   /** The line whose contents are shown in place of a step, or were just now. */
   const [line, setLine] = useState<{ ends: readonly [string, string]; open: boolean } | null>(null);
@@ -117,6 +118,9 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
           {run.answer && (
             <section aria-label="Answer" className="answer"><h3>Answer</h3><Markdown text={run.answer} original /></section>
           )}
+          <Timeline
+            steps={steps} run={run} times={times} approvals={approvals} shown={shown} now={now} selected={step?.id} onSelect={pick}
+          />
           <div className="steps">
             <ol aria-label="Steps">
               {steps.map(({ id: name }) => (

@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test } from "vitest";
 import { App } from "./App";
@@ -6,6 +6,7 @@ import { Graph, stepState } from "./Graph";
 import { layout } from "./layout";
 import { FakeEventSource, serve } from "./testing";
 import { visible } from "./text";
+import { scale } from "./Timeline";
 
 const step = (id: string, next: string[] = [], repeats = false) => ({ id, agent: id, handler: null, repeats, next });
 const progress = (status: string, changes = {}) => ({ status, input: "in", output: "", error: null, iterations: 0, tokens: {}, ...changes });
@@ -362,4 +363,90 @@ test("a long output is shown as the step's own is", async () => {
   const output = "word ".repeat(40_000);
   const panel = await opened("draft", "check", { steps: { ...DONE, draft: progress("completed", { output }) } });
   expect(panel.querySelector(".markdown")!.textContent!.length).toBeGreaterThan(190_000);
+});
+
+// ── When each step ran ───────────────────────────────────────────────────────
+
+const START = Date.parse("2026-01-01T00:00:00Z");
+const after = (seconds: number) => new Date(START + seconds * 1000).toISOString();
+let number = 0;
+const then = (seconds: number, type: string, node: string, data = {}) =>
+  ({ seq: ++number, time: after(seconds), type, data: { node, ...data } });
+const over = { started_at: after(0), finished_at: after(1), updated_at: after(1), answer: "Done" };
+const bars = () => within(screen.getByRole("list", { name: "When each step ran" })).getAllByRole("button");
+const names = () => bars().map((bar) => bar.getAttribute("aria-label"));
+const bar = (index: number) => bars()[index]!.querySelector<HTMLElement>(".ran")!.style;
+
+/** A run's events come before its state. */
+async function timed(run: object, events: object[], approvals: object[] = []) {
+  number = 0;
+  history.replaceState(null, "", "/#/run/1");
+  serve(answers);
+  render(<App />);
+  await waitFor(() => expect(FakeEventSource.open).toHaveLength(1));
+  const source = FakeEventSource.open[0]!;
+  act(() => { source.send("events", events); source.send("state", { run: { ...RUN, ...run }, approvals, mine: true }); });
+}
+const TWO = { draft: progress("completed"), check: progress("completed") };
+
+test("bars are placed by when steps ran, and say so in words", async () => {
+  await timed({ status: "completed", ...over, graph: [step("never"), step("check"), step("draft", ["check"])], steps: TWO }, [
+    then(0, "node_started", "draft"), then(0.1, "node_completed", "draft"), then(0.1, "node_started", "check"),
+    then(0.5, "tool_approval", "check", { waited: 0.2 }), then(0.6, "node_completed", "check"),
+  ]);
+  expect(names()).toEqual([
+    "draft, started after 0.0s, took 0.1s", "check, started after 0.1s, took 0.5s, of which 0.2s waiting for approval", "never, not run"]);
+  expect([bar(0).left, bar(0).width]).toEqual(["0%", "10%"]);
+  expect([bar(1).left, bar(1).width]).toEqual(["10%", "50%"]);
+  expect(bars()[2]!.querySelector(".ran")).toBeNull();
+  expect(bars()[2]!.textContent).toContain("Not run");
+  await userEvent.click(bars()[0]!);
+  expect(screen.getByRole("region", { name: "draft" })).toBeTruthy();
+});
+
+test("a step that is running, or waiting for approval, goes on until now", async () => {
+  const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
+  await timed({ started_at: ago(20), steps: { draft: progress("running"), check: progress("running") } }, [
+    { seq: 1, time: ago(20), type: "node_started", data: { node: "draft" } },
+    { seq: 2, time: ago(15), type: "node_started", data: { node: "check" } },
+  ], [approval("a", {}, { asked_at: ago(12), node: "check" })]);
+  expect(names()[0]).toMatch(/^draft, started after 0\.0s, running for 2\ds$/);
+  expect(names()[1]).toMatch(/^check, started after 5\.\ds, running for 1[56]s, of which 1[23]s waiting for approval$/);
+});
+
+test.each([
+  ["stopped", { status: "cancelled" }, "check, started after 0.2s, took 0.8s"],
+  ["interrupted", { status: "interrupted", finished_at: null, updated_at: after(0.5) }, "check, started after 0.2s, took 0.3s"],
+])("a step that was running when the run was %s ends then", async (_, run, words) => {
+  await timed({ ...over, ...run, steps: { draft: progress("completed"), check: progress("cancelled") } }, [
+    then(0, "node_started", "draft"), then(0.2, "node_completed", "draft"), then(0.2, "node_started", "check"),
+  ]);
+  expect(names()[1]).toBe(words);
+});
+
+test("clocks that go backwards, and steps that take no time", async () => {
+  await timed({ status: "completed", ...over, steps: TWO }, [
+    then(-3, "node_started", "draft"), then(-5, "node_completed", "draft"), then(0.5, "node_started", "check"), then(0.5, "node_completed", "check"),
+  ]);
+  expect(names()).toEqual(["draft, started after 0.0s, took 0.0s", "check, started after 0.5s, took 0.0s"]);
+  expect([bar(0).left, bar(0).width, bar(1).width]).toEqual(["0%", "0%", "0%"]);
+});
+
+test("repetitions are counted, and a run of one step has no times", async () => {
+  await timed({ status: "completed", ...over, graph: [step("draft", ["check"], true), step("check")], steps: TWO }, [
+    then(0, "node_started", "draft"), then(0.1, "foreach_iteration", "draft"), then(0.3, "foreach_iteration", "draft"), then(0.3, "node_completed", "draft"),
+  ]);
+  expect(names()[0]).toBe("draft, started after 0.0s, took 0.3s, for 2 items");
+  expect(bars()[0]!.querySelectorAll(".item-end")).toHaveLength(1); // The last is the end
+  cleanup();
+  FakeEventSource.open = [];
+  await timed({ status: "completed", ...over, graph: [step("draft")], steps: { draft: TWO.draft } }, [then(0, "node_started", "draft")]);
+  expect(screen.queryByRole("list", { name: "When each step ran" })).toBeNull();
+});
+
+test.each([
+  [0, ["0s"]], [1, ["0s", "0.2s", "0.4s", "0.6s", "0.8s", "1s"]], [7, ["0s", "2s", "4s", "6s"]],
+  [100, ["0s", "30s", "1m", "1m 30s"]], [9000, ["0s", "30m", "1h", "1h 30m", "2h", "2h 30m"]], [900_000, ["0s", "72h", "144h", "216h"]],
+])("a scale of %s seconds has round times", (total, words) => {
+  expect(scale(total).map(({ label }) => label)).toEqual(words);
 });

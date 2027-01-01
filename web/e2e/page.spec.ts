@@ -200,6 +200,24 @@ test("everything works with the keyboard, on a narrow screen", async ({ page }) 
   await expect(answer(page)).toBeVisible();
 });
 
+test("lines stay while a run goes on", async ({ page }) => {
+  await page.addInitScript(() => {
+    const counts: number[] = [];
+    Object.assign(window, { counts });
+    const look = () => {
+      if (document.querySelector(".graph button.step")) counts.push(document.querySelectorAll(".graph .react-flow__edge-path").length);
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  await page.reload();
+  await start(page, "Each one", "one, two");
+  await expect(page.locator(".run > header")).toContainText("Completed");
+  const counts = await page.evaluate(() => (window as unknown as { counts: number[] }).counts);
+  expect(counts.length).toBeGreaterThan(20);
+  expect(new Set(counts.slice(2))).toEqual(new Set([2])); // The first frames may come before them
+});
+
 test("press a line to read what was passed along it", async ({ page }) => {
   await start(page, "Each one", "one, two");
   await expect(page.locator(".run > header")).toContainText("Completed");
@@ -207,8 +225,42 @@ test("press a line to read what was passed along it", async ({ page }) => {
   for (const [from, to, text] of [
     ["split", "write", "Item 2"], ["write", "finish", "write passed its output to finish."],
   ] as const) {
-    const box = (await graphStep(page, new RegExp(`^${from}`)).boundingBox())!;
+    const step = graphStep(page, new RegExp(`^${from}`));
+    await step.scrollIntoViewIfNeeded(); // What was passed is further down
+    const box = (await step.boundingBox())!;
     await page.mouse.click(box.x + box.width + 12, box.y + box.height / 2 - 6); // Beside the line, which is thin
     await expect(page.getByRole("region", { name: `From ${from} to ${to}` })).toContainText(text);
   }
+});
+
+test("when each step ran: together, and then the one that waits for both", async ({ page }) => {
+  const file = join(process.env.E2E_FOLDER!, "context/workflows/joining.workflow.md");
+  writeFileSync(file, `---
+name: Joining
+nodes:
+  - {id: one, agent: sender, mode: async, next: join}
+  - {id: two, agent: writer, mode: async, next: join}
+  - {id: join, agent: writer, inputs: {a: one.text, b: two.text}}
+---
+`);
+  await page.reload();
+  await start(page, "Joining", "go");
+  await page.waitForTimeout(1200);
+  await page.getByRole("button", { name: "Allow" }).click();
+  await expect(page.locator(".run > header")).toContainText("Completed");
+  const times = page.getByRole("list", { name: "When each step ran" });
+  const bar = async (name: string) => (await times.getByRole("button", { name: new RegExp(`^${name}, started`) }).locator(".ran").boundingBox())!;
+  const [one, two, join_] = [await bar("one"), await bar("two"), await bar("join")];
+  expect(one.x).toBeLessThan(two.x + two.width);
+  expect(two.x).toBeLessThan(one.x + one.width);
+  expect(join_.x).toBeGreaterThanOrEqual(Math.max(one.x + one.width, two.x + two.width) - 2);
+  const row = (await times.getByRole("button", { name: /^join/ }).boundingBox())!;
+  expect([join_.y > row.y, join_.y + join_.height < row.y + row.height]).toEqual([true, true]); // In its own row
+  await expect(times.getByRole("button", { name: /^one, .* of which \d\.\ds waiting for approval$/ })).toBeVisible();
+  await page.reload(); // It is worked out again from what was saved
+  expect((await bar("one")).width).toBeCloseTo(one.width, 0);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/times.png`, fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  if (process.env.SHOTS) await page.locator(".timeline").screenshot({ path: `${process.env.SHOTS}/times-phone.png` });
 });

@@ -258,6 +258,27 @@ button.step { pointer-events: all; } /* React Flow turns this off for steps that
 .step.held .step-words { color: var(--ink); }
 .step[aria-pressed="true"] { outline: 3px solid var(--ink); outline-offset: 2px; }
 
+.timeline { display: grid; gap: 0.5rem; grid-template-columns: minmax(0, 1fr); }
+.timeline ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.15rem; }
+.timeline button, .timeline .scale { display: grid; grid-template-columns: 9rem minmax(0, 1fr) 4.5rem; gap: 0.75rem; align-items: center; padding: 0.2rem 0.6rem; }
+.timeline button { width: 100%; min-height: 2rem; text-align: left; border-color: transparent; background: none; }
+.timeline button[aria-pressed="true"] { background: var(--plate); box-shadow: inset 4px 0 var(--ink); }
+.timeline .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.timeline .took { font-size: 0.875rem; font-weight: 500; color: var(--soft); text-align: right; white-space: nowrap; }
+.timeline .track { position: relative; height: 1rem; }
+.timeline .scale { border: 2px solid transparent; font-size: 0.875rem; color: var(--soft); }
+.timeline .scale .track { grid-column: 2; }
+.timeline .scale .track > span { position: absolute; padding-left: 0.2rem; border-left: 1px solid var(--edge); line-height: 1rem; white-space: nowrap; }
+.timeline .ran { position: absolute; inset-block: 0; min-width: 2px; margin-right: -2px; overflow: hidden; border-radius: 2px; background: var(--done); }
+.timeline .ran.running, .timeline .ran.held { background: var(--run); }
+.timeline .ran.failed { background: var(--bad); }
+.timeline .ran.cancelled, .timeline .ran.skipped { background: var(--soft); }
+.timeline .wait, .key-wait::before { background: repeating-linear-gradient(135deg, var(--held) 0 4px, var(--panel) 4px 7px); }
+.timeline .wait { position: absolute; inset-block: 0; }
+.timeline .item-end { position: absolute; inset-block: 0; width: 2px; background: var(--panel); }
+.key-wait { font-size: 0.875rem; color: var(--soft); }
+.key-wait::before { content: ""; display: inline-block; width: 1.75rem; height: 0.8rem; margin-right: 0.5rem; vertical-align: middle; }
+
 .steps { display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: 1.5rem; align-items: start; }
 .steps > ol { display: grid; gap: 0.25rem; }
 .steps > ol button { width: 100%; text-align: left; border-color: transparent; background: none; overflow-wrap: anywhere; }
@@ -315,6 +336,8 @@ button.step { pointer-events: all; } /* React Flow turns this off for steps that
 .tool pre { max-height: 24rem; overflow: auto; }
 
 @media (max-width: 760px) {
+  .timeline button, .timeline .scale { grid-template-columns: minmax(0, 1fr) auto; gap: 0.2rem 0.75rem; }
+  .timeline .track, .timeline .scale .track { grid-column: 1 / -1; order: 3; }
   .look.filled { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); }
   .page { grid-template-columns: minmax(0, 1fr); align-content: start; }
   .page > nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--edge); padding: 1rem; }

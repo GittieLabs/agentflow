@@ -124,6 +124,7 @@ export interface StepRecord {
 }
 
 export interface Run extends Omit<RunSummary, "waiting"> {
+  updated_at: string;
   variables: Record<string, string>;
   tokens: Record<string, number>;
   answer: string;

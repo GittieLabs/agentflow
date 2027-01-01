@@ -92,6 +92,11 @@ function LineDrawing({ data }: EdgeProps<LineEdge>) {
   );
 }
 
+// Every size is known. Otherwise each update would take the lines away until the steps had been measured again
+const SIZED = {
+  ...BOX, measured: BOX, handles: ([["target", Position.Left, 0], ["source", Position.Right, BOX.width]] as const)
+    .map(([type, position, x]) => ({ type, position, x, y: BOX.height / 2, width: 1, height: 1 })),
+};
 const NODE_TYPES = { step: StepBox };
 const EDGE_TYPES = { line: LineDrawing };
 
@@ -115,7 +120,7 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
   const shape = JSON.stringify(steps);
   const { boxes, lines, width, height } = useMemo(() => layout(JSON.parse(shape)), [shape]);
   const nodes: StepNode[] = steps.map((step, index) => ({
-    id: step.id, type: "step", position: boxes[index]!, ...BOX,
+    id: step.id, type: "step", position: boxes[index]!, ...SIZED,
     data: { step, shown: shown?.[step.id], marks: marks(steps, step.id), selected: selected === step.id, onSelect },
   }));
   const pressable = !!onSelectLine;

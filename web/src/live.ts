@@ -1,7 +1,7 @@
 /** Keeping the page up to date. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { runPath, type RunState } from "./api";
-import { addEvents, addTotals, type RunEvent, type StepActivity } from "./run";
+import { addEvents, addTimes, addTotals, type RunEvent, type StepActivity, type StepTimes } from "./run";
 
 const isVisible = () => document.visibilityState !== "hidden";
 
@@ -50,10 +50,11 @@ export interface Watched {
   state: RunState | null;
   activity: StepActivity;
   totals: Record<string, number>;
+  times: StepTimes;
   connection: "open" | "lost" | "missing";
 }
 
-const NOTHING: Watched = { state: null, activity: {}, totals: {}, connection: "open" };
+const NOTHING: Watched = { state: null, activity: {}, totals: {}, times: {}, connection: "open" };
 
 /** Follow a run. Give the component a key, so that each run starts afresh. */
 export function useRun(id: string, onSignedOut: () => void): Watched {
@@ -80,6 +81,7 @@ export function useRun(id: string, onSignedOut: () => void): Watched {
       last.current = events.at(-1)!.seq;
       setWatched((before) => ({
         ...before, activity: addEvents(before.activity, events), totals: addTotals(before.totals, events),
+        times: addTimes(before.times, events),
       }));
     });
     source.addEventListener("state", (message) => {

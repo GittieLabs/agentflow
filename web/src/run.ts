@@ -131,3 +131,51 @@ export function addTotals(before: Record<string, number>, events: RunEvent[]): R
   const found = events.filter(({ type, data }) => type === "node_started" && typeof data.total === "number");
   return found.length ? { ...before, ...Object.fromEntries(found.map(({ data }) => [data.node, data.total])) } : before;
 }
+
+/** When a step ran. */
+export interface Times {
+  started: string;
+  /** Missing until it ends, and if the run ended first. */
+  ended?: string;
+  /** When it waited for a person: from and to, in milliseconds. */
+  waits: [number, number][];
+  /** When each repetition ended. */
+  items: string[];
+}
+
+export type StepTimes = Record<string, Times>;
+
+/** Put waits in order, and join those that overlap, so that none is counted twice. */
+export function joined(waits: [number, number][]): [number, number][] {
+  const result: [number, number][] = [];
+  for (const [from, to] of [...waits].sort((a, b) => a[0] - b[0])) {
+    const last = result.at(-1);
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else result.push([from, to]);
+  }
+  return result;
+}
+
+/** Return when steps ran with more events added, leaving what it was given unchanged. */
+export function addTimes(before: StepTimes, events: RunEvent[]): StepTimes {
+  let times = before;
+  for (const { time, type, data } of events) {
+    const step = data.node;
+    if (typeof step !== "string") continue;
+    if (type === "node_started") {
+      times = { ...times, [step]: { started: time, waits: [], items: [] } };
+      continue;
+    }
+    const now = times[step];
+    if (!now) continue;
+    let more: Partial<Times> | undefined;
+    if (type === "node_completed" || type === "error") more = { ended: time };
+    else if (type === "foreach_iteration") more = { items: [...now.items, time] };
+    else if (type === "tool_approval" && data.waited > 0) {
+      const answered = Date.parse(time);
+      more = { waits: joined([...now.waits, [Math.round(answered - data.waited * 1000), answered]]) };
+    }
+    if (more) times = { ...times, [step]: { ...now, ...more } };
+  }
+  return times;
+}
