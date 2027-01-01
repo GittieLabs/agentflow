@@ -15,6 +15,7 @@ class LLMProvider(Protocol):
         tools: list[dict[str, Any]] | None = None,
         max_tokens: int = 4096,
         temperature: float = 0.7,
+        params: dict[str, Any] | None = None,
     ) -> AgentResponse: ...
 ```
 
@@ -22,7 +23,8 @@ Your provider must:
 
 1. Accept a list of `Message` objects and a system prompt
 2. Optionally handle tool definitions
-3. Return an `AgentResponse`
+3. Accept `params`, the agent's own settings for its model, and pass on what your service takes
+4. Return an `AgentResponse`
 
 ## Example: Ollama Provider
 
@@ -55,6 +57,7 @@ class OllamaProvider:
         tools: list[dict[str, Any]] | None = None,
         max_tokens: int = 4096,
         temperature: float = 0.7,
+        params: dict[str, Any] | None = None,
     ) -> AgentResponse:
         # Convert AgentFlow messages to Ollama format
         ollama_messages = []
@@ -121,6 +124,7 @@ async def chat(
     tools: list[dict[str, Any]] | None = None,
     max_tokens: int = 4096,
     temperature: float = 0.7,
+    params: dict[str, Any] | None = None,
 ) -> AgentResponse:
     # Convert tools to provider format
     provider_tools = None
@@ -257,3 +261,16 @@ async def test_provider():
 
 asyncio.run(test_provider())
 ```
+
+## Named results
+
+An agent with a [`returns`](../api/config.md#returns) setting works with any provider. The form is described in the system prompt, and
+AgentFlow checks the answer. If your service can hold an answer to a form, accept it as `answer_form`:
+
+```python
+    async def chat(self, messages, system="", tools=None, max_tokens=4096, temperature=0.7,
+                   params=None, answer_form: dict[str, Any] | None = None) -> AgentResponse:
+```
+
+It is JSON Schema, or `None` for an agent that gives back text. Send it with the request, and return the answer's JSON as `text`. It is only passed
+to a provider whose `chat` names the argument.

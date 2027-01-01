@@ -33,6 +33,34 @@ context_files:
 - **tools** (`list[str]`): Tools in the `ToolRegistry` this agent may use, by name. Empty means all of them
 - **tool_definitions** (`list[ToolDefinition]`): Inline JSON Schema tool definitions
 - **context_files** (`list[str]`): Sub-configs or rules linked directly into the prompt
+- **returns** (`dict[str, Result]`): The named results that the agent gives back, in order. Empty means text. See below
+
+### `returns`
+
+```yaml
+returns:
+  title: text            # The same as {kind: text}
+  sections:
+    kind: list
+    about: In the order they should be read
+    each:                # Leave it out if each item is text
+      heading: text
+      words: number
+  warning: {kind: text, optional: true}
+  verdict:
+    kind: choice
+    choices: [publish, rewrite]
+```
+
+- **kind** (`str`): `text`, `choice`, `yes or no`, `number` or `list`. A part in `each` can be any of them but `list`
+- **about** (`str`): What the model should give there
+- **choices** (`list[str]`): For a `choice`, what it can be
+- **each** (`dict[str, Part]`): For a `list`, the parts of each item
+- **optional** (`bool`): Whether it can be left out. Its value is then `None` (default: `false`)
+
+The values are in `NodeOutput.artifacts`, and a later step takes one with `plan.artifacts.title`. `NodeOutput.text` has all of them as one
+readable text. Names have up to 60 letters without accents, numbers, `-` and `_`. `results` can't be used, as a repeated step's list
+has that name. If the model's answer doesn't fit twice in a row, the run raises `ResultError`, a `ValueError`.
 
 ## Router Config (`router.prompt.md`)
 

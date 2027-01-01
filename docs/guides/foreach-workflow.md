@@ -4,6 +4,27 @@ AgentFlow supports repeating operations over arrays of data using the `foreach` 
 
 This guide walks through assembling a **Resume Conversion pipeline**. The pipeline extracts resumes from an API tool call, iterates through each candidate's resume individually in parallel, and then aggregates the results.
 
+!!! tip "An agent can make the list"
+
+    Since 0.22.0 you don't need a Python function for this. Give the agent a `returns` setting with a list, and repeat for it:
+
+    ```yaml
+    # planner.prompt.md
+    returns:
+      sections:
+        kind: list
+        each: {heading: text, covers: text}
+    ```
+
+    ```yaml
+    # article.workflow.md
+    nodes:
+      - {id: plan, agent: planner, next: write}
+      - {id: write, agent: section-writer, foreach: plan.artifacts.sections, inputs: {message: __loop__.text}}
+    ```
+
+    [Plan, then write each section](browser.md#plan-then-write-each-section) makes this in the browser, step by step.
+
 ## 1. Defining the Agent Functions
 
 We divide the problem into two parts:

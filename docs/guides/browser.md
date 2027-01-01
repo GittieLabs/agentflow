@@ -105,8 +105,12 @@ Striped parts are time spent waiting for a person's approval. Select a bar to op
 ![A bar for each of the five steps. Two start together, and the last is mostly waiting for approval](../images/browser-times.png)
 
 To read what one step passed to another, press the line between them, or open the second step and choose a source under
-**Received**. Runs keep each step's output. They don't keep named results, so for those you see what the next step was
-given. Runs from before 0.19.0 show their times, but not what was passed.
+**Received**. For a [named result](#what-an-agent-gives-back), you see its value, or each item if the next step repeated for a list.
+
+A step that gives back named results shows them under **Results**, each with its name. **Output** has all of them as one text.
+
+Python functions that don't say what they give back, and runs from before 0.22.0, don't have named results here, so you see what
+the next step was given. Runs from before 0.19.0 show their times, but not what was passed.
 
 ## Editing agents
 
@@ -123,6 +127,40 @@ instructions, model, tools, shared text and limits. Mistakes appear beside their
 
 **Shared text** works the same way. Its page lists the agents that use it. To try a change to it, choose one
 of those agents.
+
+### What an agent gives back
+
+An agent usually gives back text. Choose **Named results** under **Gives back** when later steps need parts of its answer, such as a
+list to repeat for.
+
+![An agent that gives back a title, and a list of sections with a heading and what to cover](../images/browser-results.png)
+
+| Kind | What the model has to give | Example |
+|---|---|---|
+| Text | Any text, with Markdown if you like | The title |
+| One of a list | Exactly one of your choices | `publish` or `rewrite` |
+| Yes or no | One of the two | Is it ready? |
+| Number | A number, with or without decimals | How many words |
+| List | Any number of items. Each is text, or has named parts of the other kinds | The sections, each with a heading |
+
+- **What it is** tells the model what you want there. It is worth writing when the name doesn't say enough.
+- **The order matters.** The model makes them in this order. If you want it to think before it decides, put its reasons
+  above its decision.
+- **Can be left out** is for something that may not exist, such as a warning. Otherwise a model has to give something, and
+  may make it up. A step that receives one that was left out gets nothing in its place.
+- **Names** have up to 60 letters without accents, numbers, `-` and `_`.
+- The form replaces the agent's usual answer. If it should also write an article, add a Text result for it.
+
+You don't need to describe the form in the instructions. AgentFlow does that, and asks the provider to hold the model to it where it
+can. Either way, it checks the answer. If something is missing or wrong, the model is told what, and asked once more. If it is wrong
+again, the step fails and says why, so a later step never gets a wrong kind of value. An answer that is cut off fails at once: raise
+**Longest reply**.
+
+**Renaming a result** changes the steps that use it, and the review shows those workflows too. It doesn't change Python
+code, so ask a developer if a function reads it by name. **Removing** one that steps use isn't possible until they use something else.
+
+**Keep private information out of names, choices and descriptions.** Providers can keep the form for a day or so to answer faster, separately
+from your messages.
 
 ## Editing workflows
 
@@ -213,7 +251,7 @@ When that can happen, the page names the steps, and a button changes them all.
 |---|---|
 | The run's message | What the person typed to start the run. Only for first steps |
 | The output of a step | That step's whole answer. Only steps that have always finished by then are listed |
-| A named result of a step | A value that a Python function stored under a name. Its developer can tell you the name |
+| A named result of a step | One part of what the step gives back, which you choose from a list. Only steps that have some are offered. For a Python function that doesn't say what it gives back, type the name that its developer tells you |
 | Fixed text | The same text each time |
 | The current item | In a repeated step, the item of the list that it is working on |
 | The results so far | In a repeated step, the answers for the items before this one |
@@ -225,8 +263,30 @@ that say what the part is.
 ### Repeating a step
 
 **Repeat for each item in a list** runs a step once for each item. Choose the step that makes the list, and the
-list's name. The page suggests names from past runs. A Python function can make a list. A repeated step makes one
-too, called `results`, so another step can repeat for each of its answers.
+list. An agent or a Python function can make one. If the step that you choose doesn't, the page links to its agent, where you can add
+one. For a Python function that doesn't say what it gives back, you type the name, and the page suggests those from past runs.
+
+A repeated step makes a list too, called `results`, so another step can repeat for each of its answers.
+
+### Plan, then write each section
+
+A model writes a better long text in parts. This workflow plans an article and then writes its sections one by one, without
+any code.
+
+1. Choose **New agent**, and call it `planner`. Instructions: "Plan an article about the topic you are given."
+2. Under **Gives back**, choose **Named results**. Call the first `title`.
+3. Press **Add a result**. Call it `sections`, and choose **List** as its kind. Under **Each item is**, choose **Several named parts**. Call the
+   first part `heading`. Press **Add a part**, and call that one `covers`, with "What to say in it" under **What it is**. Save the agent.
+4. Make a second agent, `section-writer`. Instructions: "Write the section you are given, in about 150 words. Start with its heading."
+   Leave **Gives back** as text, and save.
+5. Choose **New workflow**. Its first step runs `planner`. Call it `plan`.
+6. Press **Add a step to follow this**, choose `section-writer`, and call the step `write`.
+7. Tick **Repeat for each item in a list**. The page chooses `sections` from `plan`, as that is its only list.
+8. To tell each section which article it belongs to, press **Add another source**, choose **A named result of plan**, and then `title`.
+9. Press **Review and save**, and run it with a topic as the message.
+
+In the run, select `plan` to read the title and each section's plan. Select `write` to read each section. The answer has all of them, in
+order.
 
 ## Saving changes
 

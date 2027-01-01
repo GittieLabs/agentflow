@@ -1,0 +1,594 @@
+{
+ "anthropic": [
+  [
+   {
+    "model": "m",
+    "max_tokens": 4096,
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "temperature": 0.7
+   }
+  ],
+  [
+   {
+    "model": "m",
+    "max_tokens": 4096,
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "system": "Be brief.",
+    "tools": [
+     {
+      "name": "look",
+      "description": "Look.",
+      "input_schema": {
+       "type": "object",
+       "properties": {
+        "q": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "q"
+       ]
+      }
+     }
+    ],
+    "temperature": 0.7
+   }
+  ],
+  [
+   {
+    "model": "m",
+    "max_tokens": 9,
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Looking."
+       },
+       {
+        "type": "tool_use",
+        "id": "c1",
+        "name": "look",
+        "input": {
+         "q": "x"
+        }
+       }
+      ]
+     },
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "tool_result",
+        "tool_use_id": "c1",
+        "content": "found"
+       }
+      ]
+     }
+    ],
+    "tools": [
+     {
+      "name": "look",
+      "description": "Look.",
+      "input_schema": {
+       "type": "object",
+       "properties": {
+        "q": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "q"
+       ]
+      }
+     }
+    ],
+    "temperature": 0.1
+   }
+  ],
+  [
+   {
+    "model": "m",
+    "max_tokens": 4096,
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "temperature": 0.7,
+    "output_config": {
+     "effort": "high"
+    }
+   }
+  ],
+  [
+   {
+    "model": "m",
+    "max_tokens": 4096,
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "temperature": 0.7
+   },
+   {
+    "model": "m",
+    "max_tokens": 4096,
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ]
+   }
+  ]
+ ],
+ "openai_compat": [
+  [
+   {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "temperature": 0.7,
+    "max_tokens": 4096
+   }
+  ],
+  [
+   {
+    "model": "m",
+    "messages": [
+     {
+      "role": "system",
+      "content": "Be brief."
+     },
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "temperature": 0.7,
+    "max_tokens": 4096,
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "look",
+       "description": "Look.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "q": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "q"
+        ]
+       }
+      }
+     }
+    ]
+   }
+  ],
+  [
+   {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "assistant",
+      "content": "Looking.",
+      "tool_calls": [
+       {
+        "id": "c1",
+        "type": "function",
+        "function": {
+         "name": "look",
+         "arguments": "{\"q\": \"x\"}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "c1",
+      "content": "found"
+     }
+    ],
+    "temperature": 0.1,
+    "max_tokens": 9,
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "look",
+       "description": "Look.",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "q": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "q"
+        ]
+       }
+      }
+     }
+    ]
+   }
+  ],
+  [
+   {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "temperature": 0.7,
+    "max_tokens": 4096,
+    "reasoning_effort": "high"
+   }
+  ],
+  [
+   {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "temperature": 0.7,
+    "max_tokens": 4096
+   },
+   {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "max_tokens": 4096
+   }
+  ]
+ ],
+ "openai_responses": [
+  [
+   {
+    "model": "m",
+    "input": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "max_output_tokens": 4096,
+    "temperature": 0.7,
+    "store": false,
+    "include": [
+     "reasoning.encrypted_content"
+    ]
+   }
+  ],
+  [
+   {
+    "model": "m",
+    "input": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "max_output_tokens": 4096,
+    "instructions": "Be brief.",
+    "tools": [
+     {
+      "type": "function",
+      "name": "look",
+      "description": "Look.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "q": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "q"
+       ]
+      },
+      "strict": false
+     }
+    ],
+    "temperature": 0.7,
+    "store": false,
+    "include": [
+     "reasoning.encrypted_content"
+    ]
+   }
+  ],
+  [
+   {
+    "model": "m",
+    "input": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "assistant",
+      "content": "Looking."
+     },
+     {
+      "type": "function_call",
+      "call_id": "c1",
+      "name": "look",
+      "arguments": "{\"q\": \"x\"}"
+     },
+     {
+      "type": "function_call_output",
+      "call_id": "c1",
+      "output": "found"
+     }
+    ],
+    "max_output_tokens": 9,
+    "tools": [
+     {
+      "type": "function",
+      "name": "look",
+      "description": "Look.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "q": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "q"
+       ]
+      },
+      "strict": false
+     }
+    ],
+    "temperature": 0.1,
+    "store": false,
+    "include": [
+     "reasoning.encrypted_content"
+    ]
+   }
+  ],
+  [
+   {
+    "model": "m",
+    "input": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "max_output_tokens": 4096,
+    "temperature": 0.7,
+    "text": {
+     "verbosity": "low"
+    },
+    "store": false,
+    "include": [
+     "reasoning.encrypted_content"
+    ]
+   }
+  ],
+  [
+   {
+    "model": "m",
+    "input": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "max_output_tokens": 4096,
+    "temperature": 0.7,
+    "store": false,
+    "include": [
+     "reasoning.encrypted_content"
+    ]
+   },
+   {
+    "model": "m",
+    "input": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ],
+    "max_output_tokens": 4096,
+    "store": false,
+    "include": [
+     "reasoning.encrypted_content"
+    ]
+   }
+  ]
+ ],
+ "google_genai": [
+  [
+   {
+    "model": "m",
+    "contents": [
+     {
+      "role": "user",
+      "parts": [
+       {
+        "text": "Hi"
+       }
+      ]
+     }
+    ],
+    "config": {
+     "max_output_tokens": 4096,
+     "temperature": 0.7
+    }
+   }
+  ],
+  [
+   {
+    "model": "m",
+    "contents": [
+     {
+      "role": "user",
+      "parts": [
+       {
+        "text": "Hi"
+       }
+      ]
+     }
+    ],
+    "config": {
+     "max_output_tokens": 4096,
+     "temperature": 0.7,
+     "system_instruction": "Be brief.",
+     "tools": [
+      {
+       "function_declarations": [
+        {
+         "name": "look",
+         "description": "Look.",
+         "parameters": {
+          "type": "object",
+          "properties": {
+           "q": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "q"
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  [
+   {
+    "model": "m",
+    "contents": [
+     {
+      "role": "user",
+      "parts": [
+       {
+        "text": "Hi"
+       }
+      ]
+     },
+     {
+      "role": "model",
+      "parts": [
+       {
+        "text": "Looking."
+       },
+       {
+        "function_call": {
+         "name": "look",
+         "args": {
+          "q": "x"
+         }
+        }
+       }
+      ]
+     },
+     {
+      "role": "user",
+      "parts": [
+       {
+        "function_response": {
+         "name": "look",
+         "response": {
+          "result": "found"
+         }
+        }
+       }
+      ]
+     }
+    ],
+    "config": {
+     "max_output_tokens": 9,
+     "temperature": 0.1,
+     "tools": [
+      {
+       "function_declarations": [
+        {
+         "name": "look",
+         "description": "Look.",
+         "parameters": {
+          "type": "object",
+          "properties": {
+           "q": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "q"
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  [
+   {
+    "model": "m",
+    "contents": [
+     {
+      "role": "user",
+      "parts": [
+       {
+        "text": "Hi"
+       }
+      ]
+     }
+    ],
+    "config": {
+     "max_output_tokens": 4096,
+     "temperature": 0.7,
+     "top_k": 3
+    }
+   }
+  ]
+ ]
+}

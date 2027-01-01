@@ -23,7 +23,16 @@ from agentflow.events import (
     EventBus,
 )
 from agentflow.protocols import LLMProvider, ToolDispatcher
+from agentflow.providers._form import REFUSED, WRONG_FORM, accepts_form
 from agentflow.providers._replay import CONTINUES_TURN
+from agentflow.results import (
+    NOT_IN_THE_FORM,
+    ResultError,
+    form_of,
+    read_answer,
+    readable,
+    words_for,
+)
 from agentflow.types import AgentResponse, Message, NodeOutput, Role
 
 logger = logging.getLogger("agentflow.agent")
@@ -43,6 +52,15 @@ _FINAL_REQUEST = (
     "You have reached the limit for this run. Do not call any more tools. Answer now using the "
     "results so far, and say what is incomplete."
 )
+_FINAL_REQUEST_IN_THE_FORM = (
+    "You have reached the limit for this run. Do not call any more tools. Answer now in the form "
+    "that was described, using the results so far."
+)
+_ANSWER_AGAIN = (
+    "That answer can't be used. {} Answer again, with only the JSON object that was described. "
+    "Do not call any tools."
+)
+_CUT_OFF = 'The answer was cut off. Raise "Longest reply", which is max_tokens in the file.'
 
 
 @dataclass
@@ -158,6 +176,8 @@ class AgentExecutor:
         else:
             from agentflow.agent.prompt import PromptTemplate
             system = PromptTemplate(self._prompt_body).render(variables)
+        if self._config.returns:
+            system = "\n\n".join(filter(None, [system, words_for(self._config.returns)]))
 
         # Build messages
         messages = list(history) if history else []
@@ -194,11 +214,62 @@ class AgentExecutor:
                 continue
 
             # No tool use — we're done
+            if self._config.returns:
+                values = await self._named(run, messages, response)
+                return self._output(
+                    run, messages[-1].content, "end_turn", tool_calls_log, messages, values)
             _append_answer(messages, assistant, response.stop_reason)
             return self._output(run, response.text, response.stop_reason, tool_calls_log, messages)
 
-        text = await self._final_answer(run, messages, limit, tool_calls_log)
+        await self._say_limit(run, limit)
+        if self._config.returns:
+            # Sent but not kept, as in `_final_answer`
+            request = Message(role=Role.USER, content=_FINAL_REQUEST_IN_THE_FORM,
+                              metadata={CONTINUES_TURN: True})
+            asked = [*messages, request]
+            values = await self._named(run, asked, await self._call_llm(run, asked))
+            messages.append(Message(role=Role.ASSISTANT, content=asked[-1].content))
+            return self._output(run, asked[-1].content, limit, tool_calls_log, messages, values)
+        text = await self._final_answer(run, messages, tool_calls_log)
         return self._output(run, text, limit, tool_calls_log, messages)
+
+    async def _named(
+        self, run: _Run, messages: list[Message], response: AgentResponse
+    ) -> dict[str, Any]:
+        """Return an answer's named results, asking once more if it isn't in their form.
+
+        The answer is added to ``messages``, after any earlier one and what was wrong
+        with it.
+
+        Raises:
+            ResultError: if there is no answer that can be used.
+        """
+        for last in (False, True):
+            ended = response.metadata.get("ended")
+            if response.stop_reason == "max_tokens":
+                raise ResultError(_CUT_OFF)
+            if ended == REFUSED:
+                raise ResultError("The model refused to answer.")
+            answer, wrong = _assistant_message(response), NOT_IN_THE_FORM
+            text = "" if ended == WRONG_FORM else (response.text or "").strip()
+            if text and not response.tool_calls:
+                try:
+                    values = read_answer(self._config.returns, text)
+                except ResultError as exc:
+                    wrong = str(exc)
+                else:
+                    messages.append(answer)
+                    return values
+            if last:
+                break
+            if text or (response.tool_calls and ended != WRONG_FORM):
+                _append_answer(messages, answer, response.stop_reason)
+                messages.append(Message(  # Part of the same turn, so that Claude's thinking stays
+                    role=Role.USER, content=_ANSWER_AGAIN.format(wrong),
+                    metadata={CONTINUES_TURN: True},
+                ))
+            response = await self._call_llm(run, messages)
+        raise ResultError(wrong)
 
     def _limit_reached(self, run: _Run) -> str | None:
         """Name the limit this run has reached, if any."""
@@ -214,18 +285,7 @@ class AgentExecutor:
             return "max_seconds"
         return None
 
-    async def _final_answer(
-        self,
-        run: _Run,
-        messages: list[Message],
-        limit: str,
-        tool_calls: list[dict[str, Any]],
-    ) -> str:
-        """Ask for an answer from the results so far, or fall back to the results.
-
-        The system prompt and tools stay the same because some providers tie
-        their saved reasoning to both. Any further tool calls are ignored.
-        """
+    async def _say_limit(self, run: _Run, limit: str) -> None:
         logger.warning("Agent %s reached %s", self._config.name, limit)
         if self._events:
             await self._events.emit(LOOP_LIMIT_REACHED, {
@@ -236,6 +296,17 @@ class AgentExecutor:
                 "rounds": run.calls,
             })
 
+    async def _final_answer(
+        self,
+        run: _Run,
+        messages: list[Message],
+        tool_calls: list[dict[str, Any]],
+    ) -> str:
+        """Ask for an answer from the results so far, or fall back to the results.
+
+        The system prompt and tools stay the same because some providers tie
+        their saved reasoning to both. Any further tool calls are ignored.
+        """
         # Sent but not kept: continuing later must not repeat "no more tools".
         # The answer is kept as text, since its reasoning refers to the request.
         request = Message(
@@ -262,6 +333,7 @@ class AgentExecutor:
         stop_reason: str,
         tool_calls: list[dict[str, Any]],
         messages: list[Message],
+        values: dict[str, Any] | None = None,
     ) -> NodeOutput:
         metadata: dict[str, Any] = {
             "usage": run.usage,
@@ -275,8 +347,10 @@ class AgentExecutor:
         return NodeOutput(
             node_id=run.node_id or "default",
             agent_id=self._config.name,
-            text=text,
+            text=text if values is None else readable(self._config.returns, values),
+            artifacts=values or {},
             metadata=metadata,
+            returns=None if values is None else tuple(values),
             # Without live SDK objects, so the output can be stored
             messages=[
                 replace(m, metadata={k: v for k, v in m.metadata.items() if k[:1] != "_"})
@@ -303,6 +377,8 @@ class AgentExecutor:
             max_tokens=self._config.max_tokens,
             temperature=self._config.temperature,
             params=self._config.params or None,
+            **({"answer_form": form_of(self._config.returns)}
+               if self._config.returns and accepts_form(self._llm) else {}),
         )
 
         used = {key: (response.usage or {}).get(key) or 0 for key in _USAGE_KEYS}

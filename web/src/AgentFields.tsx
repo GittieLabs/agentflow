@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import type { Choices, Values } from "./api";
 import type { Editing } from "./edit";
 import { Field, fieldId, controlFor, TextField } from "./Field";
+import { moved, useListFocus } from "./focus";
 import { Markdown } from "./Markdown";
+import { Returns } from "./Returns";
 import { asText } from "./text";
 
 const asList = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
@@ -14,6 +16,7 @@ export function AgentFields({ editing, choices }: { editing: Editing; choices: C
       <TextField editing={editing} field="name" label="Name" />
       <TextField editing={editing} field="description" label="Description" hint="Shown where people choose what to run." />
       <Body editing={editing} label="Instructions" hint="What the model is told to do. Write {{topic}} to ask for a value when it runs." />
+      <Returns editing={editing} />
       <Model editing={editing} choices={choices} />
       <Tools editing={editing} choices={choices} />
       <SharedText editing={editing} choices={choices} />
@@ -164,28 +167,14 @@ function Tools({ editing, choices }: { editing: Editing; choices: Choices }) {
 
 function SharedText({ editing, choices }: { editing: Editing; choices: Choices }) {
   const chosen = asList(editing.values.context_files);
-  const list = useRef<HTMLUListElement>(null);
-  const [moved, setMoved] = useState<{ name: string; by: number } | null>(null);
+  const { list, changed } = useListFocus<HTMLUListElement>();
   const label = (name: string) => choices.texts.find((text) => text.name === name)?.label ?? name;
   const unused = choices.texts.filter(({ name }) => !chosen.includes(name));
   const locked = "context_files" in editing.opened!.locked;
 
-  useEffect(() => {
-    if (!moved) return;
-    // A button that can't be pressed any more would lose the focus
-    const item = [...list.current!.children].find((each) => (each as HTMLElement).dataset.name === moved.name);
-    const [up, down] = item?.querySelectorAll("button") ?? [];
-    const wanted = moved.by < 0 ? up : down;
-    (wanted?.disabled ? (wanted === up ? down : up) : wanted)?.focus();
-    setMoved(null);
-  }, [moved]);
-
-  const move = (name: string, by: number) => {
-    const from = chosen.indexOf(name);
-    const next = without(chosen, name);
-    next.splice(from + by, 0, name);
-    editing.set({ context_files: next });
-    setMoved({ name, by });
+  const move = (from: number, by: number) => {
+    editing.set({ context_files: moved(chosen, from, from + by) });
+    changed(by < 0 ? "up" : "down", from + by);
   };
   return (
     <Field editing={editing} field="context_files">
@@ -197,7 +186,7 @@ function SharedText({ editing, choices }: { editing: Editing; choices: Choices }
           {[...chosen, ...unused.map(({ name }) => name)].map((name) => {
             const place = chosen.indexOf(name);
             return (
-              <li key={name} data-name={name} className="ordered">
+              <li key={name} className="ordered">
                 <label>
                   <input
                     type="checkbox" checked={place >= 0} disabled={locked} aria-label={label(name)}
@@ -208,10 +197,10 @@ function SharedText({ editing, choices }: { editing: Editing; choices: Choices }
                 </label>
                 {place >= 0 && chosen.length > 1 && !locked && (
                   <span className="move">
-                    <button type="button" aria-label={`Move ${label(name)} up`} disabled={place === 0} onClick={() => move(name, -1)}>↑</button>
+                    <button type="button" aria-label={`Move ${label(name)} up`} disabled={place === 0} onClick={() => move(place, -1)}>↑</button>
                     <button
                       type="button" aria-label={`Move ${label(name)} down`} disabled={place === chosen.length - 1}
-                      onClick={() => move(name, 1)}
+                      onClick={() => move(place, 1)}
                     >↓</button>
                   </span>
                 )}

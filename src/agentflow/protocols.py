@@ -26,6 +26,11 @@ class LLMProvider(Protocol):
     # passthrough can never silently redirect a call to a different model or
     # a different conversation. Each provider raises ValueError naming the
     # offending key; see `_merge_params`.
+    #
+    # A provider may also accept `answer_form: dict | None = None`: JSON Schema
+    # that the answer should follow, for agents with named results. One that
+    # doesn't is never given it. The form is described in the system prompt
+    # either way, and AgentFlow checks the answer itself.
     async def chat(
         self,
         messages: list[Message],

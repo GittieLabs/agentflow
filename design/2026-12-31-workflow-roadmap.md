@@ -2,7 +2,7 @@
 
 **Status:** Keith chose drawing before routing. On 31 December 2026 Keith asked for tools, domains, Git versions and a
 better sidebar too. They are placed below as a proposal, so releases after 0.20.0 have new numbers. Each release still
-needs its own design and approval.
+needs its own design and approval. 0.17.0 to 0.21.0 are published, and 0.22.0 is built.
 
 **Goal:** a technical person who doesn't write Python can build, understand and run any workflow AgentFlow
 supports. The page gains features in an order where each release is useful alone and nothing is built twice.
@@ -19,7 +19,7 @@ supports. The page gains features in an order where each release is useful alone
 | Stop or carry on after a failure | Yes | No | 0.18.0 |
 | Approve a tool | Yes | Yes | 0.17.0, on the agent |
 | Draw steps and connections | Not needed | | 0.20.0 |
-| Agents that return lists or named values | No. Only Python functions can | | |
+| Agents that return lists or named values | Yes, since 0.22.0 | 0.22.0, in the diagram and in runs | 0.22.0, on the agent |
 | Choose a path (routing) | **Not inside a workflow.** Rules and a model can choose an agent for a message, but only from Python | | |
 | Pause for a person | Only to approve a tool | | |
 | Retry, or a time limit for a step | No. Agents have a time limit | | |
@@ -129,7 +129,8 @@ it says nothing, so new Docker projects will include it. See the [design](2027-0
 
 ### 0.22.0: Name what comes out
 An agent can declare what it returns: text, a choice from a list, yes or no, a number, or a list. Later steps choose from
-those names instead of typing them. Python functions can declare theirs too.
+those names instead of typing them. Python functions can declare theirs too. See the
+[design](2027-01-01-release-0.22.0-design.md).
 **Why before tools and routing:** a tool's inputs and output are described the same way, and choosing a path by searching
 an agent's prose is unreliable. It also lets a non-developer make a list to repeat over, which needs Python today.
 

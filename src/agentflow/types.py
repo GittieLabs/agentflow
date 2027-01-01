@@ -71,6 +71,8 @@ class AgentResponse:
     usage: dict[str, int] = field(default_factory=dict)
     raw: Any = None  # Original provider response for debugging
     metadata: dict[str, Any] = field(default_factory=dict)  # Provider-specific metadata (e.g. thinking text)
+    # "ended" in it says that the model wouldn't answer ("refused"), or that the provider couldn't
+    # keep the answer to the form it was given ("wrong form")
     # JSON-safe data this provider needs to send the turn back. See providers/_replay.py.
     replay: dict[str, Any] | None = None
 
@@ -88,3 +90,6 @@ class NodeOutput:
     messages: list[Message] = field(default_factory=list)
     # For a ``foreach`` step, each repetition's own output, in order.
     iterations: list[NodeOutput] = field(default_factory=list)
+    # The named results that were promised, which are in ``artifacts`` unless the
+    # step failed. None if nothing was promised.
+    returns: tuple[str, ...] | None = None

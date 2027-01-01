@@ -88,7 +88,8 @@ async def test_requests_that_make_no_sense(make, wrong):
 @pytest.mark.parametrize("value", [None, 5, ["a", 1], {"a": 1}, "x", True, 1e999])
 async def test_values_of_any_type_are_answered(make, value):
     async with Page(make()) as page:
-        for field in ("name", "tools", "max_tokens", "max_seconds", "body", "model", "other"):
+        for field in ("name", "tools", "max_tokens", "max_seconds", "returns", "body", "model",
+                      "other"):
             sent = await body(page)
             sent["changes"] = {field: value if value != 1e999 else 10**400}
             assert (await page.post("/api/edit/preview", **sent)).status_code == 200
@@ -123,6 +124,22 @@ async def test_trying_without_saving(make, tmp_path):
         late = await page.post("/api/runs", kind="agent", target="writer", message="hi",
                                variables={}, edit=change)
         assert late.status_code == 409
+
+
+async def test_changing_what_an_agent_gives_back(make, tmp_path):
+    row = {"name": "title", "was": None, "kind": "text", "about": "Short", "choices": [],
+           "each": None, "optional": False}
+    async with Page(make()) as page:
+        wrong = await page.post("/api/edit/preview", **await body(page, returns=[{**row, "kind": "x"}]))
+        assert wrong.json()["problems"][0]["setting"] == "returns.0.kind"
+        saved = await page.post("/api/edit/save", **await body(page, returns=[row]))
+        assert saved.status_code == 200 and "about: Short" in (tmp_path / WRITER).read_text()
+        assert (await opened(page))["values"]["returns"] == [{**row, "was": "title"}]
+        choices = (await page.client.get("/api/edit/choices")).json()
+        assert choices["results"]["writer"] == [{"name": "title", "kind": "text"}]
+        assert choices["results"]["checker"] == []
+        assert {each["name"]: each["results"] for each in choices["handlers"]} == dict.fromkeys(
+            [each["name"] for each in choices["handlers"]])
 
 
 async def test_when_editing_is_off(make, tmp_path):

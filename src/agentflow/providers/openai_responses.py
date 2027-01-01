@@ -13,6 +13,7 @@ import json
 import logging
 from typing import Any
 
+from agentflow.providers._form import REFUSED, RefusedForms, beside, json_schema, takes
 from agentflow.providers._openai import TemperatureSupport, parse_arguments
 from agentflow.providers._params import merge_params
 from agentflow.providers._replay import dump_all, make_replay, saved_content, thinking_metadata
@@ -39,6 +40,7 @@ class OpenAIResponsesProvider:
         self._client = openai.AsyncOpenAI(api_key=api_key, base_url=base_url)
         self._temperature = TemperatureSupport(model, logger)
         self._encrypts_reasoning = True  # Until the model says otherwise
+        self._refused_forms = RefusedForms()
 
     async def chat(
         self,
@@ -48,6 +50,7 @@ class OpenAIResponsesProvider:
         max_tokens: int = 4096,
         temperature: float = 0.7,
         params: dict[str, Any] | None = None,
+        answer_form: dict[str, Any] | None = None,
     ) -> AgentResponse:
         """Send messages and return an AgentResponse.
 
@@ -80,17 +83,37 @@ class OpenAIResponsesProvider:
         ):
             kwargs["include"] = [*include, _ENCRYPTED_REASONING]
 
+        form: dict[str, Any] = {}
+        if answer_form:
+            schema = {"format": {"type": "json_schema", **json_schema(answer_form)}}
+            form = beside(kwargs, {"text": schema}, provider=_PROVIDER)
+            if self._refused_forms.has(answer_form, tools) or not takes(
+                self._client.responses.create, "text"
+            ):
+                form = {}
+
+        form_refused = False
         while True:
             try:
-                response = await self._client.responses.create(**kwargs)
+                response = await self._client.responses.create(**{**kwargs, **form})
             except openai.BadRequestError as exc:
                 # Each of these removes something, so the loop ends
-                if not (
+                if (
                     self._temperature.drop_if_rejected(kwargs, exc, effort)
                     or self._drop_encrypted_reasoning(kwargs, exc)
                 ):
+                    continue
+                if not form:
                     raise
+                form, form_refused = {}, True
+            except Exception as exc:
+                # Servers that only copy OpenAI's interface can say 422 instead
+                if not form or getattr(exc, "status_code", None) != 422:
+                    raise
+                form, form_refused = {}, True
             else:
+                if form_refused and answer_form:
+                    self._refused_forms.add(answer_form, tools)
                 return self._from_api_response(response)
 
     def _drop_encrypted_reasoning(self, kwargs: dict[str, Any], exc: Any) -> bool:
@@ -180,10 +203,15 @@ class OpenAIResponsesProvider:
                     ToolCall(id=item.call_id, name=item.name, input=arguments, error=error)
                 )
 
+        metadata = thinking_metadata("\n\n".join(thinking_parts))
+        if refusals:
+            metadata["ended"] = REFUSED
         if response.status == "incomplete":
             details = response.incomplete_details
             filtered = details is not None and details.reason == "content_filter"
             stop_reason = "end_turn" if filtered else "max_tokens"
+            if filtered:
+                metadata["ended"] = REFUSED
         else:
             stop_reason = "tool_use" if tool_calls else "end_turn"
 
@@ -200,6 +228,6 @@ class OpenAIResponsesProvider:
             stop_reason=stop_reason,
             usage=usage,
             raw=response,
-            metadata=thinking_metadata("\n\n".join(thinking_parts)),
+            metadata=metadata,
             replay=make_replay(_PROVIDER, self._model, dump_all(response.output)),
         )

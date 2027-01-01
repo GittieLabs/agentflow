@@ -104,6 +104,81 @@ async def test_repeated_steps_are_recorded(make):
     assert record.steps["list"]["output"] == "a,b"
 
 
+PLANNER = {"context/agents/writer.prompt.md": """---
+name: writer
+returns:
+  title: text
+  verdict: {kind: choice, choices: [ready, not yet]}
+  short: {kind: yes or no}
+  words: number
+  tags: list
+  sections: {kind: list, each: {heading: text, words: number}}
+  note: {kind: text, optional: true}
+---
+WRITER
+"""}
+PLANNED = {
+    "title": "Tea", "verdict": "ready", "short": False, "words": 1.5, "tags": ["a", "b"],
+    "sections": [{"heading": "Leaves", "words": 3}], "note": None,
+}
+
+
+def planning(system, message, rounds):
+    return json.dumps(PLANNED) if system.startswith("WRITER") else plainly(system, message, rounds)
+
+
+async def test_named_results_are_kept_with_the_run(make):
+    project = make(PLANNER, reply=planning)
+    record = await run(project)
+    rows = [{"name": name, "value": value} for name, value in PLANNED.items()]
+    for steps in (record.steps, project.runs.get(record.id).steps):
+        assert steps["draft"]["results"] == rows
+        assert steps["draft"]["lists"] == ["sections", "tags"]
+        assert steps["check"]["results"] == []
+    assert record.steps["draft"]["output"].startswith("title: Tea\n\nverdict: ready")
+
+
+async def test_a_functions_named_results_are_kept(make):
+    project = make({**workflow("made", "id: a, handler: count"), "tools/count.py": """
+from agentflow import NodeOutput, handler
+
+@handler(returns={"parts": list[str]})
+def count(message, prior_outputs):
+    return NodeOutput("a", "", "done", artifacts={"parts": ["x"], "other": [1]})
+"""})
+    record = await run(project, "made")
+    assert record.steps["a"]["results"] == [{"name": "parts", "value": ["x"]}]
+    assert record.steps["a"]["lists"] == ["other", "parts"]
+
+
+async def test_steps_without_named_results(make):
+    project = make({**PLANNER, **workflow(
+        "each", "id: list, handler: split, next: go",
+        "id: go, agent: writer, foreach: list.artifacts.items, inputs: {message: __loop__.text}")},
+        reply=planning)
+    record = await run(project, "each", "a,b")
+    assert record.status == "completed"
+    assert [step["results"] for step in record.steps.values()] == [[], []]  # One says nothing
+
+    project.fake.reply = lambda system, message, rounds: "no"
+    record = await run(project)
+    assert record.steps["draft"]["status"] == "failed" and record.steps["draft"]["results"] == []
+
+
+async def test_secrets_in_named_results_are_hidden(make, tmp_path):
+    values = {**PLANNED, "title": f"x {SECRET}", "verdict": SECRET, "tags": [SECRET],
+              "sections": [{"heading": SECRET, "words": 1}]}
+    agent = PLANNER["context/agents/writer.prompt.md"].replace("not yet", SECRET)
+    project = make({"context/agents/writer.prompt.md": agent}, reply=lambda system, message, rounds: (
+        json.dumps(values) if system.startswith("WRITER") else plainly(system, message, rounds)))
+    record = await run(project)
+    kept = {row["name"]: row["value"] for row in project.runs.get(record.id).steps["draft"]["results"]}
+    assert (kept["title"], kept["verdict"], kept["tags"]) == ("x [hidden]", "[hidden]", ["[hidden]"])
+    assert kept["sections"] == [{"heading": "[hidden]", "words": 1}]
+    files = [path for path in (tmp_path / ".agentflow").rglob("*") if path.is_file()]
+    assert not [path for path in files if SECRET in path.read_text()]
+
+
 # ── What agents are given ────────────────────────────────────────────────────
 
 

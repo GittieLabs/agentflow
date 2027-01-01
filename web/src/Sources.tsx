@@ -1,9 +1,13 @@
 /** What a step receives, and the list it repeats for. */
-import { useEffect, useRef, useState } from "react";
-import type { Choices, Source } from "./api";
+import { useRef } from "react";
+import type { Choices, NamedResult, Source } from "./api";
 import { Notes } from "./Field";
+import type { FindFlaw } from "./flow";
+import { moved, useListFocus } from "./focus";
 import { Check, Group, problemsWith, type StepProps } from "./StepForm";
+import { addressOf } from "./Manage";
 import { isGiven, nameFor } from "./receives";
+import { KINDS } from "./Returns";
 import {
   earlier, isFirst, ITEM, lostSources, output, result, RUN, SO_FAR, theRunsMessage, updateStep, type EditedStep,
 } from "./steps";
@@ -37,12 +41,30 @@ function whyLost(source: Source, steps: EditedStep[]): string {
     : `This used ${describe(source)}, which isn't in this workflow any more.`;
 }
 
-/** The names of the lists that a step is known to make. */
-export function listsOf(step: EditedStep | undefined, choices: Choices): string[] {
-  if (!step) return [];
-  if (step.repeats) return ["results"];
-  return choices.handlers.find(({ name }) => name === step.handler)?.lists ?? [];
+/** What a step gives back by name, and whether that is certain to be all. */
+export function resultsOf(step: EditedStep | undefined, choices: Choices): { known: NamedResult[]; certain: boolean } {
+  if (step?.repeats) return { known: [{ name: "results", kind: "list" }], certain: true };
+  if (step?.handler) {
+    const used = choices.handlers.find(({ name }) => name === step.handler);
+    if (used?.results) return { known: used.results, certain: true };
+    return { known: (used?.lists ?? []).map((name) => ({ name, kind: "list" })), certain: false }; // Made in past runs
+  }
+  if (!step?.agent) return { known: [], certain: true };
+  const isKnown = Object.hasOwn(choices.results, step.agent);
+  return { known: isKnown ? choices.results[step.agent]! : [], certain: isKnown };
 }
+
+const areLists = (results: NamedResult[]) => results.filter(({ kind }) => kind === "list");
+
+/** Looks for named results that can't be what they are used for. */
+export const findFlaws = (steps: EditedStep[], choices: Choices): FindFlaw => ({ step, artifact }, isList) => {
+  const from = steps.find(({ id }) => id === step);
+  if (!from || artifact === null) return "";
+  const { known, certain } = resultsOf(from, choices);
+  const found = known.find(({ name }) => name === artifact);
+  if (!certain || (from.repeats && artifact === "error_index")) return ""; // That is the item that failed
+  return !found ? "doesn't exist" : isList && found.kind !== "list" ? "isn't a list" : "";
+};
 
 /** Steps that have finished, in the order they are listed. */
 const before = (steps: EditedStep[], id: string) => {
@@ -55,15 +77,7 @@ export function Receives({ step, steps, choices, problems, onChange, lockedBy }:
   const first = isFirst(steps, step.id);
   const done = before(steps, step.id);
   const lost = lostSources(steps, step.id);
-  const list = useRef<HTMLUListElement>(null);
-  const [moved, setMoved] = useState<{ to: number; by: number } | null>(null);
-  useEffect(() => {
-    if (!moved) return;
-    const [up, down] = list.current!.children[moved.to]!.querySelectorAll<HTMLButtonElement>(".move button");
-    const wanted = moved.by < 0 ? up : down;
-    (wanted?.disabled ? (wanted === up ? down : up) : wanted)?.focus();
-    setMoved(null);
-  }, [moved]);
+  const { list, changed } = useListFocus<HTMLUListElement>();
 
   /** A single part that was given a name in the file, which the agent is shown. */
   const hasOwnName = inputs.length === 1 && inputs[0]!.name !== "message";
@@ -88,10 +102,8 @@ export function Receives({ step, steps, choices, problems, onChange, lockedBy }:
     set([...now, { ...made, name: nameFor(made, now) }]);
   };
   const move = (from: number, by: number) => {
-    const next = [...inputs];
-    next.splice(from + by, 0, ...next.splice(from, 1));
-    set(next);
-    setMoved({ to: from + by, by });
+    set(moved(inputs, from, from + by));
+    changed(by < 0 ? "up" : "down", from + by);
   };
 
   const several = inputs.length > 1 || hasOwnName;
@@ -161,11 +173,16 @@ interface OneProps {
 
 function OneSource({ id, label, source, step, steps, choices, done, first, alone, locked, problems, onChange }: OneProps) {
   const chosen = choiceOf(source);
+  const find = (name: string) => steps.find((each) => each.id === name);
+  const hasNames = (name: string) => {
+    const { known, certain } = resultsOf(find(name), choices);
+    return known.length > 0 || !certain;
+  };
   const offered: [string, string][] = [
     ...(first ? [[RUN, "The run's message"]] as [string, string][] : []),
     ...(step.repeats ? [[ITEM, "The current item"], [SO_FAR, "The results so far"]] as [string, string][] : []),
     ...done.map((each): [string, string] => [`output ${each}`, `The output of ${each}`]),
-    ...done.map((each): [string, string] => [`result ${each}`, `A named result of ${each}`]),
+    ...done.filter((each) => chosen === `result ${each}` || hasNames(each)).map((each): [string, string] => [`result ${each}`, `A named result of ${each}`]),
     ["text", "Fixed text"],
     ...(alone && !first ? [["nothing", "Nothing"]] as [string, string][] : []),
   ];
@@ -178,7 +195,7 @@ function OneSource({ id, label, source, step, steps, choices, done, first, alone
     onChange(
       choice === "nothing" ? null
         : choice === "text" ? { name: "", value: "", step: null, artifact: null }
-          : kind === "result" ? result(from, listsOf(steps.find((each) => each.id === from), choices)[0] ?? "")
+          : kind === "result" ? result(from, resultsOf(find(from), choices).known[0]?.name ?? "")
             : output(kind === "output" ? from : choice),
     );
   };
@@ -200,9 +217,9 @@ function OneSource({ id, label, source, step, steps, choices, done, first, alone
         </>
       )}
       {known && chosen.startsWith("result ") && (
-        <ListName
+        <ResultName
           id={`${id}-result`} label="Name of the result" notes={notes} locked={locked} value={listIn(from, source.value)!}
-          known={listsOf(steps.find((each) => each.id === from), choices)} onChange={(name) => onChange(result(from, name))}
+          source={find(from)} {...{ steps, choices }} onChange={(name) => onChange(result(from, name))}
         />
       )}
       <Notes id={notes} problems={problems} />
@@ -210,25 +227,47 @@ function OneSource({ id, label, source, step, steps, choices, done, first, alone
   );
 }
 
-interface ListNameProps {
+interface ResultNameProps {
   id: string;
   label: string;
   notes: string;
   value: string;
   locked: boolean;
-  /** Names seen in past runs. */
-  known: string[];
+  /** The step that gives it back. */
+  source: EditedStep | undefined;
+  steps: EditedStep[];
+  choices: Choices;
+  /** Whether it has to be a list. */
+  isList?: boolean;
   onChange: (name: string) => void;
 }
 
-export function ListName({ id, label, notes, value, locked, known, onChange }: ListNameProps) {
+/** One of the results that a step gives back. Its name is typed if nobody can tell what they are. */
+export function ResultName({ id, label, notes, value, locked, source, steps, choices, isList = false, onChange }: ResultNameProps) {
+  const { known, certain } = resultsOf(source, choices);
+  if (certain) {
+    const offered = isList ? areLists(known) : known;
+    const flaw = findFlaws(steps, choices)({ step: source?.id ?? null, artifact: value }, isList);
+    return (
+      <>
+        <label htmlFor={id}>{label}</label>
+        <select id={id} value={value} disabled={locked} aria-describedby={notes} aria-invalid={flaw !== "" || undefined} onChange={({ target }) => onChange(target.value)}>
+          {!offered.some(({ name }) => name === value) && (
+            <option value={value}>{!value ? "Choose one" : flaw ? `${value} (${flaw})` : value}</option>
+          )}
+          {offered.map(({ name, kind }) => <option key={name} value={name}>{name} ({KINDS[kind]})</option>)}
+        </select>
+      </>
+    );
+  }
   return (
     <>
       <label htmlFor={id}>{label}</label>
       <input id={id} autoComplete="off" value={value} list={`${id}-known`} disabled={locked} aria-describedby={notes} onChange={({ target }) => onChange(target.value)} />
-      <datalist id={`${id}-known`}>{known.map((name) => <option key={name} value={name} />)}</datalist>
-      <p className="quiet">{known.length
-        ? `It has made ${known.join(", ")} before.` : "The step's Python code decides this name. Ask its developer if you don't know it."}</p>
+      <datalist id={`${id}-known`}>{known.map(({ name }) => <option key={name} value={name} />)}</datalist>
+      <p className="quiet">{known.length ? `It has made ${known.map(({ name }) => name).join(", ")} before.`
+        : source?.handler ? "The step's Python code decides this name. Ask its developer if you don't know it."
+          : "The step's agent can't be found, so this name can't be checked."}</p>
     </>
   );
 }
@@ -239,7 +278,10 @@ export function Repeats({ step, steps, choices, problems, onChange, lockedBy }: 
   const lost = lostSources(steps, step.id).includes("repeats");
   const list = repeats && listIn(repeats.step ?? "", repeats.value);
   const find = (id: string) => steps.find((each) => each.id === id);
-  const repeatFor = (from: string, name?: string) => result(from, name ?? listsOf(find(from), choices)[0] ?? "", "");
+  const listsOf = (from: string) => areLists(resultsOf(find(from), choices).known);
+  const repeatFor = (from: string, name?: string) => result(from, name ?? listsOf(from)[0]?.name ?? "", "");
+  const source = find(repeats?.step ?? "");
+  const hasNone = source !== undefined && resultsOf(source, choices).certain && !listsOf(source.id).length;
   // What was there before the last change, so that changing it back loses nothing
   const earlierInputs = useRef<Source[] | null>(null);
   const earlierList = useRef<Source | null>(null);
@@ -262,7 +304,7 @@ export function Repeats({ step, steps, choices, problems, onChange, lockedBy }: 
     }
     // The closest step that is known to make a list, or else the closest
     const closest = [...done].reverse();
-    const from = closest.find((id) => listsOf(find(id), choices).length) ?? closest[0]!;
+    const from = closest.find((id) => listsOf(id).length) ?? closest.find((id) => !resultsOf(find(id), choices).certain) ?? closest[0]!;
     onChange(updateStep(steps, step.id, { repeats: repeatFor(from), inputs }));
   };
   return (
@@ -283,14 +325,25 @@ export function Repeats({ step, steps, choices, problems, onChange, lockedBy }: 
             onChange={({ target }) => onChange(updateStep(steps, step.id, { repeats: repeatFor(target.value) }))}
           >
             {!done.includes(repeats.step ?? "") && <option value={repeats.step ?? ""}>{repeats.step ?? repeats.value}</option>}
-            {done.map((id) => <option key={id}>{id}</option>)}
+            {[...done].sort((a, b) => Number(!listsOf(a).length) - Number(!listsOf(b).length)).map((id) => <option key={id}>{id}</option>)}
           </select>
-          {list === null ? <p>As written: {repeats.value}</p> : (
-            <ListName
+          {list === null && <p>As written: {repeats.value}</p>}
+          {list !== null && !(hasNone && !list) && (
+            <ResultName
               id="repeats-list" label="Name of the list" notes="notes-step-repeats" value={list} locked={!!lockedBy}
-              known={listsOf(find(repeats.step ?? ""), choices)}
+              isList {...{ source, steps, choices }}
               onChange={(name) => onChange(updateStep(steps, step.id, { repeats: repeatFor(repeats.step ?? "", name) }))}
             />
+          )}
+          {hasNone && (
+            <p>
+              {source.id} doesn't give back a list. {source.agent
+                ? <><a href={addressOf("agent", source.agent)}>Add one on its agent's page</a>.</>
+                : source.handler && "Its Python code decides that, so ask its developer."}
+            </p>
+          )}
+          {resultsOf({ ...step, repeats: null }, choices).known.length > 0 && (
+            <p className="quiet">This step repeats, so it gives back one list, with the output of each repetition.</p>
           )}
         </div>
       )}

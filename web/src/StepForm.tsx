@@ -88,14 +88,15 @@ export function StepForm(props: Props) {
 }
 
 /** Its lines, for those who can't press them in the diagram. */
-function Lines({ step, steps, onOpenLine }: Props) {
+function Lines({ step, steps, choices, onOpenLine }: Props) {
+  const says = (from: string, to: string) => passes(steps, choices, from, to);
   const before = steps.filter(({ next }) => next.includes(step.id)).map(({ id }) => id);
   const after = step.next.filter((to) => steps.some(({ id }) => id === to));
   if (!before.length && !after.length) return null;
   return (
     <Group legend="Connections" id="lines">
-      {before.map((id) => <button key={id} type="button" onClick={() => onOpenLine(id, step.id)}>From {id}: {passes(steps, id, step.id)}</button>)}
-      {after.map((id) => <button key={id} type="button" onClick={() => onOpenLine(step.id, id)}>To {id}: {passes(steps, step.id, id)}</button>)}
+      {before.map((id) => <button key={id} type="button" onClick={() => onOpenLine(id, step.id)}>From {id}: {says(id, step.id)}</button>)}
+      {after.map((id) => <button key={id} type="button" onClick={() => onOpenLine(step.id, id)}>To {id}: {says(step.id, id)}</button>)}
     </Group>
   );
 }
@@ -146,7 +147,7 @@ const WHEN: [StepValues["when"], string, string][] = [
 
 function WhenItRuns({ step, steps, problems, grouped, onChange }: Props) {
   const choices = useRef<HTMLDivElement>(null);
-  const plain = steps.map(asStep);
+  const plain = steps.map((each) => asStep(each));
   const late = step.when === "ready" ? heldUpBy(plain, step.id) : [];
   const [inTurn, inGroup] = (["turn", "group"] as const).map((when) => late.filter((id) => steps.find((each) => each.id === id)!.when === when));
   const why = [

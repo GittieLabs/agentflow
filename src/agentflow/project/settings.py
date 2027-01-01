@@ -11,6 +11,7 @@ from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from agentflow.project.problems import Problem, ProjectError, closest, listed, not_permitted
+from agentflow.results import MISTAKE
 
 SETTINGS_FILE = "agentflow.yaml"
 ProviderType = Literal["anthropic", "openai", "openai-responses", "google"]
@@ -127,6 +128,8 @@ def value_problem(detail: Any) -> tuple[str, str]:
     """Describe one of pydantic's complaints, without repeating the value."""
     if detail["type"] == "missing":
         return "This setting is required.", "Add it."
+    if detail["type"] == MISTAKE:  # Already in words
+        return detail["ctx"]["message"], detail["ctx"]["fix"]
     message = detail["msg"].removeprefix("Value error, ").rstrip(".")
     return f"This value isn't allowed: {message}.", "Change it."
 

@@ -11,7 +11,7 @@ isn't set, the script asks for it without showing what you type. The key is
 never printed or saved.
 
 The tools are harmless fakes that return random codes, so a right answer proves
-the model really used them. A full run makes about 15 short model calls, which
+the model really used them. A full run makes about 20 short model calls, which
 your provider will charge for.
 """
 from __future__ import annotations
@@ -52,6 +52,20 @@ SYSTEM = (
     "You are testing a warehouse system. Always use the tools to get information, never guess, "
     "and give codes exactly as written. Keep answers to one or two sentences."
 )
+
+
+LAMP = (
+    "Blue lamp, 24 euros. We have 8 in stock: 3 blue and 5 white. It sells well and nobody has "
+    "returned one. Nothing is known about a warranty."
+)
+ABOUT_THE_LAMP = {
+    "title": {"kind": "text", "about": "What it is, in a few words"},
+    "in-stock": "yes or no",
+    "price": {"kind": "number", "about": "In euros"},
+    "colours": {"kind": "list", "each": {"name": "text", "count": "number"}},
+    "warranty": {"kind": "text", "about": "How long it is", "optional": True},
+    "verdict": {"kind": "choice", "choices": ["sell", "stop selling"]},
+}
 
 
 class Skip(Exception):
@@ -102,16 +116,17 @@ class Checks:
         self.total_tokens = 0
 
     async def ask(
-        self, warehouse: Warehouse, message: str, *, history=None, approve=None, **config
+        self, warehouse: Warehouse | None, message: str, *, history=None, approve=None,
+        system: str = SYSTEM, **config
     ) -> NodeOutput:
         config = {"max_total_tokens": 100_000, "max_seconds": 180, **config}
         agent = AgentExecutor(
             AgentConfig(
                 name="live-check", params=self.params, temperature=self.temperature, **config
             ),
-            SYSTEM,
+            system,
             self.provider,
-            warehouse.tools,
+            warehouse.tools if warehouse else None,
             approve_tool=approve,
         )
         output = await agent.run(message, history=history)
@@ -208,6 +223,44 @@ class Checks:
         expect(code is not None and code in second.text, "the model couldn't finish after the limit")
         return "answered at the limit, then finished when continued"
 
+    async def named_results(self) -> str:
+        """Give back named results"""
+        output = await self.ask(
+            None, LAMP, system="Describe what is for sale.", returns=ABOUT_THE_LAMP
+        )
+        given = output.artifacts
+        expect("lamp" in given["title"].lower(), f"title is {given['title']!r}")
+        for name, right in (("in-stock", True), ("price", 24), ("verdict", "sell")):
+            expect(given[name] == right, f"{name} is {given[name]!r}, not {right!r}")
+        colours = {each["name"].lower(): each["count"] for each in given["colours"]}
+        expect(colours == {"blue": 3, "white": 5}, f"colours are {given['colours']}")
+        expect(given.get("warranty") is None, f"it made up a warranty: {given.get('warranty')!r}")
+        return self._about_the_form(output)
+
+    async def named_results_after_a_tool(self) -> str:
+        """Give back named results after using a tool"""
+        warehouse = Warehouse()
+        output = await self.ask(
+            warehouse, "Find the shelf the blue lamp is on, then read that shelf.",
+            returns={"shelf": "text", "code": {"kind": "text", "about": "The code on the shelf"}},
+        )
+        code = warehouse.codes.get(warehouse.shelf)
+        expect(code is not None, "the model never read the right shelf")
+        expect(output.artifacts["shelf"] == warehouse.shelf, f"shelf is {output.artifacts['shelf']!r}")
+        expect(output.artifacts["code"] == code, f"code is {output.artifacts['code']!r}, not {code}")
+        return self._about_the_form(output)
+
+    def _about_the_form(self, output: NodeOutput) -> str:
+        tries = output.metadata["rounds"] - sum(bool(m.tool_calls) for m in output.messages)
+        refused = getattr(getattr(self.provider, "_refused_forms", None), "_refused", None)
+        if refused:
+            form = "refused the form, so AgentFlow went on without it"
+        elif output.metadata["tool_calls"] and not getattr(self.provider, "_is_openai", True):
+            form = "wasn't sent the form, as it may not take one together with tools"
+        else:
+            form = "didn't refuse the form"
+        return f"{tries} {'try' if tries == 1 else 'tries'}, and the provider {form}"
+
 
 def expect(condition: bool, problem: str) -> None:
     if not condition:
@@ -225,6 +278,8 @@ async def run(args: argparse.Namespace, key: str) -> int:
         checks.approval_denied,
         checks.approval_granted,
         checks.limit,
+        checks.named_results,
+        checks.named_results_after_a_tool,
     ]
     print(f"Testing {args.provider} with {args.model or default_model}")
 

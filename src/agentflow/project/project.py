@@ -295,8 +295,10 @@ class Project:
         if isinstance(value, (list, tuple)):
             return type(value)(self._hide_in(item) for item in value)
         if isinstance(value, dict):
-            return {self.runs.hide(key): self._hide_in(item) for key, item in sendable(value).items()}
-        return self.runs.hide(value) if isinstance(value, str) else value
+            return {self.runs.hide(str(key)): self._hide_in(item) for key, item in value.items()}
+        if isinstance(value, set):
+            return self._hide_in(list(value))
+        return self.runs.hide(value) if isinstance(value, str) else sendable(value)
 
     def _check(
         self, running: bool = False, variables: Collection[str] | None = ()
@@ -318,7 +320,7 @@ class Project:
             self.folder, settings, self._python, self._env,
             running=running,
             extra_tools=opened.tool_names if opened else None,
-            extra_handlers=set(opened.handlers) if opened else None,
+            extra_handlers=opened.handlers if opened else None,
             variables=variables, settings_problems=problems, files=files,
         )
         return settings, self._hide(found.problems), found
@@ -624,7 +626,7 @@ class Run:
     def _step(self, node_id: str) -> dict[str, Any]:
         return self._record.steps.setdefault(node_id, {
             "status": "running", "input": "", "output": "", "error": None,
-            "messages": None, "iterations": [], "tokens": {}, "lists": [],
+            "messages": None, "iterations": [], "tokens": {}, "lists": [], "results": [],
         })
 
     def _update_steps(self, event_type: str, data: dict[str, Any]) -> None:
@@ -655,6 +657,10 @@ class Run:
         step["lists"] = sorted(
             str(name) for name, value in output.artifacts.items() if isinstance(value, list)
         )
+        step["results"] = [
+            {"name": name, "value": output.artifacts[name]}
+            for name in output.returns or () if name in output.artifacts
+        ]
         step["messages"] = _conversation(output.messages)
         for kept, iteration in zip(step["iterations"], output.iterations):
             kept["messages"] = _conversation(iteration.messages)

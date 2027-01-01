@@ -115,6 +115,40 @@ def tidy(message, prior_outputs):
     return message.strip()
 ```
 
+A function can also say which named results it gives back. People then choose them in the page, and `agentflow check` finds steps
+that use a name that doesn't exist. Return a dict with exactly those names:
+
+```python
+from typing import Annotated, TypedDict
+
+
+class Order(TypedDict):
+    customer: str
+    total: float
+
+
+@handler(returns={"orders": list[Order], "warning": Annotated[str | None, "Only if some are missing"]})
+def read_orders(message, prior_outputs):
+    return {"orders": [{"customer": "Ada", "total": 12.5}], "warning": None}
+```
+
+- Types can be `str`, `int`, `float`, `bool`, `Literal["a", "b"]`, `list[str]`, or a list of a `TypedDict`. Add `| None` for one that can be left out.
+- The values are checked. If one is missing or has the wrong type, the step fails and says why.
+- To set the step's output yourself, return a `NodeOutput` with the values in `artifacts`.
+
+Agents have the same in their files. See [Agent Config](../api/config.md#returns):
+
+```yaml
+returns:
+  title: text
+  sections:
+    kind: list
+    each: {heading: text, words: number}
+```
+
+Your functions read both from earlier steps, such as `prior_outputs["plan"].artifacts["title"]`. Renaming a result in the page
+changes the workflows that use it, but not your code.
+
 ## Asking before a tool runs
 
 ```python

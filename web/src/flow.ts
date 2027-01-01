@@ -8,6 +8,8 @@ export interface Line {
   to: string;
   /** What is passed, or nothing if it only sets the order, or null if the run didn't record it. */
   carries: string[] | null;
+  /** While editing: what is wrong with some of those, by name. */
+  flaws?: Record<string, string>;
 }
 
 export const OUTPUT = "output";
@@ -21,11 +23,20 @@ const before = (steps: Step[], id: string) =>
 export const carried = (from: string, to: Step): string[] | null => (to.inputs
   ? [...new Set(sources(to).filter(({ step }) => step === from).map(({ artifact }) => artifact ?? OUTPUT))] : null);
 
+/** How to say what a line carries. */
+export const inFull = (name: string, flaws: Line["flaws"] = {}) =>
+  (!name ? "a result without a name" : Object.hasOwn(flaws, name) ? `${name}, which ${flaws[name]}` : name);
+
+/** What is wrong with what a step receives from another. */
+export const flawsIn = (from: string, to: Step): Record<string, string> => Object.fromEntries(
+  sources(to).filter(({ step, flaw }) => step === from && flaw).map(({ artifact, flaw }) => [artifact!, flaw!]));
+
 export function lines(steps: Step[]): Line[] {
   return steps.flatMap(({ id, next }) => [...new Set(next)].flatMap((to) => {
     const following = steps.find((step) => step.id === to);
     if (!following) return [];
-    return [{ from: id, to, carries: carried(id, following) }];
+    const flaws = flawsIn(id, following);
+    return [{ from: id, to, carries: carried(id, following), ...(Object.keys(flaws).length && { flaws }) }];
   }));
 }
 
@@ -71,10 +82,17 @@ export function marks(steps: Step[], id: string): string[] {
   ];
 }
 
-const from = ({ step, artifact }: From): From => ({ step, artifact });
+/** Says what is wrong with a source, if anything. */
+export type FindFlaw = (source: From, isList: boolean) => string;
 
 /** A step being edited, as the diagram takes it. */
-export const asStep = ({ id, agent, handler, repeats, next, inputs, when }: EditedStep): Step => ({
-  id, agent, handler, next, when, repeats: repeats !== null, repeats_for: repeats && from(repeats),
-  inputs: inputs.map((source) => ({ name: source.name, ...from(source) })),
-});
+export function asStep({ id, agent, handler, repeats, next, inputs, when }: EditedStep, flawOf: FindFlaw = () => ""): Step {
+  const from = ({ step, artifact }: From, isList = false): From => {
+    const flaw = flawOf({ step, artifact }, isList);
+    return { step, artifact, ...(flaw && { flaw }) };
+  };
+  return {
+    id, agent, handler, next, when, repeats: repeats !== null, repeats_for: repeats && from(repeats, true),
+    inputs: inputs.map((source) => ({ name: source.name, ...from(source) })),
+  };
+}

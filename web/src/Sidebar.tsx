@@ -19,6 +19,7 @@ export function Sidebar({ project, runs, place }: Props) {
   const query = many ? typed.trim() : "";
   const sections = useSections(project.name, query, place);
   const waiting = runs.reduce((total, run) => total + run.waiting, 0);
+  const reading = /^#\/./.test(place); // On a narrow screen, a long list above would push it away
 
   const waitingFiles = project.to_commit?.files.length ?? 0;
 
@@ -77,7 +78,7 @@ export function Sidebar({ project, runs, place }: Props) {
       )}
       {(!query || foundRuns.length > 0) && (
         <Section
-          title="Past runs" count={foundRuns.length} {...sections("run", waiting > 0 || !isNarrow())}
+          title="Past runs" count={foundRuns.length} {...sections("run", (waiting > 0 && !reading) || !isNarrow())}
           needs={waiting > 0 && <span className="state held">{waiting} waiting for approval</span>}
         >
           {!runs.length && <p className="quiet">Runs appear here once you start one.</p>}

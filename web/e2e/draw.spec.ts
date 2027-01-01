@@ -451,7 +451,7 @@ test.describe.serial("the same workflow, built three ways", () => {
 test("undoing every kind of change leaves the file as it was", async ({ page }) => {
   const lines = [
     "{id: draft, agent: writer, next: [facts, style]}  # The start", "{id: facts, agent: writer, inputs: {message: draft.text}, next: join}",
-    "{id: style, agent: writer, inputs: {message: draft.text}, next: join}", '{id: join, agent: writer, inputs: {a: facts.text, b: "Be kind"}}',
+    "{id: style, agent: outliner, inputs: {message: draft.text}, next: join}", '{id: join, agent: writer, inputs: {a: facts.text, b: "Be kind"}}',
   ];
   await open(page, "undone", lines);
   const before = readFileSync(fileOf("undone"), "utf8");
@@ -460,7 +460,7 @@ test("undoing every kind of change leaves the file as it was", async ({ page }) 
   await button(page, "From style: only sets the order").click();
   await page.getByLabel("Its output").check();
   await page.getByLabel("A named result").check();
-  await page.getByLabel("Name of the result").pressSequentially("title");
+  await page.getByLabel("Name of the result").selectOption("points (List)");
   await button(page, "Remove this connection").click();
   await page.getByRole("textbox", { name: "Text" }).fill("Be brief");
   await choose("facts");

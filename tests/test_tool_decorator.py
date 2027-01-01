@@ -5,12 +5,14 @@ import contextvars
 import json
 import threading
 from datetime import date
-from typing import Annotated, Literal, Optional
+from typing import Annotated, Literal, NotRequired, Optional, TypedDict
 
 import pytest
 from pydantic import BaseModel, Field
 
-from agentflow import handler, tool
+from agentflow import AgentConfig, ResultError, handler, tool
+from agentflow.project.python_files import ProjectSetup, PythonFiles, load_python
+from agentflow.tools.decorators import results_of
 from agentflow.types import NodeOutput
 
 
@@ -260,3 +262,115 @@ async def test_handler_that_returns_nothing_has_no_text():
         pass
 
     assert (await save.__agentflow_handler__.call("m", {})).text == ""
+
+
+# ── What a handler gives back ────────────────────────────────────────────────
+
+
+class Section(TypedDict):
+    heading: Annotated[str, "A few words"]
+    words: int
+    note: NotRequired[str]
+
+
+def promises(returns, give=None, name="read_plan"):
+    def fn(message, prior_outputs):
+        return give
+    fn.__name__ = name
+    return getattr(handler(fn, returns=returns), "__agentflow_handler__")
+
+
+@pytest.mark.parametrize("given, setting", [
+    (str, "text"), (int, "number"), (float, "number"), (bool, "yes or no"), (list[str], "list"),
+    (Literal["a", "b"], {"kind": "choice", "choices": ["a", "b"]}),
+    (Annotated[str, "Its name"], {"kind": "text", "about": "Its name"}),
+    (str | None, {"kind": "text", "optional": True}),
+    (Optional[Literal["a", "b"]], {"kind": "choice", "choices": ["a", "b"], "optional": True}),
+    (Annotated[int | None, "How many"], {"kind": "number", "about": "How many", "optional": True}),
+    (Annotated[int, "How many"] | None, {"kind": "number", "about": "How many", "optional": True}),
+    (list[Section], {"kind": "list", "each": {
+        "heading": {"kind": "text", "about": "A few words"}, "words": "number",
+        "note": {"kind": "text", "optional": True}}}),
+])
+def test_what_a_handler_says_that_it_gives_back(given, setting):
+    described = promises({"x": given})
+    assert described.returns == AgentConfig(name="a", returns={"x": setting}).returns
+    assert results_of(described.call) == described.returns
+
+
+class Nested(TypedDict):
+    names: list[str]
+
+
+@pytest.mark.parametrize("given, shown", [
+    (dict, "dict"), (list[int], "list[int]"), (list, "list"), (dict[str, int], "dict[str, int]"),
+    (Literal[1, 2], "typing.Literal[1, 2]"), (int | str, "int | str"), ("text", "'text'"),
+    (None, "None"), (Section, "Section"),
+])
+def test_types_that_cannot_be_used(given, shown):
+    with pytest.raises(TypeError) as caught:
+        promises({"x": given})
+    assert str(caught.value) == (
+        f"Handler read_plan: `x` can't be {shown}. Use text, a number, a bool, Literal, or a list.")
+
+
+@pytest.mark.parametrize("returns, message", [
+    ({"x": list[Nested]}, "Handler read_plan: `x.names` can't be list[str]. Use text, a number"),
+    ({"my x": str}, "Handler read_plan: `my x`: This name can't be used. Use up to 60 letters"),
+    ({"x": Literal["a"]}, "Handler read_plan: `x`: A choice needs at least two choices. Add them."),
+    ({"results": str}, "Handler read_plan: `results`: 'results' is the list that a repeated step"),
+    ({}, "Handler read_plan: returns needs at least one name and type."),
+    ([str], "Handler read_plan: returns needs at least one name and type."),
+])
+def test_other_mistakes_in_what_it_gives_back(returns, message):
+    with pytest.raises(TypeError) as caught:
+        promises(returns)
+    assert str(caught.value).startswith(message)
+
+
+async def test_a_handler_gives_back_named_results():
+    returns = {"title": str, "score": int, "note": str | None}
+    output = await promises(returns, {"title": "Tea", "score": 3}).call("", {})
+    assert output.artifacts == {"title": "Tea", "score": 3, "note": None}
+    assert output.text == "title: Tea\n\nscore: 3" and output.returns == ("title", "score", "note")
+    assert output.agent_id == "read_plan"
+
+    given = NodeOutput("n", "a", "My text", artifacts={"title": "Tea", "score": 3, "rows": [1]})
+    output = await promises(returns, given).call("", {})
+    assert output.text == "My text" and output.returns == ("title", "score", "note")
+    assert output.artifacts == {"title": "Tea", "score": 3, "note": None, "rows": [1]}
+    assert given.returns is None  # Left as it was
+
+
+@pytest.mark.parametrize("give, message", [
+    ("Tea", "read_plan has to give back a dict with title and score."),
+    (None, "read_plan has to give back a dict with title and score."),
+    ({"title": "Tea"}, "read_plan: `score` is missing."),
+    ({"title": "Tea", "score": "3"}, "read_plan: `score` was '3'. It has to be a number."),
+    ({"title": "Tea", "score": 3, "x": 1}, "read_plan: `x` isn't one of its results."),
+    (NodeOutput("", "", "t", artifacts={"title": "Tea"}), "read_plan: `score` is missing."),
+])
+async def test_a_handler_that_breaks_its_promise(give, message):
+    with pytest.raises(ResultError) as caught:
+        await promises({"title": str, "score": int}, give).call("", {})
+    assert str(caught.value) == message
+
+
+def test_a_handler_that_promises_nothing():
+    described = promises(None)
+    assert described.returns is None and results_of(described.call) is None
+    assert results_of(lambda message, outputs: None) is None
+
+
+def test_what_it_gives_back_is_kept_when_it_is_added_by_a_project(tmp_path):
+    setup = ProjectSetup(PythonFiles())
+    setup.add_handler("mine", handler(lambda m, o: {"x": "a"}, returns={"x": str}))
+    assert results_of(setup.handlers["mine"]) == AgentConfig(name="a", returns={"x": "text"}).returns
+
+
+def test_a_project_shows_what_is_wrong_with_it(tmp_path):
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "tools" / "plan.py").write_text(
+        "from agentflow import handler\n\n@handler(returns={'x': dict})\ndef plan(m, o): ...\n")
+    [problem] = load_python(tmp_path).problems
+    assert "`x` can't be dict." in problem.message and problem.file == "tools/plan.py"

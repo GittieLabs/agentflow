@@ -8,6 +8,7 @@ from agentflow.project.settings_text import (
     REMOVE,
     CantEdit,
     change,
+    change_results,
     change_steps,
     new_file,
     read_settings,
@@ -367,3 +368,110 @@ def test_steps_that_cannot_be_changed():
     ):
         with pytest.raises(CantEdit):
             change_steps(source, [(None, NEW_STEP)])
+
+
+# ── What an agent gives back ─────────────────────────────────────────────────
+
+VERDICT = {"kind": "choice", "choices": ["yes", "no"], "about": "Is it ready: yes or no?"}
+SECTIONS = {"kind": "list", "each": {"heading": "text", "words": {"kind": "number", "about": "# of"}}}
+NAMED = """---
+name: plan
+returns:  # For the writer
+  # The name of it
+  title: text  # short
+
+  verdict: {kind: text, about: Why}
+  'yes':
+    kind: list
+    # Each one
+    each: text
+# Costs
+max_tokens: 9
+---
+Plan.
+"""
+
+
+def check_results(source, results, expected):
+    """Change the results, and check that nothing else changed."""
+    after = change_results(source, results)
+    (settings, body), (was, old_body) = read_settings(after), read_settings(source)
+    got, _ = settings.pop("returns", None), was.pop("returns", None)
+    assert got == expected and list(got or ()) == list(expected or ())
+    assert (settings, body) == (was, old_body) and list(settings) == list(was)
+    return after
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_adding_results(newline):
+    source = "---\nname: plan  # It\n---\nPlan.\n".replace("\n", newline)
+    after = check_results(
+        source, [(None, "title", "text"), (None, "verdict", VERDICT), (None, "sections", SECTIONS)],
+        {"title": "text", "verdict": VERDICT, "sections": SECTIONS})
+    lines = after.split(newline)
+    assert lines[:2] == ["---", "name: plan  # It"] and lines[-3:] == ["---", "Plan.", ""]
+    assert lines[2:-3] == [
+        "returns:", "  title: text", "  verdict:", "    kind: choice", "    choices: ['yes', 'no']",
+        "    about: 'Is it ready: yes or no?'", "  sections:", "    kind: list", "    each:",
+        "      heading: text", "      words:", "        kind: number", "        about: '# of'",
+    ]
+    assert after.replace(newline, "").count("\n") == 0
+
+
+def test_results_that_stay_keep_their_lines():
+    was = read_settings(NAMED)[0]["returns"]
+    same = [(name, name, None) for name in was]
+    assert check_results(NAMED, same, was) == NAMED
+
+    after = check_results(NAMED, [*same, (None, "new", "number")], {**was, "new": "number"})
+    assert after == NAMED.replace("# Costs", "  new: number\n# Costs")
+
+    after = check_results(NAMED, same[1:], {name: was[name] for name in ("verdict", "yes")})
+    assert after == NAMED.replace("  # The name of it\n  title: text  # short\n", "")
+
+    after = check_results(NAMED, [same[2], same[0]], {"yes": was["yes"], "title": "text"})
+    assert "    # Each one\n    each: text\n  # The name of it\n  title: text  # short\n# Costs" in after
+
+    renamed = [("title", "heading", None), ("verdict", "title", None), ("yes", "no", None)]
+    after = check_results(
+        NAMED, renamed, {"heading": "text", "title": was["verdict"], "no": was["yes"]})
+    assert after == NAMED.replace("title: text", "heading: text").replace(
+        "verdict:", "title:").replace("'yes':", "'no':")
+
+    after = check_results(NAMED, [("title", "title", "number"), *same[1:]], {**was, "title": "number"})
+    assert after == NAMED.replace("title: text  # short", "title: number")
+
+
+@pytest.mark.parametrize("line", [
+    "returns: {title: text}  # Here", "returns: {\n  title: text\n  }  # Here", "returns:  # Here",
+    "returns: null  # Here",
+])
+def test_results_that_were_on_one_line(line):
+    source = f"---\nname: plan\n{line}\nmax_tokens: 9\n---\nPlan.\n"
+    has = "title" in line
+    results = [("title", "title", None)] if has else [(None, "title", "text")]
+    after = check_results(source, [*results, (None, "score", "number")],
+                          {"title": "text", "score": "number"})
+    assert after == source.replace(line, "returns:  # Here\n  title: text\n  score: number")
+
+
+def test_taking_results_away():
+    after = check_results(NAMED, [], None)
+    assert after == "---\nname: plan\n# Costs\nmax_tokens: 9\n---\nPlan.\n"
+    assert change_results("---\nname: a\n---\n", []) == "---\nname: a\n---\n"
+
+
+def test_results_at_the_end_of_settings_all_on_one_line():
+    source = "---\n{name: plan, returns: {title: text}}\n---\nPlan.\n"
+    check_results(source, [("title", "title", None), (None, "x", VERDICT)],
+                  {"title": "text", "x": VERDICT})
+    check_results("---\nreturns:\n    title: text\n---\n", [("title", "a", None), (None, "b", "text")],
+                  {"a": "text", "b": "text"})
+
+
+def test_results_that_cannot_be_changed():
+    for source in ("---\nreturns: &a {t: text}\nother: *a\n---\n", "---\nname: [\n---\n"):
+        with pytest.raises(CantEdit):
+            change_results(source, [(None, "x", "text")])
+    with pytest.raises(CantEdit):
+        change_results("No settings.", [(None, "x", "text")])

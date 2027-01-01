@@ -28,7 +28,9 @@ from agentflow.project.settings import (
     unreadable,
     value_problem,
 )
+from agentflow.results import REPEATED, Result, Results
 from agentflow.router.rules import RuleConditionError, RuleEvaluator
+from agentflow.tools.decorators import results_of
 from agentflow.workflow.dag import WorkflowDAG
 from agentflow.workflow.node import is_plain_text
 
@@ -37,6 +39,11 @@ Config = TypeVar("Config", bound=BaseModel)
 ALWAYS_FILLED_IN = frozenset({"date"})
 LOOP_NAMES = frozenset({"loop_item", "loop_index", "loop_total", "loop_prior_results"})
 _LOOP_STEPS = ("__loop__", "__loop_accumulator__")
+# Settings in params that would hold an answer to another form, and those inside them
+_FORMS_IN_PARAMS = (
+    ("output_config", "format"), ("text", "format"), ("response_format", None),
+    ("response_mime_type", None), ("response_schema", None), ("response_json_schema", None),
+)
 
 
 def inspect_project(
@@ -57,7 +64,7 @@ def inspect_project(
     Args:
         running: Whether a run is about to start. A missing key is then an error.
         extra_tools: Tools added by ``project.py``, or None if it wasn't run.
-        extra_handlers: The same for handlers.
+        extra_handlers: The same for handlers. With the functions, if what they give back matters.
         variables: Names given with ``--var``, or None if a person will be asked for them.
         settings_problems: What is wrong with ``agentflow.yaml``.
         files: The config files, if they aren't just those saved in the project.
@@ -68,6 +75,8 @@ def inspect_project(
     checker.setup_not_run = python.setup is not None and extra_tools is None
     checker.tools |= set(extra_tools or ())
     checker.handlers |= set(extra_handlers or ())
+    if isinstance(extra_handlers, Mapping):
+        checker.handler_results |= {name: results_of(fn) for name, fn in extra_handlers.items()}
     checker.filled_in = None if variables is None else ALWAYS_FILLED_IN | set(variables)
     checker.check(settings, env, running)
     checker.problems.sort(key=lambda problem: problem.severity != "error")
@@ -113,6 +122,9 @@ class ProjectChecker:
         self.workflow_files: dict[str, list[str]] = {}
         self.tools = set(python.tools)
         self.handlers = set(python.handlers)
+        self.handler_results: dict[str, Results | None] = {
+            name: info.returns for name, info in python.handlers.items()
+        }
         self.setup_not_run = False
         self.filled_in: Collection[str] | None = ALWAYS_FILLED_IN
         self.agents: dict[str, tuple[str, AgentConfig, str]] = {}  # name: file, config, prompt
@@ -135,6 +147,7 @@ class ProjectChecker:
         repeated = self.check_workflows()
         for file, config, prompt in self.agents.values():
             self.check_tools(file, config)
+            self.check_params(file, config)
             self.check_context(file, config)
             self.check_prompt(file, config, prompt, repeated)
         self.report_unused()
@@ -372,6 +385,65 @@ class ProjectChecker:
                 f"The step '{step}' may not have finished before '{node.id}' starts.", file, setting,
                 f"Make '{node.id}' come after '{step}', with a 'next' setting.",
             )
+        else:
+            self.check_result(file, setting, reference, dag.nodes[step])
+
+    def results_of(self, node: WorkflowNode) -> Results | None:
+        """Return what a step is known to give back, or None if nobody can tell."""
+        if node.foreach:
+            return {REPEATED: Result(kind="list")}
+        return self._named_by(node)
+
+    def _named_by(self, node: WorkflowNode) -> Results | None:
+        if node.handler:
+            return self.handler_results.get(node.handler)
+        found = self.agents.get(node.agent or "")
+        return found[1].returns if found and node.agent not in self.broken else None
+
+    def check_result(
+        self, file: str, setting: str, reference: str, source: WorkflowNode
+    ) -> None:
+        """Check that an earlier step gives back what this one takes from it."""
+        results = self.results_of(source)
+        # Without named results such a workflow runs today, so it only gets a warning
+        report = self.error if self._named_by(source) else self.warn
+        step, field, *names = reference.split(".") + [""]
+        repeats = setting.endswith(".foreach")
+        name = names[0] if field == "artifacts" else ""
+        if not name:
+            if repeats:
+                report("A step can only repeat for a list.", file, setting,
+                       self._lists_of(step, results))
+        elif source.foreach:
+            if name not in (REPEATED, "error_index"):
+                report(
+                    f"'{step}' repeats, so it only gives back a list called '{REPEATED}'.",
+                    file, setting, f"Use {step}.artifacts.{REPEATED}.",
+                )
+        elif results is None:
+            return
+        elif not results:
+            use = "" if repeats else f", or use {step}.text"
+            report(
+                f"'{step}' doesn't give back named results, so this would be empty.", file, setting,
+                f"Say what it gives back, with returns{use}.",
+            )
+        elif name not in results:
+            report(
+                f"'{step}' doesn't give back '{name}'.", file, setting,
+                suggest(name, results, "results"),
+            )
+        elif repeats and results[name].kind != "list":
+            report(f"'{name}' isn't a list.", file, setting, self._lists_of(step, results))
+
+    @staticmethod
+    def _lists_of(step: str, results: Results | None) -> str:
+        if results is None:
+            return f"Use one that '{step}' gives back, such as {step}.artifacts.items."
+        lists = [name for name, result in results.items() if result.kind == "list"]
+        if lists:
+            return f"Choose one of its lists: {', '.join(lists)}."
+        return f"'{step}' has no lists. Add one to what it gives back."
 
     # ── Agents ───────────────────────────────────────────────────────────────
 
@@ -406,6 +478,19 @@ class ProjectChecker:
                 "tool_definitions isn't used. Tools are described by their Python functions.", file,
                 "tool_definitions", "Remove it.",
             )
+
+    def check_params(self, file: str, config: AgentConfig) -> None:
+        if not config.returns:
+            return
+        for name, inside in _FORMS_IN_PARAMS:
+            value = config.params.get(name)
+            if name in config.params if inside is None else (
+                isinstance(value, Mapping) and inside in value
+            ):
+                self.error(
+                    f"'{name}{f'.{inside}' if inside else ''}' is also set by returns.", file,
+                    "params", "Remove one of them.",
+                )
 
     def check_context_name(self, name: str, file: str, setting: str) -> None:
         if name not in self.context and name not in self.broken:

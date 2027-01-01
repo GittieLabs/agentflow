@@ -11,6 +11,7 @@ from typing import Any
 
 from agentflow.agent.runtime import AgentExecutor
 from agentflow.config.schemas import WorkflowNode
+from agentflow.results import ResultError, as_text
 from agentflow.session.scratchpad import Scratchpad
 from agentflow.types import NodeOutput
 
@@ -92,6 +93,11 @@ class NodeRunner:
     @property
     def mode(self) -> str:
         return self._node.mode
+
+    @property
+    def returns(self) -> tuple[str, ...] | None:
+        """The named results that this node's agent promises, if any."""
+        return tuple(self._executor.config.returns) or None
 
     async def run(
         self,
@@ -216,7 +222,9 @@ class NodeRunner:
         if parts[1] == "text":
             return output.text
         elif parts[1] == "artifacts" and len(parts) >= 3:
-            return str(output.artifacts.get(parts[2], ""))
+            value = output.artifacts.get(parts[2], "")
+            # Anything that wasn't promised is given as Python writes it, as ever
+            return as_text(value) if parts[2] in (output.returns or ()) else str(value)
 
         return output.text
 
@@ -245,6 +253,25 @@ class NodeRunner:
             return output.artifacts.get(parts[2])
 
         return output.text
+
+    @staticmethod
+    def check_promised(node: WorkflowNode, prior_outputs: dict[str, NodeOutput]) -> None:
+        """Check that every named result this node takes was made.
+
+        Raises:
+            ResultError: if the step that promised one failed.
+        """
+        inputs = node.inputs
+        refs = [inputs["message"]] if "message" in inputs else list(inputs.values())
+        for ref in [*refs, *([node.foreach] if node.foreach else [])]:
+            if is_plain_text(ref):
+                continue
+            step, field, *rest = ref.split(".")
+            output = prior_outputs.get(step)
+            if field != "artifacts" or not rest or output is None:
+                continue
+            if rest[0] in (output.returns or ()) and rest[0] not in output.artifacts:
+                raise ResultError(f"The step '{step}' failed, so it has no '{rest[0]}'.")
 
     def _input_node_ids(self) -> list[str]:
         """

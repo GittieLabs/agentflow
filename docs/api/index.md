@@ -18,7 +18,7 @@ Core data types shared across all modules. Defined in `agentflow.types`.
 | `AgentResponse` | Unified LLM response: text, tool_calls, stop_reason, usage, raw, metadata |
 | `ToolCall` | Tool invocation request: id, name, input dict |
 | `ToolResult` | Tool execution result: tool_call_id, content, is_error |
-| `NodeOutput` | Workflow node output: node_id, agent_id, text, artifacts, metadata |
+| `NodeOutput` | Workflow node output: node_id, agent_id, text, artifacts, metadata, messages, returns |
 
 ## Protocols
 

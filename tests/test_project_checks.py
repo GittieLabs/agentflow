@@ -27,7 +27,7 @@ def save(message, prior_outputs):
     return "saved"
 ''',
     "context/agents/writer.prompt.md":
-        "---\nname: writer\ntools: [search]\ncontext_files: [shared/style.context.md]\n---\n"
+        "---\nname: writer\nreturns: {items: list}\ntools: [search]\ncontext_files: [shared/style.context.md]\n---\n"
         "Write. Today is {{date}}.",
     "context/agents/checker.prompt.md": "---\nname: checker\n---\nCheck it.",
     "context/shared/style.context.md": "Be brief.",
@@ -70,6 +70,8 @@ def check(tmp_path):
 
 
 def agent(settings="", body="Hi.", name="writer"):
+    if name == "writer":
+        settings += "\nreturns: {items: list}"  # Which the example repeats for
     return f"---\nname: {name}\n{settings}\n---\n{body}"
 
 

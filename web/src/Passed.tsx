@@ -1,9 +1,11 @@
 /** What one step of a run passed to another. */
 import { useEffect, useRef } from "react";
-import type { Run, StepRecord } from "./api";
+import type { ResultValue, Run, Step, StepRecord } from "./api";
 import { carried, OUTPUT } from "./flow";
+import { Results } from "./Results";
 import type { Round } from "./run";
 import { Text } from "./StepDetail";
+import { inWords } from "./steps";
 
 interface Props {
   from: string;
@@ -51,6 +53,7 @@ function What({ from, to, run, rounds }: Omit<Props, "onClose">) {
     );
   }
   const named = carries.filter((name) => name !== OUTPUT);
+  const isRecorded = !!source.results?.length || (failed && !!source.results && !run.graph.find(({ id }) => id === from)?.repeats);
   // A name can be mistyped, so this doesn't say that they were passed
   const repeats = following!.repeats;
   const said = !target ? `, but ${running ? "hasn't started" : "didn't run"}.`
@@ -67,7 +70,10 @@ function What({ from, to, run, rounds }: Omit<Props, "onClose">) {
           <Text title="Output" text={source.output || (failed ? `Error: ${source.error}` : "")} open />
         </>
       )}
-      {named.length > 0 && (
+      {named.length > 0 && isRecorded && (
+        <Named {...{ from, following: following!, named, source, target }} ending={ending} />
+      )}
+      {named.length > 0 && !isRecorded && (
         <>
           <p>
             {to} takes the {named.length > 1 ? "results" : "result"} {named.join(", ")} from {from}{said}
@@ -82,4 +88,46 @@ function What({ from, to, run, rounds }: Omit<Props, "onClose">) {
       )}
     </>
   );
+}
+
+interface NamedProps {
+  from: string;
+  following: Step;
+  named: string[];
+  source: StepRecord;
+  target?: StepRecord;
+  /** How to end what is said, which depends on whether the second step has started. */
+  ending: string;
+}
+
+/** The values of named results, for a step that said what it would give back. */
+function Named({ from, following, named, source, target, ending }: NamedProps) {
+  const to = following.id;
+  if (source.status === "failed") return <p>{from} failed, so it has no {named.join(" or ")}.</p>;
+  const values = named.map((name) => source.results!.find((each) => each.name === name) ?? name);
+  const unknown = values.filter((each) => typeof each === "string");
+  const given = values.filter((each): each is ResultValue => typeof each !== "string");
+  const leftOut = given.filter(({ value }) => value === null);
+  const list = following.repeats_for?.step === from ? given.find(({ name }) => name === following.repeats_for!.artifact) : undefined;
+  const isList = list && Array.isArray(list.value);
+  const passed = given.filter((each) => each.value !== null
+    && (!isList || each !== list || following.inputs?.some(({ step, artifact }) => step === from && artifact === each.name)));
+  return (
+    <>
+      {isList && <p>{repeated(to, list, target)}</p>}
+      {passed.length > 0 && <p>{from} {target ? "passed" : "passes"} {inWords(passed.map(({ name }) => name))} to {to}{ending}</p>}
+      {leftOut.length > 0 && <p>{from} left out {inWords(leftOut.map(({ name }) => name))}.</p>}
+      {unknown.length > 0 && <p>{from} didn't give back {unknown.join(" or ")}.</p>}
+      <Results results={given.filter(({ value }) => value !== null && !(Array.isArray(value) && !value.length))} />
+    </>
+  );
+}
+
+function repeated(to: string, { name, value }: ResultValue, target?: StepRecord): string {
+  const { length } = value as unknown[];
+  if (!length) return `${name} was empty, so ${to} had nothing to repeat for.`;
+  const isDone = target?.status === "completed";
+  const ending = target ? "." : ", once it starts.";
+  if (length === 1) return `${to} ${isDone ? "ran" : "runs"} once, for the only item in ${name}${ending}`;
+  return `${to} ${isDone ? "repeated" : "repeats"} for each of ${length} ${name}${ending}`;
 }

@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { tabTo } from "./keys";
 
 const fileOf = (name: string) => join(process.env.E2E_FOLDER!, "context/workflows", `${name}.workflow.md`);
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
@@ -12,16 +13,6 @@ test.beforeEach(async ({ page }) => {
   await page.goto("/#token=browser-test-token");
   await expect(page.getByRole("heading", { name: "Choose what to run" })).toBeVisible();
 });
-
-/** Press Tab until something has the focus, as someone without a mouse would. */
-async function tabTo(page: Page, target: Locator) {
-  await expect(target).toBeVisible();
-  for (let press = 0; press < 300; press++) {
-    if (await target.evaluate((element) => element === document.activeElement)) return;
-    await page.keyboard.press("Tab");
-  }
-  throw new Error(`The keyboard can't reach ${target}`);
-}
 
 test("build, try, save and run a workflow with only the keyboard", async ({ page }) => {
   test.setTimeout(60_000);
