@@ -230,6 +230,8 @@ figcaption { margin-bottom: 0.4rem; overflow-wrap: anywhere; }
 .graph .react-flow__edge.held .react-flow__edge-path { stroke: var(--held); stroke-dasharray: 12 8; }
 .graph .react-flow__edge.order .react-flow__edge-path { stroke-width: 4; stroke-dasharray: 3 9; stroke-linecap: round; }
 .graph .react-flow__edge.farther .react-flow__edge-path { stroke: var(--soft); stroke-width: 2; }
+.graph .react-flow__edge.chosen .react-flow__edge-path { stroke: var(--ink); }
+.graph .react-flow__edge-interaction { cursor: pointer; }
 .line-label {
   position: absolute; max-width: 120px; padding: 0 0.3rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   background: var(--panel); font-size: 0.875rem; font-weight: 600; line-height: 1.4;
@@ -262,6 +264,8 @@ button.step { pointer-events: all; } /* React Flow turns this off for steps that
 .steps > ol button .state { display: block; font-size: 0.875rem; }
 .steps > ol button[aria-pressed="true"] { background: var(--plate); box-shadow: inset 4px 0 var(--ink); }
 .detail { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); }
+.detail h3:focus { outline: none; }
+.detail .received ul { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; }
 .detail header p { color: var(--soft); }
 .detail summary { cursor: pointer; font-weight: 700; }
 .detail details > pre, .detail details > .markdown { margin-top: 0.5rem; }

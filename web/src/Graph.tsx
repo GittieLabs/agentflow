@@ -11,6 +11,7 @@ import { BOX, layout, pathOf, type Point } from "./layout";
 import { fit, inView, move, reach, zoomBy, ZOOM } from "./view";
 
 const EDGE = 6; // Room for the outline of a selected step
+const NEAR = 24; // How wide a line is to press
 const STEP = 40; // How far an arrow key moves the diagram
 
 export type State = "waiting" | "running" | "held" | "completed" | "failed" | "cancelled" | "skipped";
@@ -73,13 +74,13 @@ function StepBox({ data: { step, shown, marks: said, selected, onSelect } }: Nod
   );
 }
 
-type LineEdge = Edge<{ points: Point[]; label: string; at: Point }, "line">;
+type LineEdge = Edge<{ points: Point[]; label: string; at: Point; pressable: boolean }, "line">;
 
 function LineDrawing({ data }: EdgeProps<LineEdge>) {
-  const { points, label, at } = data!;
+  const { points, label, at, pressable } = data!;
   return (
     <>
-      <BaseEdge path={pathOf(points)} />
+      <BaseEdge path={pathOf(points)} interactionWidth={pressable ? NEAR : 0} />
       {label && (
         <EdgeLabelRenderer>
           <span className="line-label" title={label} style={{ transform: `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)` }}>
@@ -99,13 +100,16 @@ interface Props {
   shown?: Record<string, Shown>;
   selected?: string;
   onSelect?: (id: string) => void;
+  /** For the lines of a run, which can be pressed. Everything they say can also be reached from a step. */
+  onSelectLine?: (from: string, to: string) => void;
+  selectedLine?: readonly [string, string] | null;
   /** Whether it can fill the window, and does. */
   fill?: Fill;
 }
 
 export const Graph = (props: Props) => <ReactFlowProvider><Diagram {...props} /></ReactFlowProvider>;
 
-function Diagram({ steps, shown, selected, onSelect, fill }: Props) {
+function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine, fill }: Props) {
   const frame = useRef<HTMLDivElement>(null);
   // Polling brings an equal graph each time, and arranging it is the slow part
   const shape = JSON.stringify(steps);
@@ -114,11 +118,13 @@ function Diagram({ steps, shown, selected, onSelect, fill }: Props) {
     id: step.id, type: "step", position: boxes[index]!, ...BOX,
     data: { step, shown: shown?.[step.id], marks: marks(steps, step.id), selected: selected === step.id, onSelect },
   }));
+  const pressable = !!onSelectLine;
+  const chosen = (from: string, to: string) => (selectedLine?.[0] === from && selectedLine[1] === to ? "chosen" : "");
   const edges: LineEdge[] = lines.map(({ from, to, carries, ...data }) => {
     const reached = shown?.[to]?.state ?? "waiting";
     return {
-      id: JSON.stringify([from, to]), source: from, target: to, type: "line", data,
-      className: `${reached === "skipped" ? "waiting" : reached} ${carries?.length === 0 ? "order" : ""}`,
+      id: JSON.stringify([from, to]), source: from, target: to, type: "line", data: { ...data, pressable },
+      className: `${chosen(from, to)} ${reached === "skipped" ? "waiting" : reached} ${carries?.length === 0 ? "order" : ""}`,
     };
   });
   const place = (id: string) => boxes.find((box) => box.id === id)!;
@@ -128,8 +134,8 @@ function Diagram({ steps, shown, selected, onSelect, fill }: Props) {
     const [start, end] = [place(from), place(to)];
     const points = [{ x: start.x + BOX.width, y: start.y + BOX.height / 2 }, { x: end.x, y: end.y + BOX.height / 2 }];
     edges.unshift({
-      id: JSON.stringify([from, to, "farther"]), source: from, target: to, type: "line", className: "farther",
-      data: { points, label: "", at: points[0]! },
+      id: JSON.stringify([from, to, "farther"]), source: from, target: to, type: "line", className: `farther ${chosen(from, to)}`,
+      data: { points, label: "", at: points[0]!, pressable },
     });
   }
   const fitting = Math.min(height + 4 * EDGE, 420);
@@ -159,6 +165,7 @@ function Diagram({ steps, shown, selected, onSelect, fill }: Props) {
       >
         {look.start && <ReactFlow
           nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES} defaultViewport={look.start}
+          onEdgeClick={(_, { source, target }) => onSelectLine?.(source, target)}
           translateExtent={look.extent} minZoom={ZOOM.least} maxZoom={ZOOM.most}
           nodesDraggable={false} nodesConnectable={false} nodesFocusable={false} edgesFocusable={false} disableKeyboardA11y
           elementsSelectable={false} zoomOnScroll={false} preventScrolling={false} zoomOnDoubleClick={false}

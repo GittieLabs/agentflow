@@ -199,3 +199,16 @@ test("everything works with the keyboard, on a narrow screen", async ({ page }) 
   await page.keyboard.press("Enter");
   await expect(answer(page)).toBeVisible();
 });
+
+test("press a line to read what was passed along it", async ({ page }) => {
+  await start(page, "Each one", "one, two");
+  await expect(page.locator(".run > header")).toContainText("Completed");
+  await expect(answer(page)).toBeVisible();
+  for (const [from, to, text] of [
+    ["split", "write", "Item 2"], ["write", "finish", "write passed its output to finish."],
+  ] as const) {
+    const box = (await graphStep(page, new RegExp(`^${from}`)).boundingBox())!;
+    await page.mouse.click(box.x + box.width + 12, box.y + box.height / 2 - 6); // Beside the line, which is thin
+    await expect(page.getByRole("region", { name: `From ${from} to ${to}` })).toContainText(text);
+  }
+});

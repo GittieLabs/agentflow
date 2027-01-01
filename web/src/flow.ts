@@ -17,12 +17,15 @@ const sources = (step: Step): From[] => [...(step.inputs ?? []), ...(step.repeat
 const before = (steps: Step[], id: string) =>
   reached(id, (each) => steps.filter(({ next }) => next.includes(each)).map((step) => step.id));
 
+/** What a step receives from another, or null if the run didn't record it. */
+export const carried = (from: string, to: Step): string[] | null => (to.inputs
+  ? [...new Set(sources(to).filter(({ step }) => step === from).map(({ artifact }) => artifact ?? OUTPUT))] : null);
+
 export function lines(steps: Step[]): Line[] {
   return steps.flatMap(({ id, next }) => [...new Set(next)].flatMap((to) => {
     const following = steps.find((step) => step.id === to);
     if (!following) return [];
-    const passed = sources(following).filter(({ step }) => step === id).map(({ artifact }) => artifact ?? OUTPUT);
-    return [{ from: id, to, carries: following.inputs ? [...new Set(passed)] : null }];
+    return [{ from: id, to, carries: carried(id, following) }];
   }));
 }
 

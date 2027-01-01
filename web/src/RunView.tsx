@@ -6,6 +6,7 @@ import { marks } from "./flow";
 import { Graph, Marks, stepState } from "./Graph";
 import { useNow, useRun } from "./live";
 import { Markdown } from "./Markdown";
+import { Passed } from "./Passed";
 import { StepDetail } from "./StepDetail";
 import { duration, STATUS_WORDS } from "./text";
 
@@ -20,6 +21,16 @@ interface Props {
 export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Props) {
   const { state, activity, totals, connection } = useRun(id, onSignedOut);
   const [picked, setPicked] = useState<string | null>(null);
+  /** The line whose contents are shown in place of a step, or were just now. */
+  const [line, setLine] = useState<{ ends: readonly [string, string]; open: boolean } | null>(null);
+  const pick = (name: string) => {
+    setPicked(name);
+    setLine(null);
+  };
+  const openLine = (from: string, to: string) => {
+    setPicked(to);
+    setLine({ ends: [from, to], open: true });
+  };
   const look = useRef<HTMLDivElement>(null);
   const fill = useFill(look);
   const [stopping, setStopping] = useState(false);
@@ -97,7 +108,10 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
       )}
       <div ref={look} className="look">
         {steps.length > 1 && (
-          <Graph steps={steps} shown={shown} selected={step?.id} onSelect={setPicked} fill={fill} />
+          <Graph
+            steps={steps} shown={shown} selected={step?.id} onSelect={pick}
+            selectedLine={line?.open ? line.ends : null} onSelectLine={openLine} fill={fill}
+          />
         )}
         <div className="beside">
           {run.answer && (
@@ -107,16 +121,23 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
             <ol aria-label="Steps">
               {steps.map(({ id: name }) => (
                 <li key={name}>
-                  <button aria-pressed={name === step?.id} onClick={() => setPicked(name)}>
+                  <button aria-pressed={name === step?.id} onClick={() => pick(name)}>
                     {name} <span className={`state ${shown[name]!.state}`}>{shown[name]!.words}</span>
                     <Marks of={marks(steps, name)} />
                   </button>
                 </li>
               ))}
             </ol>
-            {step && (
+            {line?.open && (
+              <Passed
+                from={line.ends[0]} to={line.ends[1]} run={run} rounds={activity[line.ends[1]] ?? []}
+                onClose={() => setLine({ ...line, open: false })}
+              />
+            )}
+            {step && !line?.open && (
               <StepDetail
-                key={step.id} step={step} record={run.steps[step.id]} rounds={activity[step.id] ?? []}
+                key={step.id} step={step} steps={steps} onReceived={(from) => openLine(from, step.id)}
+                returnTo={line?.ends[0] ?? null} record={run.steps[step.id]} rounds={activity[step.id] ?? []}
                 words={shown[step.id]!.words} project={project}
               />
             )}

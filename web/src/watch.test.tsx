@@ -256,3 +256,110 @@ test("the list of steps says what the diagram does", async () => {
   const list = within(await screen.findByRole("list", { name: "Steps" }));
   expect(list.getByRole("button", { name: "last Not run Waits for 2" })).toBeTruthy();
 });
+
+// ── What was passed ──────────────────────────────────────────────────────────
+
+const from = (step: string, artifact: string | null = null) => ({ name: "message", step, artifact });
+const linked = (id: string, next: string[], inputs: object[], more = {}) =>
+  ({ ...step(id, next), when: "ready", inputs, repeats_for: null, ...more }) as any;
+const PASSING = [
+  linked("draft", ["check", "count"], []),
+  linked("check", ["cut"], [from("draft")]),
+  linked("count", [], [], { agent: null, handler: "count" }),
+  linked("cut", ["write", "last"], [from("check")]),
+  linked("write", [], [from("__loop__")], { repeats: true, repeats_for: { step: "cut", artifact: "items" } }),
+  linked("last", [], [from("cut", "title"), from("draft")]),
+];
+const DONE = Object.fromEntries(["draft", "check", "count", "cut", "write", "last"].map((id) =>
+  [id, progress("completed", { input: `input of ${id}`, output: `output of ${id}` })]));
+
+/** Open what was passed from one step to another, with its button. */
+async function opened(source: string, target: string, run: object = {}) {
+  await watch({ ...ended, graph: PASSING, steps: DONE, ...run });
+  await userEvent.click(within(await screen.findByRole("list", { name: "Steps" })).getByRole("button", { name: new RegExp(`^${target} `) }));
+  const received = within(screen.getByRole("list", { name: "Received" }));
+  await userEvent.click(received.getByRole("button", { name: new RegExp(`^${source}:`) }));
+  return screen.getByRole("region", { name: `From ${source} to ${target}` });
+}
+
+test("a step's output is shown where it was passed on", async () => {
+  const panel = await opened("draft", "check");
+  expect(panel.textContent).toContain("draft passed its output to check.");
+  expect(panel.textContent).toContain("output of draft");
+  expect(panel.textContent).not.toContain("input of check");
+  expect(document.activeElement?.textContent).toBe("From draft to check");
+  await userEvent.click(within(panel).getByRole("button", { name: "Close" }));
+  expect(screen.getByRole("region", { name: "check" })).toBeTruthy();
+  expect(document.activeElement?.textContent).toBe("draft: its output");
+});
+
+test("a named result is shown by what the next step received", async () => {
+  const panel = await opened("cut", "last");
+  expect(panel.textContent).toContain(
+    "cut passed its result title to last. Runs don't keep named results, so this is what last received:");
+  expect(panel.textContent).toContain("input of last");
+  expect(panel.textContent).not.toContain("output of cut");
+});
+
+test("a list is shown by what each repetition received", async () => {
+  const running = { ...ended, status: "running", finished_at: null, graph: PASSING, steps: { ...DONE, write: progress("running") } };
+  await opened("cut", "write", running);
+  send("events", [0, 1].map((index) => ({
+    seq: index + 1, time: "", type: "foreach_iteration",
+    data: { node: "write", index, total: 3, input: `given ${index};`, output: `made ${index};` },
+  })));
+  const text = screen.getByRole("region", { name: "From cut to write" }).textContent!;
+  const order = ["cut passed its result items to write", "Item 1", "given 0;", "Item 2", "given 1;"].map((part) => text.indexOf(part));
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+  expect(order).not.toContain(-1);
+  expect(text).not.toContain("made 0;");
+});
+
+test("a line that only sets the order says so", async () => {
+  const panel = await opened("draft", "count");
+  expect(panel.textContent).toContain(
+    "count started after draft, but didn't receive its output. Python functions can also read earlier steps.");
+  expect(panel.textContent).not.toContain("output of draft");
+});
+
+test("something from a step further back is shown too", async () => {
+  const panel = await opened("draft", "last");
+  expect(panel.textContent).toContain("draft passed its output to last.");
+  expect(panel.textContent).toContain("output of draft");
+});
+
+test("older runs don't say what was passed", async () => {
+  await watch({ ...ended, graph: RUN.graph, steps: { draft: DONE.draft, check: DONE.check } });
+  await userEvent.click(within(await screen.findByRole("list", { name: "Received" })).getByRole("button", { name: "draft: not recorded" }));
+  const panel = screen.getByRole("region", { name: "From draft to check" });
+  expect(panel.textContent).toContain("This run is from an earlier version, which didn't record what was passed.");
+  expect(panel.textContent).not.toContain("output of draft");
+});
+
+test.each([
+  ["hasn't finished", { status: "running" }, { draft: progress("running") }, "draft hasn't finished."],
+  ["was stopped", { status: "cancelled" }, { draft: progress("cancelled") }, "draft didn't finish."],
+  ["never ran", { status: "failed" }, {}, "draft didn't run."],
+  ["failed, and the run ended", { status: "failed" }, { draft: progress("failed", { error: "No model" }) },
+    "draft failed, so nothing was passed to check."],
+  ["failed, and the run carried on", {}, { draft: progress("failed", { error: "No model" }), check: DONE.check },
+    "draft failed, so this is its error message.OutputError: No model"],
+  ["finished before the next one started", { status: "running" }, { draft: DONE.draft }, "draft passes its output to check, which hasn't started."],
+  ["finished, but the next one never ran", { status: "cancelled" }, { draft: DONE.draft }, "draft passes its output to check, which didn't run."],
+])("when the first step %s", async (_, run, steps, words) => {
+  const panel = await opened("draft", "check", { ...run, steps });
+  expect(panel.textContent).toContain(words);
+});
+
+test("choosing a step closes what was passed, and a first step received nothing", async () => {
+  await opened("draft", "check");
+  await userEvent.click(within(screen.getByRole("list", { name: "Steps" })).getByRole("button", { name: /^draft / }));
+  expect(screen.queryByRole("region", { name: /^From/ })).toBeNull();
+  expect(screen.queryByRole("list", { name: "Received" })).toBeNull();
+});
+
+test("a long output is shown as the step's own is", async () => {
+  const output = "word ".repeat(40_000);
+  const panel = await opened("draft", "check", { steps: { ...DONE, draft: progress("completed", { output }) } });
+  expect(panel.querySelector(".markdown")!.textContent!.length).toBeGreaterThan(190_000);
+});
