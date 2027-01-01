@@ -13,7 +13,7 @@ const PROJECT = {
 };
 const RUN = { name: "message", value: "", step: "__initial__", artifact: null };
 const step = (id: string, next: string[], from: string | null, more: Partial<StepValues> = {}): StepValues => ({
-  id, agent: "writer", handler: null, inputs: [from ? output(from) : RUN], repeats: null, next, parallel: false,
+  id, agent: "writer", handler: null, inputs: [from ? output(from) : RUN], repeats: null, next, when: "turn",
   stops_run: false, others: {}, ...more,
 });
 const STEPS = [
@@ -83,15 +83,15 @@ test("each field sends only its change, and a reload keeps it", async () => {
   const made = open();
   await field("Step name");
   await choose("What it does", "checker");
-  await userEvent.click(await field("Run at the same time as other steps"));
+  await userEvent.click(await field("As soon as it's ready"));
   await userEvent.click(await field("Stop the run"));
   await waitFor(() => expect(last(made)).toEqual({
-    steps: { changed: { draft: { agent: "checker", parallel: true, stops_run: true } } } }));
+    steps: { changed: { draft: { agent: "checker", when: "ready", stops_run: true } } } }));
   expect(JSON.parse(sessionStorage.getItem("edit:#/edit/workflow/report")!).changes).toEqual(last(made));
   await choose("What it does", "Split into parts");
   await waitFor(() => expect(last(made).steps.changed.draft).toMatchObject({ agent: null, handler: "split" }));
   await choose("What it does", "writer");
-  await userEvent.click(await field("Run at the same time as other steps"));
+  await userEvent.click(await field("In turn"));
   await userEvent.click(await field("Carry on"));
   await waitFor(() => expect(last(made)).toEqual({}));
 });
@@ -100,7 +100,7 @@ test("what comes next can't make a loop", async () => {
   const made = open();
   await pick("cut");
   const then = within(screen.getByRole("group", { name: "Then" }));
-  expect(then.getAllByRole("checkbox").map((box) => box.getAttribute("aria-label"))).toEqual(["save"]);
+  expect(then.getAllByRole("checkbox").map((box) => (box as HTMLInputElement).labels![0]!.textContent)).toEqual(["save"]);
   await userEvent.click(then.getByLabelText("save"));
   await waitFor(() => expect(last(made)).toEqual({ steps: { changed: { cut: { next: [] } } } }));
   expect((await list()).getByText("Needs a new source")).toBeTruthy();
@@ -117,7 +117,7 @@ test("adding a step selects it, ready to be named", async () => {
     changed: { draft: { next: ["check"] } },
     added: [{
       after: "draft", id: "check", agent: "checker", handler: null, inputs: [output("draft")], repeats: null,
-      next: ["cut"], parallel: false, stops_run: true }],
+      next: ["cut"], when: "ready", stops_run: true }],
   }));
   await userEvent.click(button("Add another step to follow this"));
   await waitFor(() => expect(last(made).steps.added.map((each: any) => [each.id, each.after, each.next])).toEqual([
@@ -184,14 +184,14 @@ test("changes go onto a version someone else saved", async () => {
       newer && hash === "h1" ? { status: 409, body: { message: "changed" } } : { body: { ...PREVIEW, changes } }),
   });
   await pick("save");
-  await userEvent.click(await field("Run at the same time as other steps"));
+  await userEvent.click(await field("As soon as it's ready"));
   await pick("cut");
   newer = true;
-  await userEvent.click(await field("Run at the same time as other steps"));
+  await userEvent.click(await field("As soon as it's ready"));
   await userEvent.click(await screen.findByRole("button", { name: "Apply my changes to the new version" }));
   expect((await screen.findByText(/Someone else removed cut/))).toBeTruthy();
   await userEvent.click(button("Continue without them"));
-  await waitFor(() => expect(last(made)).toEqual({ steps: { changed: { save: { parallel: true } } } }));
+  await waitFor(() => expect(last(made)).toEqual({ steps: { changed: { save: { when: "ready" } } } }));
   expect((await list()).getByText("theirs")).toBeTruthy();
 });
 
@@ -199,7 +199,7 @@ test("a step of mine and one of theirs with the same name stay apart, even after
   const theirs = step("step-1", [], "save", { agent: "checker" });
   const newer = [STEPS[0]!, STEPS[1]!, { ...STEPS[2]!, next: ["step-1"] }, theirs];
   const mine = { after: "save", id: "step-1", agent: "writer", handler: null, inputs: [output("save")], repeats: null,
-    next: [], parallel: false, stops_run: true };
+    next: [], when: "ready", stops_run: true };
   sessionStorage.setItem("edit:#/edit/workflow/report", JSON.stringify({
     hash: "h1", base: STEPS, changes: { steps: { changed: { save: { next: ["step-1"] } }, added: [mine] } } }));
   const made = open({
@@ -250,7 +250,7 @@ test("trying runs the workflow with its changes", async () => {
     "POST /api/edit/preview": { body: { ...PREVIEW, tries: [{ name: "report", variables: ["topic"] }] } },
     "POST /api/runs": { status: 201, body: { id: "r1" } },
   });
-  await userEvent.click(await field("Run at the same time as other steps"));
+  await userEvent.click(await field("As soon as it's ready"));
   await waitFor(() => expect(button("Try it").disabled).toBe(false));
   await userEvent.click(button("Try it"));
   type(await field("Message"), "hello");
@@ -258,5 +258,62 @@ test("trying runs the workflow with its changes", async () => {
   await userEvent.click(button("Run without saving"));
   await waitFor(() => expect(made.find(([method, path]) => method === "POST" && path === "/api/runs")?.[2]).toMatchObject({
     kind: "workflow", target: "report", message: "hello", variables: { topic: "tea" },
-    edit: { kind: "workflow", changes: { steps: { changed: { draft: { parallel: true } } } } } }));
+    edit: { kind: "workflow", changes: { steps: { changed: { draft: { when: "ready" } } } } } }));
+});
+
+// ── When a step runs ─────────────────────────────────────────────────────────
+
+const radio = (name: string, description?: string) => screen.findByRole<HTMLInputElement>("radio", { name, description });
+const SPLIT = [
+  step("draft", ["slow", "other"], null), step("slow", ["after"], "draft"), step("other", [], "draft", { when: "group" }),
+  step("after", [], "slow", { when: "ready" }), step("alone", [], null, { when: "ready" }),
+];
+
+test("each choice of when a step runs is explained, and read out", async () => {
+  open();
+  const either = "Nothing else runs at the same time as this step, so either works.";
+  expect((await radio("In turn",
+    "Never at the same time as another step that runs in turn. Choose this for steps that change the same thing.")).checked).toBe(true);
+  expect((await radio("As soon as it's ready", "Beside any other steps. Later steps still wait for it.")).checked).toBe(false);
+  expect(screen.queryByRole("radio", { name: "With its group" })).toBeNull();
+  expect(screen.getByRole("group", { name: "When it runs", description: either })).toBeTruthy();
+  expect(await radio("Carry on", "Later steps receive the error message as its output.")).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: "Repeat for each item in a list", description: /^The step runs once for each/ })).toBeTruthy();
+});
+
+test("running with its group is offered only where the file has it, until that is saved", async () => {
+  const made = open(withSteps(SPLIT));
+  await pick("other");
+  expect((await radio("With its group", "Starts with the others that are ready, and the next steps wait for them all.")).checked).toBe(true);
+  await userEvent.click(await radio("In turn"));
+  await waitFor(() => expect(last(made)).toEqual({ steps: { changed: { other: { when: "turn" } } } }));
+  await userEvent.click(await radio("With its group"));
+  await waitFor(() => expect(last(made)).toEqual({}));
+});
+
+test("steps that hold up one that could start are named, and can all be changed", async () => {
+  const made = open(withSteps(SPLIT));
+  await pick("after");
+  expect(await screen.findByText("This may start late, because other runs with its group.")).toBeTruthy();
+  await pick("alone");
+  expect(screen.queryByText(/may start late/)).toBeNull(); // It starts at once
+  await pick("slow");
+  expect(screen.queryByText(/may start late/)).toBeNull(); // It runs in turn itself
+  await userEvent.click(await radio("As soon as it's ready"));
+  await pick("other");
+  await userEvent.click(await radio("In turn"));
+  await pick("slow");
+  expect(screen.getByText("This may start late, because other runs in turn.")).toBeTruthy();
+  await userEvent.click(button("Start them all as soon as they're ready"));
+  await waitFor(() => expect(last(made)).toEqual({ steps: { changed: { slow: { when: "ready" }, other: { when: "ready" } } } }));
+  expect(screen.queryByText(/may start late/)).toBeNull();
+  expect(document.activeElement).toBe(await radio("As soon as it's ready"));
+});
+
+test.each([[true, "group"], [false, "turn"]])("changes that 0.18.0 kept in the tab still work: %s", async (parallel, when) => {
+  const before = STEPS.map(({ when: _, ...rest }) => ({ ...rest, parallel: !parallel }));
+  sessionStorage.setItem("edit:#/edit/workflow/report", JSON.stringify({
+    hash: "h1", base: before, changes: { steps: { changed: { draft: { parallel } } } } }));
+  const made = open(withSteps(STEPS.map((each) => ({ ...each, when: parallel ? "turn" : "group" }))));
+  await waitFor(() => expect(last(made)).toEqual({ steps: { changed: { draft: { when } } } }));
 });

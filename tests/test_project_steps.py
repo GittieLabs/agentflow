@@ -66,10 +66,9 @@ def test_the_other_settings():
     draft, split, check, last = steps_of(NODES)
     assert (draft.next, split.next, last.next) == (["split"], ["check", "last"], [])
     assert (split.stops_run, draft.stops_run) == (True, False)
-    assert (split.others, check.others) == ({"house_rule": 1}, {"mode": "async"})
-    assert not check.parallel
+    assert (split.others, check.others) == ({"house_rule": 1}, {})
+    assert (draft.when, check.when) == ("turn", "ready")
     assert last.others == {"inputs that aren't used": {"unused": "x"}}
-    assert steps_of([{**NODES[0], "mode": "parallel"}])[0].parallel
     assert steps_of([{**NODES[0], "onError": "abort"}])[0].stops_run
 
 
@@ -80,8 +79,8 @@ def test_the_other_settings():
 def test_wrong_values_do_not_stop_the_others(wrong):
     nodes = [{**NODES[0], **wrong}, *NODES[1:]]
     assert [step.id for step in steps_of(nodes)] == ["draft", "split", "check", "last"]
-    assert apply(nodes, changed={"check": {"parallel": True}})[2][1]["mode"] == "parallel"
-    assert apply(nodes, changed={"check": {"parallel": True}})[0] == (0, nodes[0])
+    assert apply(nodes, changed={"check": {"when": "group"}})[2][1]["mode"] == "parallel"
+    assert apply(nodes, changed={"check": {"when": "group"}})[0] == (0, nodes[0])
 
 
 @pytest.mark.parametrize("nodes", [5, "a", [5], [NODES[0], None], {"id": "a"}, [NODES[0], NODES[0]]])
@@ -111,7 +110,7 @@ def test_nothing_changed_writes_nothing():
             "id": step.id, "agent": step.agent, "handler": step.handler, "next": step.next,
             "inputs": [{"name": s.name, "value": s.value, "step": s.step} for s in step.inputs],
             "repeats": step.repeats and {"name": "", "value": step.repeats.value, "step": "split"},
-            "parallel": step.parallel, "stops_run": step.stops_run,
+            "when": step.when, "stops_run": step.stops_run,
         } for step in steps_of(NODES)
     }
     assert apply(changed=everything) == apply() == list(enumerate(NODES))
@@ -168,11 +167,26 @@ def test_repeating():
         assert field == "foreach" and "name of the list" in message
 
 
+@pytest.mark.parametrize(("mode", "when"), [
+    (None, "turn"), ("sync", "turn"), ("async", "ready"), ("parallel", "group"),
+])
+def test_when_a_step_runs(mode, when):
+    node = {"id": "a", "agent": "w", **({"mode": mode} if mode else {})}
+    assert steps_of([node])[0].when == when
+    for choice, written in [("turn", None), ("ready", "async"), ("group", "parallel")]:
+        [(_, now)] = apply([node], changed={"a": {"when": choice}})
+        assert now.get("mode") == (mode if choice == when else written)
+
+
+def test_a_mode_that_is_not_known_stays_until_another_is_chosen():
+    node = {"id": "a", "agent": "w", "mode": "fast"}
+    [step] = steps_of([node])
+    assert (step.when, step.others) == ("turn", {"mode": "fast"})
+    assert apply([node], changed={"a": {"when": "turn", "agent": "x"}})[0][1]["mode"] == "fast"
+    assert apply([node], changed={"a": {"when": "ready"}})[0][1]["mode"] == "async"
+
+
 def test_switches():
-    assert changed("draft", parallel=True)["mode"] == "parallel"
-    assert changed("check", parallel=True)["mode"] == "parallel"
-    assert changed("check", parallel=False)["mode"] == "async"
-    assert "mode" not in changed("a", [{"id": "a", "agent": "b", "mode": "parallel"}], parallel=False)
     assert "on_error" not in changed("split", stops_run=False)
     assert changed("draft", stops_run=True)["on_error"] == "abort"
     other = [{"id": "a", "agent": "b", "onError": "continue"}]
@@ -222,7 +236,7 @@ def test_step_names(name):
 
 def test_names_that_are_there_already_are_allowed():
     nodes = [{"id": "my step", "agent": "a"}, {"id": "b", "agent": "a"}]
-    assert changed("my step", nodes, id="my step", parallel=True)["mode"] == "parallel"
+    assert changed("my step", nodes, id="my step", when="ready")["mode"] == "async"
     for changes in ({"changed": {"draft": {"id": "last"}}},
                     {"added": [{"after": None, "id": "draft", "agent": "writer"}]}):
         assert "Another step" in mistakes(**changes)[0][2]
@@ -240,7 +254,7 @@ def test_steps_that_are_not_there_any_more():
 def test_changes_go_onto_a_newer_file():
     """A developer changed one step and added another while someone edited a third."""
     newer = [{**NODES[0], "agent": "better"}, {"id": "theirs", "agent": "checker"}, *NODES[1:]]
-    steps = apply(newer, changed={"last": {"parallel": True}},
+    steps = apply(newer, changed={"last": {"when": "group"}},
                   added=[{"after": "split", "id": "mine", "agent": "writer"}])
     assert [(place, step["id"]) for place, step in steps] == [
         (0, "draft"), (1, "theirs"), (2, "split"), (None, "mine"), (3, "check"), (4, "last")]
@@ -259,7 +273,7 @@ def test_text_that_is_not_allowed():
 @pytest.mark.parametrize("changes", [
     {"changed": []}, {"changed": {"draft": 5}}, {"added": {}}, {"added": [5]}, {"removed": "draft"},
     {"removed": [1]}, {"other": 1}, {"changed": {"draft": {"mode": "async"}}},
-    {"changed": {"draft": {"parallel": "yes"}}}, {"changed": {"draft": {"next": ["a", "a"]}}},
+    {"changed": {"draft": {"when": "later"}}}, {"changed": {"draft": {"when": ["turn"]}}}, {"changed": {"draft": {"parallel": True}}}, {"changed": {"draft": {"next": ["a", "a"]}}},
     {"changed": {"draft": {"agent": 5}}}, {"changed": {"draft": {"repeats": "x"}}},
     {"added": [{"after": 5, "id": "x", "agent": "a"}]},
 ])

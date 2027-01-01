@@ -18,6 +18,19 @@ export interface Step {
   handler: string | null;
   repeats: boolean;
   next: string[];
+  /** These are missing from runs saved before 0.19.0. */
+  when?: When;
+  inputs?: (From & { name: string })[];
+  repeats_for?: From | null;
+}
+
+/** One at a time with others like it, as soon as it's ready, or together with a group. */
+export type When = "turn" | "ready" | "group";
+
+/** Where something comes from. The step is null for fixed text, and the artifact for its output. */
+export interface From {
+  step: string | null;
+  artifact: string | null;
 }
 
 export interface Target {
@@ -111,6 +124,7 @@ export interface StepRecord {
 }
 
 export interface Run extends Omit<RunSummary, "waiting"> {
+  updated_at: string;
   variables: Record<string, string>;
   tokens: Record<string, number>;
   answer: string;
@@ -154,7 +168,7 @@ export interface StepValues {
   inputs: Source[];
   repeats: Source | null;
   next: string[];
-  parallel: boolean;
+  when: When;
   stops_run: boolean;
   /** Settings that have no field. */
   others: Values;

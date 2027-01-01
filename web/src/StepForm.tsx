@@ -1,11 +1,12 @@
 /** The form for one step of a workflow. */
-import { useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import type { Choices, Problem, StepValues } from "./api";
 import { OtherSettings } from "./AgentFields";
 import { Notes } from "./Field";
 import { addressOf } from "./Manage";
+import { asStep, beside, heldUpBy } from "./flow";
 import { Receives, Repeats } from "./Sources";
-import { canFollow, handlersAfter, renameStep, setNext, updateStep, usersOf, type EditedStep } from "./steps";
+import { allReady, canFollow, handlersAfter, renameStep, setNext, updateStep, usersOf, type EditedStep } from "./steps";
 
 export interface StepProps {
   step: EditedStep;
@@ -18,6 +19,8 @@ export interface StepProps {
 }
 
 interface Props extends StepProps {
+  /** Whether it runs with its group in the file. Most never need that choice. */
+  grouped: boolean;
   onRenamed: (name: string) => void;
   onAddAfter: (how?: "branch") => void;
   onDelete: () => void;
@@ -69,12 +72,7 @@ export function StepForm(props: Props) {
           checked={!step.stops_run} onChange={() => set({ stops_run: false })}
         />
       </Group>
-      <Group id="mode" problems={problemsWith(step, problems, "mode")}>
-        <Check
-          label="Run at the same time as other steps" hint="Only those that are ready at the same moment."
-          checked={step.parallel} onChange={() => set({ parallel: !step.parallel })}
-        />
-      </Group>
+      <WhenItRuns {...props} />
       <OtherSettings values={step.others} />
       <Delete {...props} />
     </section>
@@ -116,6 +114,51 @@ function NameField({ step, steps, problems, onChange, onRenamed }: Props) {
         hint={handlers.length > 0 && `${inWords(handlers)} ${handlers.length > 1 ? "run Python functions" : "runs a Python function"} later, which may look this step up by name. Ask a developer before renaming it.`}
       />
     </div>
+  );
+}
+
+const WHEN: [StepValues["when"], string, string][] = [
+  ["ready", "As soon as it's ready", "Beside any other steps. Later steps still wait for it."],
+  ["turn", "In turn", "Never at the same time as another step that runs in turn. Choose this for steps that change the same thing."],
+  ["group", "With its group", "Starts with the others that are ready, and the next steps wait for them all."],
+];
+
+function WhenItRuns({ step, steps, problems, grouped, onChange }: Props) {
+  const choices = useRef<HTMLDivElement>(null);
+  const plain = steps.map(asStep);
+  const late = step.when === "ready" ? heldUpBy(plain, step.id) : [];
+  const [inTurn, inGroup] = (["turn", "group"] as const).map((when) => late.filter((id) => steps.find((each) => each.id === id)!.when === when));
+  const why = [
+    inTurn!.length && `${inWords(inTurn!)} ${inTurn!.length > 1 ? "run" : "runs"} in turn`,
+    inGroup!.length && `${inWords(inGroup!)} ${inGroup!.length > 1 ? "run with their" : "runs with its"} group`,
+  ].filter(Boolean).join(" and ");
+  return (
+    <Group
+      legend="When it runs" id="mode" problems={problemsWith(step, problems, "mode")}
+      hint={!beside(plain, step.id).length && "Nothing else runs at the same time as this step, so either works."}
+    >
+      <div className="choices" ref={choices}>
+        {WHEN.filter(([when]) => when !== "group" || grouped || step.when === when).map(([when, label, hint]) => (
+          <Radio
+            key={when} name="when" label={label} hint={hint} checked={step.when === when}
+            onChange={() => onChange(updateStep(steps, step.id, { when }))}
+          />
+        ))}
+      </div>
+      {late.length > 0 && (
+        <div className="notice">
+          <p>This may start late, because {why}.</p>
+          <button
+            type="button" onClick={() => {
+              onChange(allReady(steps, late));
+              choices.current?.querySelector<HTMLElement>(":checked")?.focus(); // This button is about to go
+            }}
+          >
+            Start them all as soon as they're ready
+          </button>
+        </div>
+      )}
+    </Group>
   );
 }
 
@@ -216,20 +259,15 @@ interface TickProps {
   onChange: () => void;
 }
 
-export function Check({ label, hint, ...control }: TickProps) {
-  return (
-    <label className="tick">
-      <input type="checkbox" aria-label={label} {...control} />
-      <span>{label}{hint && <span className="quiet">{hint}</span>}</span>
-    </label>
-  );
-}
+export const Check = (props: TickProps) => <Tick type="checkbox" {...props} />;
+const Radio = (props: TickProps & { name: string }) => <Tick type="radio" {...props} />;
 
-function Radio({ label, hint, name, ...control }: TickProps & { name: string }) {
+function Tick({ label, hint, ...control }: TickProps & { type: string; name?: string }) {
+  const id = useId();
   return (
     <label className="tick">
-      <input type="radio" name={name} aria-label={label} {...control} />
-      <span>{label}{hint && <span className="quiet">{hint}</span>}</span>
+      <input aria-labelledby={`${id}label`} aria-describedby={hint && `${id}hint`} {...control} />
+      <span><span id={`${id}label`}>{label}</span>{hint && <span className="quiet" id={`${id}hint`}>{hint}</span>}</span>
     </label>
   );
 }

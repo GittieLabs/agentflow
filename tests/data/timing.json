@@ -1,0 +1,7 @@
+[
+  {"about": "all as soon as they're ready", "when": {"quick": "ready", "slow": "ready", "after": "ready"}, "held_up": []},
+  {"about": "another step in turn", "when": {"quick": "ready", "slow": "turn", "after": "ready"}, "held_up": ["slow"]},
+  {"about": "another step with its group", "when": {"quick": "ready", "slow": "group", "after": "ready"}, "held_up": ["slow"]},
+  {"about": "only this step in turn", "when": {"quick": "ready", "slow": "ready", "after": "turn"}, "held_up": []},
+  {"about": "only an earlier step in turn", "when": {"quick": "turn", "slow": "ready", "after": "ready"}, "held_up": []}
+]

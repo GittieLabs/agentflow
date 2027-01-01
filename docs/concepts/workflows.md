@@ -52,7 +52,7 @@ Research pipeline with parallel processing.
 | `agent` | `str` | *required\** | Name of the agent to execute |
 | `handler` | `str` | `null` | Registered Python function name (alternative to `agent`) |
 | `next` | `str \| list[str] \| null` | `null` | Downstream node(s) |
-| `mode` | `str` | `"sync"` | Execution mode: `sync`, `parallel`, `async` |
+| `mode` | `str` | `"sync"` | [Execution mode](#execution-modes): `sync`, `parallel`, `async` |
 | `onError` | `str` | `"continue"` | Failure handling: `continue`, `abort` |
 | `inputs` | `dict[str, str]` | `{}` | Input mappings from upstream outputs |
 | `foreach` | `str` | `null` | Dotted ref to a list artifact — runs the node once per item |
@@ -76,7 +76,7 @@ nodes:
 
 ### Parallel
 
-Sibling nodes marked as `parallel` run concurrently:
+Nodes marked as `parallel` that are ready at the same moment run together, as a group:
 
 ```yaml
 nodes:
@@ -95,11 +95,13 @@ nodes:
       message: "research.text"
 ```
 
-Both `branch_a` and `branch_b` start executing as soon as `research` completes.
+Both `branch_a` and `branch_b` start as soon as `research` completes. Nothing else that becomes ready starts until the
+whole group has finished.
 
 ### Async
 
-Async nodes are dispatched without waiting for completion. Useful for fire-and-forget tasks like logging or notifications:
+An `async` node starts as soon as the nodes before it have finished, and doesn't hold up any others. Nodes that it leads
+to still wait for it:
 
 ```yaml
 nodes:
@@ -117,6 +119,23 @@ nodes:
 dependency. `run()` still waits for `notify` to finish (and captures its
 result and any error) before returning, even though nothing in the DAG
 depends on it; it just doesn't block sibling nodes along the way.
+
+### Mixing modes
+
+`sync` and `parallel` nodes hold up everything that becomes ready while they run, including `async` nodes. Here,
+`after` needs only `quick`:
+
+```yaml
+nodes:
+  - {id: start, agent: planner, next: [quick, slow]}
+  - {id: quick, agent: a, mode: async, inputs: {message: start.text}, next: after}
+  - {id: slow, agent: b, inputs: {message: start.text}}  # No mode, so it's sync
+  - {id: after, agent: c, mode: async, inputs: {message: quick.text}}
+```
+
+If `quick` takes 0.1 seconds and `slow` takes 0.6, `after` starts after 0.6 seconds. With `mode: async` on `slow` too, it
+starts after 0.1. So for the most overlap, make every node on both branches `async`, and use `sync` only for nodes that
+must not run at the same time, such as two that change the same file.
 
 ## Error Handling
 

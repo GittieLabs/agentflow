@@ -34,6 +34,7 @@
   }
 }
 *, ::before, ::after { box-sizing: border-box; }
+html { scrollbar-gutter: stable; } /* Otherwise a diagram changes size when the page gets longer */
 body, h1, h2, h3, h4, h5, p, ul, ol, dl, dd, pre { margin: 0; }
 ul, ol { padding: 0; list-style: none; }
 h1 { font-size: 1.25rem; line-height: 1.2; font-weight: 750; }
@@ -195,10 +196,34 @@ figcaption { margin-bottom: 0.4rem; overflow-wrap: anywhere; }
 .step-form .above { gap: 1rem; }
 .step-form .above > div { flex: 1; }
 .tick { display: flex; gap: 0.7rem; align-items: start; margin: 0; font-weight: 400; cursor: pointer; overflow-wrap: anywhere; }
+.choices { display: grid; gap: 0.6rem; }
 .tick .quiet { display: block; }
 .tick input { width: 1.15rem; height: 1.15rem; margin: 0.2rem 0 0; flex: none; accent-color: var(--run); }
 
 /* The line */
+.look, .first, .beside { display: grid; gap: 1.25rem; grid-template-columns: minmax(0, 1fr); }
+.look.filled {
+  position: fixed; inset: 0; z-index: 10; padding: 1rem 1.25rem; background: var(--panel);
+  grid-template-columns: minmax(0, 1fr) minmax(20rem, 34rem); grid-template-rows: auto minmax(0, 1fr);
+}
+.look.filled > .diagram { grid-column: 1; grid-row: 1 / -1; }
+.look.filled > :not(.diagram) { grid-column: 2; }
+.look.filled > :not(.diagram):not(.first) { grid-row: 2; }
+.look.filled > .first { grid-row: 1; max-height: 50vh; }
+.look.filled > .first > :not(.approvals):not(.notice):not(.announce) { display: none; }
+.look.filled > :not(.diagram) { overflow-y: auto; overscroll-behavior: contain; padding-right: 0.5rem; }
+.look.filled .steps { grid-template-columns: minmax(0, 1fr); align-content: start; }
+.look.filled .diagram { grid-template-rows: auto minmax(0, 1fr) auto; }
+.look.filled .graph { height: 100% !important; max-height: none; resize: none; } /* Instead of the height it was given */
+.buttons.small { gap: 0.5rem; }
+.buttons.small button { min-height: 2rem; padding: 0.15rem 0.7rem; font-size: 0.875rem; }
+.below { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
+.map { position: relative; flex: none; width: 140px; height: 76px; border: 1px solid var(--edge); }
+.map .react-flow__minimap { margin: 0; background: var(--panel); }
+.map .react-flow__minimap-svg { width: 138px; height: 74px; }
+.map .react-flow__minimap-node { fill: var(--soft); stroke: none; }
+.map .react-flow__minimap-mask { fill: var(--edge); fill-opacity: 0.6; }
+.graph:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 .graph { min-height: 5.5rem; max-height: 85vh; overflow: hidden; resize: vertical; }
 .graph .react-flow { background: none; }
 .graph .react-flow__attribution { background: none; color: var(--soft); }
@@ -209,6 +234,21 @@ figcaption { margin-bottom: 0.4rem; overflow-wrap: anywhere; }
 .graph .react-flow__edge.completed .react-flow__edge-path { stroke: var(--done); }
 .graph .react-flow__edge.failed .react-flow__edge-path { stroke: var(--bad); }
 .graph .react-flow__edge.held .react-flow__edge-path { stroke: var(--held); stroke-dasharray: 12 8; }
+.graph .react-flow__edge.order .react-flow__edge-path { stroke-width: 4; stroke-dasharray: 3 9; stroke-linecap: round; }
+.graph .react-flow__edge.farther .react-flow__edge-path { stroke: var(--soft); stroke-width: 2; }
+.graph .react-flow__edge.chosen .react-flow__edge-path { stroke: var(--ink); }
+.graph .react-flow__edge-interaction { cursor: pointer; }
+.line-label {
+  position: absolute; max-width: 120px; padding: 0 0.3rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: var(--panel); font-size: 0.875rem; font-weight: 600; line-height: 1.4;
+}
+.diagram { display: grid; gap: 0.5rem; grid-template-columns: minmax(0, 1fr); }
+.key { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; font-size: 0.875rem; color: var(--soft); }
+.key li::before { content: ""; display: inline-block; width: 1.75rem; margin-right: 0.5rem; vertical-align: middle; border-top: 7px solid var(--edge); }
+.key .order::before { border-top: 4px dotted var(--edge); }
+.key .farther::before { border-top: 2px solid var(--soft); }
+.marks { color: var(--soft); font-size: 0.875rem; font-weight: 400; }
+.step.repeats { box-shadow: 6px 6px 0 -3px var(--plate), 6px 6px 0 0 var(--edge); }
 .step {
   width: 100%; height: 100%; display: grid; align-content: center; text-align: left; padding: 0.3rem 0.8rem;
   background: var(--plate); border: 3px solid var(--edge); border-radius: 4px; line-height: 1.25;
@@ -224,12 +264,35 @@ button.step { pointer-events: all; } /* React Flow turns this off for steps that
 .step.held .step-words { color: var(--ink); }
 .step[aria-pressed="true"] { outline: 3px solid var(--ink); outline-offset: 2px; }
 
+.timeline { display: grid; gap: 0.5rem; grid-template-columns: minmax(0, 1fr); }
+.timeline ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.15rem; }
+.timeline button, .timeline .scale { display: grid; grid-template-columns: 9rem minmax(0, 1fr) 4.5rem; gap: 0.75rem; align-items: center; padding: 0.2rem 0.6rem; }
+.timeline button { width: 100%; min-height: 2rem; text-align: left; border-color: transparent; background: none; }
+.timeline button[aria-pressed="true"] { background: var(--plate); box-shadow: inset 4px 0 var(--ink); }
+.timeline .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.timeline .took { font-size: 0.875rem; font-weight: 500; color: var(--soft); text-align: right; white-space: nowrap; }
+.timeline .track { position: relative; height: 1rem; }
+.timeline .scale { border: 2px solid transparent; font-size: 0.875rem; color: var(--soft); }
+.timeline .scale .track { grid-column: 2; }
+.timeline .scale .track > span { position: absolute; padding-left: 0.2rem; border-left: 1px solid var(--edge); line-height: 1rem; white-space: nowrap; }
+.timeline .ran { position: absolute; inset-block: 0; min-width: 2px; margin-right: -2px; overflow: hidden; border-radius: 2px; background: var(--done); }
+.timeline .ran.running, .timeline .ran.held { background: var(--run); }
+.timeline .ran.failed { background: var(--bad); }
+.timeline .ran.cancelled, .timeline .ran.skipped { background: var(--soft); }
+.timeline .wait, .key-wait::before { background: repeating-linear-gradient(135deg, var(--held) 0 4px, var(--panel) 4px 7px); }
+.timeline .wait { position: absolute; inset-block: 0; }
+.timeline .item-end { position: absolute; inset-block: 0; width: 2px; background: var(--panel); }
+.key-wait { font-size: 0.875rem; color: var(--soft); }
+.key-wait::before { content: ""; display: inline-block; width: 1.75rem; height: 0.8rem; margin-right: 0.5rem; vertical-align: middle; }
+
 .steps { display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: 1.5rem; align-items: start; }
 .steps > ol { display: grid; gap: 0.25rem; }
 .steps > ol button { width: 100%; text-align: left; border-color: transparent; background: none; overflow-wrap: anywhere; }
 .steps > ol button .state { display: block; font-size: 0.875rem; }
 .steps > ol button[aria-pressed="true"] { background: var(--plate); box-shadow: inset 4px 0 var(--ink); }
 .detail { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); }
+.detail h3:focus { outline: none; }
+.detail .received ul { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; }
 .detail header p { color: var(--soft); }
 .detail summary { cursor: pointer; font-weight: 700; }
 .detail details > pre, .detail details > .markdown { margin-top: 0.5rem; }
@@ -279,6 +342,13 @@ button.step { pointer-events: all; } /* React Flow turns this off for steps that
 .tool pre { max-height: 24rem; overflow: auto; }
 
 @media (max-width: 760px) {
+  .timeline button, .timeline .scale { grid-template-columns: minmax(0, 1fr) auto; gap: 0.2rem 0.75rem; }
+  .timeline .track, .timeline .scale .track { grid-column: 1 / -1; order: 3; }
+  .look.filled { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) auto minmax(0, 2fr); }
+  .look.filled > .diagram { grid-row: 1; }
+  .look.filled > :not(.diagram) { grid-column: 1; }
+  .look.filled > .first { grid-row: 2; max-height: 40vh; }
+  .look.filled > :not(.diagram):not(.first) { grid-row: 3; }
   .page { grid-template-columns: minmax(0, 1fr); align-content: start; }
   .page > nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--edge); padding: 1rem; }
   .page > main { padding: 1rem 1rem 3rem; min-height: 100vh; } /* Room to scroll to it while it loads */

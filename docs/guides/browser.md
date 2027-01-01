@@ -58,6 +58,40 @@ information to another website. Links show which website they go to.
 - **Past runs** lists the newest 50, including any started with `agentflow run`. You can watch those here
   too, but approve and stop them in their terminal. Older runs stay in `.agentflow/runs/`.
 
+## Reading a workflow
+
+The same diagram is shown before a run, during one, and while editing.
+
+![Five steps. The list that the first makes is used by a repeated step, and another step waits for two](../images/browser-diagram.png)
+
+| You see | What it means |
+|---|---|
+| A thick line | The next step receives this step's output |
+| A name on a line | The next step receives the result with that name, and not only the output |
+| A dotted line with "then" | The next step starts afterwards, but receives nothing from this one |
+| A thin line | The step that you selected also receives something from a step further back |
+| Waits for 2 | Two steps lead here, and it starts when both have finished |
+| For each of items | It runs once for each item in the list called `items` |
+| +1 more source | It also receives something from a step that has no line to it. Select it to see which |
+| In turn | It doesn't run at the same time as others that say this |
+
+A Python function can also read any earlier step, which no line can show.
+
+- **Zoom in**, **Zoom out** and **Show all** change how much you see. Drag the background, or press the arrow keys when
+  the diagram has the focus, to move it. A small map appears when part of it is out of view.
+- Drag the bottom right corner to make it taller, or press **Fill the window**. Escape leaves the full window.
+
+### In a run
+
+**When each step ran** has a bar for each step, so you can see which ran together and which one the others waited for.
+Striped parts are time spent waiting for a person's approval. Select a bar to open its step.
+
+![A bar for each of the five steps. Two start together, and the last is mostly waiting for approval](../images/browser-times.png)
+
+To read what one step passed to another, press the line between them, or open the second step and choose a source under
+**Received**. Runs keep each step's output. They don't keep named results, so for those you see what the next step was
+given. Runs from before 0.19.0 show their times, but not what was passed.
+
 ## Editing agents
 
 Choose an agent and press **Edit**, or choose **New agent**. The form has the agent's name, description,
@@ -79,8 +113,7 @@ of those agents.
 A workflow is a list of steps. Each runs an agent or a Python function, and can pass its output on. Choose a
 workflow and press **Edit**, or choose **New workflow**. Make the agents first, as steps choose from them.
 
-Select a step in the diagram or in the list to change it. Drag the background to see the rest of a large
-diagram, and drag its bottom right corner to make it taller. **Add after** puts a new step between that one and
+Select a step in the diagram or in the list to change it. **Add after** puts a new step between that one and
 what follows it. To start a branch instead, use **Add another step to follow this** in the step's form.
 
 - **What it does** is the agent or Python function that the step runs. Python functions come from the
@@ -89,13 +122,33 @@ what follows it. To start a branch instead, use **Add another step to follow thi
   lead to waits for all of them.
 - **If it fails**, a step can stop the run, or carry on. If it carries on, later steps receive the error message
   as though it were its output. New steps stop the run.
-- **Run at the same time as other steps** saves time when several steps are ready at the same moment.
+- **When it runs** matters if other steps could run at the same time. See [When steps run](#when-steps-run).
 
 Renaming a step also changes the steps that use it. Python functions can look up steps by name, so the page warns
 you if one runs later. Deleting a step connects the steps on both sides. A step that used its output then says
 **Needs a new source**, and the workflow can't be saved until you choose one.
 
 **Try it**, **Review and save**, copying and deleting work as they do for agents.
+
+### When steps run
+
+Steps on different branches can run at the same time. **When it runs** decides whether they do:
+
+| Choice | What happens |
+|---|---|
+| As soon as it's ready | The step starts when those leading to it have finished, whatever else is running. New steps use this |
+| In turn | The step never runs at the same time as another step that runs in turn. Choose it for steps that change the same thing, such as one file |
+| With its group | The step starts with the others that are ready, and nothing that follows starts until they have all finished. You only see this if the file already has it |
+
+A step that runs in turn can also hold up others. Say that a first step leads to `quick`, which takes 0.1 seconds, and to
+`slow`, which takes 0.6, and that `after` follows `quick`:
+
+| `slow` runs | `after` starts |
+|---|---|
+| As soon as it's ready | After 0.1 seconds, when `quick` has finished |
+| In turn | After 0.6 seconds, although it doesn't use anything from `slow` |
+
+When that can happen, the page names the steps, and a button changes them all.
 
 ### What a step receives
 

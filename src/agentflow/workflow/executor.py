@@ -203,8 +203,6 @@ class WorkflowExecutor:
                 for nid, result in zip(parallel_batch, results):
                     if isinstance(result, Exception):
                         logger.error("Node %s failed: %s", nid, result)
-                        if self._events:
-                            await self._events.emit(ERROR, {"node": nid, "error": str(result)})
                         if self._dag.nodes[nid].on_error == "abort":
                             raise WorkflowNodeError(nid, result) from result
                         outputs[nid] = NodeOutput(
@@ -226,8 +224,6 @@ class WorkflowExecutor:
                     outputs[nid] = result
                 except Exception as exc:
                     logger.error("Node %s failed: %s", nid, exc)
-                    if self._events:
-                        await self._events.emit(ERROR, {"node": nid, "error": str(exc)})
                     if self._dag.nodes[nid].on_error == "abort":
                         raise WorkflowNodeError(nid, exc) from exc
                     outputs[nid] = NodeOutput(
@@ -274,8 +270,6 @@ class WorkflowExecutor:
                 result = await task
             except Exception as exc:
                 logger.error("Node %s failed: %s", nid, exc)
-                if self._events:
-                    await self._events.emit(ERROR, {"node": nid, "error": str(exc)})
                 if self._dag.nodes[nid].on_error == "abort":
                     raise WorkflowNodeError(nid, exc) from exc
                 result = NodeOutput(
@@ -287,7 +281,19 @@ class WorkflowExecutor:
             outputs[nid] = result
             completed.add(nid)
 
-    async def _run_node(
+    async def _run_node(self, node_id: str, *args: Any) -> NodeOutput:
+        """Execute a single node, and report a failure as soon as it happens."""
+        try:
+            return await self._run_node_by_type(node_id, *args)
+        except Exception as exc:
+            # Other nodes may still be running, and whoever waits for them
+            # only sees this exception later
+            if self._events:
+                cause = exc.original if isinstance(exc, WorkflowNodeError) else exc
+                await self._events.emit(ERROR, {"node": node_id, "error": str(cause)})
+            raise
+
+    async def _run_node_by_type(
         self,
         node_id: str,
         prior_outputs: dict[str, NodeOutput],

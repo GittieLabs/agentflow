@@ -148,6 +148,25 @@ test("changes to steps can be put onto a file that was changed elsewhere", async
   expect(text).toContain("on_error: abort");
 });
 
+test("the diagram is drawn in its place from the start", async ({ page }) => {
+  await page.addInitScript(() => {
+    const seen = new Set<number>();
+    Object.assign(window, { seen });
+    const look = () => {
+      const graph = document.querySelector(".graph");
+      const box = graph?.querySelector("button.step");
+      if (box) seen.add(Math.round(box.getBoundingClientRect().y - graph!.getBoundingClientRect().y));
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  await page.goto("/#/edit/workflow/Article");
+  await page.reload();
+  await expect(page.locator(".graph button.step").first()).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => [...(window as unknown as { seen: Set<number> }).seen])).toHaveLength(1);
+});
+
 test("the diagram can't be dragged out of sight, and can be made taller", async ({ page }) => {
   await page.goto("/#/edit/workflow/Inserting");
   const graph = page.locator(".graph");
@@ -171,7 +190,6 @@ test("the diagram can't be dragged out of sight, and can be made taller", async 
     const after = await place();
     expect(Math.abs(after.x - before.x), `dragged by ${by.x}, ${by.y}`).toBeLessThan(3);
     expect(Math.abs(after.y - before.y), `dragged by ${by.x}, ${by.y}`).toBeLessThan(3);
-    if (process.env.WHY) console.log(JSON.stringify([by, before, after]));
   }
   const frame = (await graph.boundingBox())!;
 
@@ -181,4 +199,103 @@ test("the diagram can't be dragged out of sight, and can be made taller", async 
   await page.getByRole("button", { name: /^Add a step after/ }).first().click();
   await expect(graph.getByRole("button")).toHaveCount(await steps(page).getByRole("listitem").count());
   expect((await graph.boundingBox())!.height).toBe(tall); // Their size is kept
+});
+
+for (const width of [1280, 390]) {
+  test(`look around a large workflow with the keyboard, ${width} wide`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const many = Array.from({ length: 12 }, (_, n) => (
+      `  - {id: s${n + 1}, agent: writer, next: [${[2 * n + 2, 2 * n + 3].filter((k) => k <= 12).map((k) => `s${k}`).join(", ")}]}`));
+    writeFileSync(fileOf(`many${width}`), `---\nname: Many ${width}\nnodes:\n${many.join("\n")}\n---\n`);
+    await page.goto(`/#/edit/workflow/Many%20${width}`);
+    const graph = page.getByRole("group", { name: /^Diagram/ });
+    const boxes = graph.getByRole("button");
+    await expect(boxes).toHaveCount(12);
+    const first = async () => (await boxes.first().boundingBox())!;
+    const visible = async () => {
+      const frame = (await graph.boundingBox())!;
+      const all = await Promise.all((await boxes.all()).map(async (box) => (await box.boundingBox())!));
+      return all.filter((box) => box.x >= frame.x && box.x + box.width <= frame.x + frame.width + 1
+        && box.y >= frame.y && box.y + box.height <= frame.y + frame.height + 1).length;
+    };
+    const press = async (name: string) => {
+      await tabTo(page, button(page, name));
+      await page.keyboard.press("Enter");
+    };
+    const start = await first();
+    await press("Zoom in");
+    await expect.poll(async () => (await first()).width).toBeGreaterThan(start.width * 1.2);
+    await expect(page.locator(".map svg")).toBeVisible();
+    await press("Show all");
+    await expect.poll(visible).toBe(12);
+    await expect(page.locator(".map")).toHaveCount(0);
+
+    for (let n = 0; n < 4; n++) await press("Zoom in");
+    await tabTo(page, graph);
+    const before = await first();
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(async () => Math.round(before.x - (await first()).x)).toBe(40);
+    for (let n = 0; n < 60; n++) await page.keyboard.press("ArrowRight");
+    const last = (await boxes.last().boundingBox())!;
+    const frame = (await graph.boundingBox())!;
+    expect(Math.abs(last.x + last.width - frame.x - frame.width)).toBeLessThan(frame.width);
+
+    const size = await graph.boundingBox();
+    await press("Fill the window");
+    await expect.poll(async () => (await graph.boundingBox())!.height).toBeGreaterThan(844 * (width > 760 ? 0.75 : 0.35));
+    await expect(page.getByLabel("Step name")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(button(page, "Fill the window")).toBeFocused();
+    await expect.poll(async () => (await graph.boundingBox())!.height).toBe(size!.height);
+  });
+}
+
+test("with only the keyboard: change when a step runs, run it, and see what held up the join", async ({ page }) => {
+  writeFileSync(fileOf("journey"), `---
+name: Journey
+nodes:
+  - {id: plan, agent: writer, next: [quick, send]}
+  - {id: quick, agent: writer, mode: async, inputs: {message: plan.text}, next: join}
+  - {id: send, agent: sender, mode: async, inputs: {message: plan.text}, next: join}
+  - {id: join, agent: writer, inputs: {first: quick.text, second: send.text}}
+---
+`);
+  await page.goto("/#/edit/workflow/Journey");
+  const press = async (target: Locator, key = "Enter") => {
+    await tabTo(page, target);
+    await page.keyboard.press(key);
+  };
+  await press(steps(page).getByRole("button", { name: /^quick / }));
+  await tabTo(page, page.getByRole("radio", { name: "As soon as it's ready" }));
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("radio", { name: "In turn" })).toBeChecked();
+  await expect(steps(page).getByRole("button", { name: /^quick / })).toContainText("In turn");
+  await press(button(page, "Review and save"));
+  await expect(review(page)).toBeVisible();
+  await press(button(page, "Save"));
+  await expect.poll(() => readFileSync(fileOf("journey"), "utf8")).toContain(
+    "{id: quick, agent: writer, inputs: {message: plan.text}, next: join}");
+
+  await page.goto("/#/workflow/Journey");
+  await tabTo(page, page.getByLabel("Message"));
+  await page.keyboard.type("go");
+  await press(button(page, "Run"));
+  await expect(steps(page).getByRole("button", { name: /^quick / })).toContainText("Done");
+  await expect(steps(page).getByRole("button", { name: /^join / })).toContainText("Waiting");
+  await press(button(page, "Allow"));
+  await expect(page.locator(".run > header")).toContainText("Completed");
+
+  const times = page.getByRole("list", { name: "When each step ran" });
+  const ended = async (name: string) => {
+    const [, start, took] = (await times.getByRole("button", { name: new RegExp(`^${name},`) }).getAttribute("aria-label"))!
+      .match(/started after ([\d.]+)s, took ([\d.]+)s/)!;
+    return Number(start) + Number(took);
+  };
+  expect(await ended("send")).toBeGreaterThan(await ended("quick")); // The join waited for this one
+  await press(times.getByRole("button", { name: /^join,/ }));
+  await press(button(page, "send: its output"));
+  const panel = page.getByRole("region", { name: "From send to join" });
+  await expect(panel).toContainText("send passed its output to join.");
+  await press(panel.getByRole("button", { name: "Close" }));
+  await expect(button(page, "send: its output")).toBeFocused();
 });

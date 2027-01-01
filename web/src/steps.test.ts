@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { StepValues } from "./api";
 import {
-  addStep, applyChanges, canFollow, changesFrom, earlier, FIRST_STEP, gone, handlersAfter, isFirst, lostSources,
+  addStep, allReady, applyChanges, converted, canFollow, changesFrom, earlier, FIRST_STEP, gone, handlersAfter, isFirst, lostSources,
   output, rebase, removeStep, renameStep, setNext, updateStep, type EditedStep,
 } from "./steps";
 
 const RUN = { name: "message", value: "", step: "__initial__", artifact: null };
 const step = (id: string, next: string[] = [], from: string | null = null, more: Partial<StepValues> = {}): StepValues => ({
-  id, agent: "writer", handler: null, inputs: from ? [output(from)] : [RUN], repeats: null, next, parallel: false,
+  id, agent: "writer", handler: null, inputs: from ? [output(from)] : [RUN], repeats: null, next, when: "turn",
   stops_run: false, others: {}, ...more,
 });
 /** draft leads to facts and style, which both lead to join. */
@@ -30,14 +30,14 @@ function there(base: StepValues[], edited: EditedStep[]) {
 describe("what is sent", () => {
   it("is nothing when nothing changed, or was changed back", () => {
     expect(changesFrom(BRANCH, open(BRANCH))).toBeNull();
-    const there = updateStep(open(LINE), "check", { parallel: true });
-    expect(changesFrom(LINE, updateStep(there, "check", { parallel: false }))).toBeNull();
+    const there = updateStep(open(LINE), "check", { when: "ready" });
+    expect(changesFrom(LINE, updateStep(there, "check", { when: "turn" }))).toBeNull();
     expect(changesFrom(LINE, renameStep(renameStep(open(LINE), "draft", "x"), "x", "draft"))).toBeNull();
     expect(changesFrom(LINE, setNext(setNext(open(LINE), "draft", []), "draft", ["check"]))).toBeNull();
   });
 
   it("has only the fields that changed", () => {
-    expect(there(LINE, updateStep(open(LINE), "check", { parallel: true }))).toEqual({ changed: { check: { parallel: true } } });
+    expect(there(LINE, updateStep(open(LINE), "check", { when: "ready" }))).toEqual({ changed: { check: { when: "ready" } } });
     expect(there(LINE, renameStep(open(LINE), "draft", "write"))).toEqual({
       changed: { draft: { id: "write" }, check: { inputs: [{ ...output("write") }] } },
     });
@@ -63,12 +63,12 @@ describe("what is sent", () => {
   });
 
   it("can be put onto a newer file", () => {
-    const sent = changesFrom(LINE, addStep(updateStep(open(LINE), "check", { parallel: true }), "check").steps);
+    const sent = changesFrom(LINE, addStep(updateStep(open(LINE), "check", { when: "ready" }), "check").steps);
     const newer = [step("draft", ["theirs"], null, { agent: "better" }), step("theirs", ["check"], "draft"), step("check", [], "theirs")];
     const both = applyChanges(newer, sent);
     expect(ids(both)).toEqual(["draft", "theirs", "check", "step-1"]);
     expect(find(both, "draft").agent).toBe("better");
-    expect(find(both, "check").parallel).toBe(true);
+    expect(find(both, "check").when).toBe("ready");
     expect(gone(newer, sent)).toEqual([]);
     expect(gone([newer[0]!], sent)).toEqual(["check"]);
   });
@@ -139,7 +139,7 @@ describe("moving changes to a file that someone else changed", () => {
   });
 
   it("still says what they removed, and doesn't lead to it", () => {
-    const mine = addStep(updateStep(open(LINE), "check", { parallel: true }), "draft").steps;
+    const mine = addStep(updateStep(open(LINE), "check", { when: "ready" }), "draft").steps;
     const { steps, changes } = move(mine, [step("draft")]);
     expect(gone([step("draft")], changes)).toEqual(["check"]);
     expect(nexts(steps)).toEqual({ draft: ["step-1"], "step-1": [] });
@@ -149,6 +149,32 @@ describe("moving changes to a file that someone else changed", () => {
     const sent = changesFrom(BRANCH, renameStep(addStep(removeStep(open(BRANCH), "facts"), "draft").steps, "join", "end"));
     expect(rebase(BRANCH, sent, BRANCH)).toEqual({ changes: sent, notes: [] });
     expect(rebase(BRANCH, null, LINE)).toEqual({ changes: null, notes: [] });
+  });
+});
+
+describe("when steps run", () => {
+  it("changes them all at once", () => {
+    const steps = allReady(open(BRANCH), ["facts", "style"]);
+    expect(there(BRANCH, steps)).toEqual({ changed: { facts: { when: "ready" }, style: { when: "ready" } } });
+  });
+  it("is as soon as it's ready for new steps", () => {
+    expect(find(addStep(open(LINE), "check").steps, "step-1").when).toBe("ready");
+    expect(FIRST_STEP.added![0]!.when).toBe("ready");
+  });
+  it("understands steps kept by 0.18.0, in the same order as they arrive now", () => {
+    const older = (parallel: boolean, others = {}) => {
+      const { when: _, stops_run, others: __, ...rest } = LINE[0]!;
+      return { ...rest, parallel, stops_run, others };
+    };
+    const now = (when: StepValues["when"]) => JSON.stringify({ ...LINE[0]!, when });
+    expect(JSON.stringify(converted(older(true)))).toBe(now("group"));
+    expect(JSON.stringify(converted(older(false)))).toBe(now("turn"));
+    expect(JSON.stringify(converted(older(false, { mode: "async" })))).toBe(now("ready"));
+    expect(converted({ agent: "x" })).toEqual({ agent: "x" });
+  });
+  it("says if both changed it", () => {
+    const newer = [LINE[0]!, { ...LINE[1]!, when: "group" as const }];
+    expect(rebase(LINE, { changed: { check: { when: "ready" } } }, newer).notes).toEqual(["You both changed when check runs. Your change is used."]);
   });
 });
 

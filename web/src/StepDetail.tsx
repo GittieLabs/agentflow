@@ -1,5 +1,6 @@
 import { memo, useState } from "react";
 import type { Project, Step, StepRecord } from "./api";
+import { carried, fartherBack, lines, OUTPUT } from "./flow";
 import { Markdown } from "./Markdown";
 import { SetupLink } from "./Setup";
 import type { Item, Round, ToolItem } from "./run";
@@ -9,16 +10,22 @@ const AT_FIRST = 200;
 
 interface Props {
   step: Step;
+  /** All of the steps. */
+  steps: Step[];
+  onReceived: (from: string) => void;
+  /** Whose button to go to, after looking at what it passed. */
+  returnTo: string | null;
   record?: StepRecord;
   rounds: Round[];
   words: string;
   project: Project;
 }
 
-export function StepDetail({ step, record, rounds, words, project }: Props) {
+export function StepDetail({ step, steps, onReceived, returnTo, record, rounds, words, project }: Props) {
   const [shown, setShown] = useState(AT_FIRST);
   const all = rounds.flatMap((round, index) => rowsOf(round, index, step.repeats ? round.output : record?.output));
   const items = all.slice(-shown);
+  const before = [...lines(steps).filter(({ to }) => to === step.id).map(({ from }) => from), ...fartherBack(steps, step.id)];
   const tokens = Object.values(record?.tokens ?? {}).reduce((sum, count) => sum + count, 0);
   return (
     <section className="detail" aria-label={step.id}>
@@ -30,6 +37,20 @@ export function StepDetail({ step, record, rounds, words, project }: Props) {
         </p>
         <SetupLink agent={step.agent} project={project} />
       </header>
+      {before.length > 0 && (
+        <div className="received">
+          <h4 id="received">Received</h4>
+          <ul aria-labelledby="received">
+            {before.map((from) => (
+              <li key={from}>
+                <button type="button" className="plain" autoFocus={from === returnTo} onClick={() => onReceived(from)}>
+                  {from}: {inWords(carried(from, step))}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {!record && <p className="quiet">This step hasn't started.</p>}
       {record?.error && <p className="notice bad">{record.error}</p>}
       {record?.input && <Text title="Input" text={record.input} open={!record.output} />}
@@ -55,6 +76,11 @@ export function StepDetail({ step, record, rounds, words, project }: Props) {
       {record?.output && <Text title="Output" text={record.output} open />}
     </section>
   );
+}
+
+function inWords(carries: string[] | null): string {
+  if (!carries) return "not recorded";
+  return carries.map((name) => (name === OUTPUT ? "its output" : name)).join(", ") || "only the order";
 }
 
 interface Row {

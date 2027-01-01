@@ -572,11 +572,23 @@ async def test_run_keeps_the_workflow_it_started_with(make, tmp_path):
             "---\nname: w\nnodes:\n  - {id: other, agent: writer}\n---\n")
         carry_on.set()
         await current.wait()
-    assert project.runs.get(current.id).graph == [
-        {"id": "a", "agent": None, "handler": "split", "repeats": False, "next": ["b", "c"]},
-        {"id": "b", "agent": "writer", "handler": None, "repeats": True, "next": []},
-        {"id": "c", "agent": "checker", "handler": None, "repeats": False, "next": []},
+    graph = project.runs.get(current.id).graph
+    assert [(step["id"], step["agent"], step["handler"], step["repeats"], step["next"]) for step in graph] == [
+        ("a", None, "split", False, ["b", "c"]),
+        ("b", "writer", None, True, []),
+        ("c", "checker", None, False, []),
     ]
+    assert graph[2]["inputs"] == [{"name": "message", "step": "a", "artifact": None}]
+
+
+async def test_a_key_used_as_a_step_is_hidden_in_what_others_receive(make, monkeypatch):
+    monkeypatch.setenv("ODD_TOKEN", "abcdefgh1234")
+    project = make(workflow(
+        "w", "id: abcdefgh1234, agent: writer, next: b",
+        "id: b, agent: checker, inputs: {message: abcdefgh1234.text}"))
+    record = await run(project, "w")
+    saved = (project.runs.folder / record.id / "run.json").read_text()
+    assert '"inputs"' in saved and "abcdefgh1234" not in saved
 
 
 async def test_graph_of_a_single_agent(make):

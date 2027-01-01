@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from agentflow.config.schemas import WorkflowConfig, WorkflowNode
 from agentflow.project.checks import ALWAYS_FILLED_IN, LOOP_NAMES, ProjectChecker
+from agentflow.project.details import Source, received, source_of
 from agentflow.project.problems import Problem
 
 if TYPE_CHECKING:
@@ -49,15 +50,28 @@ def single_step(agent: str) -> WorkflowConfig:
     )
 
 
+WHEN = {"sync": "turn", "async": "ready", "parallel": "group"}  # How a person would say it
+
+
 def graph_of(workflow: WorkflowConfig) -> list[dict[str, Any]]:
-    """Describe a workflow's steps, for drawing them."""
+    """Describe a workflow's steps, for drawing them. Fixed text is left out."""
+    later = {following for node in workflow.nodes for following in node.next_nodes()}
     return [
         {
             "id": node.id, "agent": node.agent, "handler": node.handler,
-            "repeats": bool(node.foreach), "next": node.next_nodes(),
+            "repeats": bool(node.foreach), "next": node.next_nodes(), "when": WHEN[node.mode],
+            "inputs": [
+                {"name": source.name, **_from(source)}
+                for source in received(node, is_first=node.id not in later)
+            ],
+            "repeats_for": _from(source_of("", node.foreach)) if node.foreach else None,
         }
         for node in workflow.nodes
     ]
+
+
+def _from(source: Source) -> dict[str, str | None]:
+    return {"step": source.step, "artifact": source.artifact}
 
 
 def workflow_target(found: ProjectChecker, name: str) -> Target:

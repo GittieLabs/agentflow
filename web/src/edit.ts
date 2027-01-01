@@ -4,7 +4,7 @@ import {
   asApiError, call, type ApiError, type Edit, type Editable, type EditKind, type EditStart, type Preview, type StepChanges, type StepValues, type Values,
 } from "./api";
 
-import { FIRST_STEP, rebase } from "./steps";
+import { converted, FIRST_STEP, rebase } from "./steps";
 
 const PREFIX = "edit:";
 const CHECK_AFTER = 400; // Milliseconds since the last key press
@@ -14,7 +14,15 @@ type Kept = { hash: string | null; changes: Values; base?: StepValues[] };
 
 function readKept(address: string): Kept | null {
   try {
-    return JSON.parse(sessionStorage.getItem(PREFIX + address) ?? "null");
+    const kept = JSON.parse(sessionStorage.getItem(PREFIX + address) ?? "null") as Kept | null;
+    const steps = kept?.changes.steps as StepChanges | undefined;
+    if (!kept || !steps) return kept;
+    const { changed, added } = steps;
+    const now = {
+      ...steps, ...(added && { added: added.map(converted) }),
+      ...(changed && { changed: Object.fromEntries(Object.entries(changed).map(([id, values]) => [id, converted(values)])) }),
+    };
+    return { ...kept, changes: { ...kept.changes, steps: now }, ...(kept.base && { base: kept.base.map(converted) }) };
   } catch {
     return null;
   }

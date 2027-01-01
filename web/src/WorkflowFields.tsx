@@ -4,7 +4,9 @@ import type { Choices, Problem, StepChanges, StepValues } from "./api";
 import { OtherSettings } from "./AgentFields";
 import type { Editing } from "./edit";
 import { mistakesIn, ownProblems, Notes, TextField } from "./Field";
-import { Graph, type Shown } from "./Graph";
+import { useFill } from "./fill";
+import { asStep, marks } from "./flow";
+import { Graph, Marks, type Shown } from "./Graph";
 import { StepForm } from "./StepForm";
 import { addStep, applyChanges, changesFrom, gone, lostSources, removeStep, type EditedStep } from "./steps";
 
@@ -26,6 +28,9 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
   const [selected, setSelected] = useState(steps[0]?.id);
   const [focus, setFocus] = useState<"heading" | "name" | "list" | null>(null);
   const list = useRef<HTMLOListElement>(null);
+  const look = useRef<HTMLDivElement>(null);
+  const missing = gone(base, changes);
+  const fill = useFill(look, editing.conflict || missing.length > 0);
   const shownIndex = Math.max(0, steps.findIndex(({ id }) => id === selected));
   const step = steps[shownIndex];
 
@@ -47,6 +52,7 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
   const shown: Record<string, Shown> = Object.fromEntries(
     steps.filter(({ id }) => mark(id)).map(({ id }) => [id, { state: "failed", words: mark(id) }]));
 
+  const plain = steps.map(asStep);
   const change = (next: EditedStep[]) => editing.set({ steps: changesFrom(base, next) });
   const add = (previous: string | null, how?: "branch") => {
     const { steps: next, added } = addStep(steps, previous, how);
@@ -54,7 +60,6 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
     setSelected(added);
     setFocus("name");
   };
-  const missing = gone(base, changes);
   const locked = editing.opened!.locked.steps;
   const notes = String(editing.values.body ?? "").trim();
   return (
@@ -71,11 +76,12 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
         )}
         <Notes id="notes-steps" locked={locked} problems={missing.length || locked ? [] : overall} />
         {!locked && (
-          <>
+          <div ref={look} className="look">
             {steps.length > 0 && (
               <Graph
-                steps={steps.map(({ repeats, ...each }) => ({ ...each, repeats: repeats !== null }))}
-                shown={shown} selected={step?.id} onSelect={setSelected}
+                steps={plain}
+                shown={shown} selected={step?.id} chosenStep={step?.id} fill={fill}
+                onSelect={(id) => { setSelected(id); fill.bring(); }}
               />
             )}
             <div className="steps">
@@ -93,6 +99,7 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
                         {id} <span className="state">{mark(id)
                           ? <span className="state failed">{mark(id)}</span>
                           : agent ?? choices.handlers.find(({ name }) => name === handler)?.label ?? handler}</span>
+                        <Marks of={marks(plain, id)} />
                       </button>
                       <button type="button" className="plain" aria-label={`Add a step after ${id}`} onClick={() => add(id)}>
                         Add after
@@ -106,6 +113,7 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
                   key={`${step.was ?? "new"} ${step.was === null ? shownIndex : ""}`} // Not its name, which can be typed here
                   step={step} steps={steps} choices={choices} problems={problems.get(step.id)!}
                   locked={editing.opened!.locked}
+                  grouped={base.some(({ id, when }) => id === step.was && when === "group")}
                   onChange={change} onRenamed={setSelected} onAddAfter={(how) => add(step.id, how)}
                   onDelete={() => {
                     change(removeStep(steps, step.id));
@@ -115,7 +123,7 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
                 />
               )}
             </div>
-          </>
+          </div>
         )}
       </section>
       <OtherSettings values={editing.opened!.others} />

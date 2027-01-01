@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { addEvents, type RunEvent, type ToolItem } from "./run";
+import { addEvents, addTimes, type RunEvent, type ToolItem } from "./run";
 
 let seq = 0;
 const event = (type: string, node: string, data: object = {}): RunEvent => ({
@@ -120,5 +120,36 @@ describe("addEvents", () => {
     expect(addEvents({}, [
       { seq: 1, time: "", type: "workflow_started", data: {} }, event("something_new", "a"),
     ])).toEqual({});
+  });
+});
+
+describe("addTimes", () => {
+  const at = (seconds: number) => `2026-01-01T00:00:${seconds.toFixed(3).padStart(6, "0")}Z`;
+  const then = (seconds: number, type: string, node: string, data: object = {}): RunEvent =>
+    ({ seq: ++seq, time: at(seconds), type, data: { node, ...data } });
+
+  test("joins waits that overlap", () => {
+    expect(addTimes({}, [
+      then(0, "node_started", "edit"), then(5, "tool_approval", "edit", { waited: 3 }),
+      then(6, "tool_approval", "edit", { waited: 2 }), then(8, "node_completed", "edit"),
+    ]).edit).toEqual({ started: at(0), ended: at(8), waits: [[Date.parse(at(2)), Date.parse(at(6))]], items: [] });
+  });
+
+  test("keeps waits apart, and adds to what it had without changing it", () => {
+    const before = addTimes({}, [then(0, "node_started", "a"), then(2, "tool_approval", "a", { waited: 1 })]);
+    const copy = structuredClone(before);
+    const after = addTimes(before, [then(5, "tool_approval", "a", { waited: 1 }), then(5.5, "tool_approval", "a")]);
+    expect(after.a!.waits.map((wait) => wait.map((time) => time % 60_000))).toEqual([[1000, 2000], [4000, 5000]]); // Older runs don't say how long
+    expect(before).toEqual(copy);
+    expect(addTimes(after, [then(6, "tool_called", "a"), then(6, "node_completed", "never started")])).toBe(after);
+  });
+
+  test("a step that fails ends then, and repetitions end one by one", () => {
+    const times = addTimes({}, [
+      then(1, "node_started", "a"), then(1, "node_started", "b"), then(2, "foreach_iteration", "a"), then(3, "foreach_iteration", "a"),
+      then(3, "error", "b", { error: "No" }),
+    ]);
+    expect(times.a).toEqual({ started: at(1), waits: [], items: [at(2), at(3)] });
+    expect(times.b!.ended).toBe(at(3));
   });
 });

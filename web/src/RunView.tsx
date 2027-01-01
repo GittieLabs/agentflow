@@ -1,10 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { asApiError, call, runPath, type Draft, type Project, type Step } from "./api";
 import { Approvals } from "./Approvals";
-import { Graph, stepState } from "./Graph";
+import { useFill } from "./fill";
+import { marks } from "./flow";
+import { Graph, Marks, stepState } from "./Graph";
 import { useNow, useRun } from "./live";
 import { Markdown } from "./Markdown";
+import { Passed } from "./Passed";
 import { StepDetail } from "./StepDetail";
+import { Timeline } from "./Timeline";
 import { duration, STATUS_WORDS } from "./text";
 
 interface Props {
@@ -16,8 +20,25 @@ interface Props {
 }
 
 export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Props) {
-  const { state, activity, totals, connection } = useRun(id, onSignedOut);
+  const { state, activity, totals, times, connection } = useRun(id, onSignedOut);
   const [picked, setPicked] = useState<string | null>(null);
+  /** The line whose contents are shown in place of a step, or were just now. */
+  const [line, setLine] = useState<{ ends: readonly [string, string]; open: boolean } | null>(null);
+  const pick = (name: string) => {
+    setPicked(name);
+    setLine(null);
+  };
+  const openLine = (from: string, to: string) => {
+    setPicked(to);
+    setLine({ ends: [from, to], open: true });
+  };
+  const look = useRef<HTMLDivElement>(null);
+  const fill = useFill(look, connection === "missing");
+  /** Choose a step away from its details, which may be out of view. */
+  const choose = (name: string) => {
+    pick(name);
+    fill.bring();
+  };
   const [stopping, setStopping] = useState(false);
   const [problem, setProblem] = useState("");
   const running = state?.run.status === "running";
@@ -85,34 +106,54 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
         <p className="notice">This was started in a terminal, so stop it and answer its questions there.</p>
       )}
       {problem && <p className="notice bad" role="alert">{problem}</p>}
-      <Approvals runId={id} approvals={approvals} />
-      {run.error && <p className="notice bad">{run.error}</p>}
-      <p className="asked">{run.message}</p>
-      {Object.entries(run.variables).length > 0 && (
-        <p className="quiet">{Object.entries(run.variables).map(([key, value]) => `${key}: ${value}`).join(", ")}</p>
-      )}
-      {steps.length > 1 && (
-        <Graph steps={steps} shown={shown} selected={step?.id} onSelect={setPicked} />
-      )}
-      {run.answer && (
-        <section aria-label="Answer" className="answer"><h3>Answer</h3><Markdown text={run.answer} original /></section>
-      )}
-      <div className="steps">
-        <ol aria-label="Steps">
-          {steps.map(({ id: name }) => (
-            <li key={name}>
-              <button aria-pressed={name === step?.id} onClick={() => setPicked(name)}>
-                {name} <span className={`state ${shown[name]!.state}`}>{shown[name]!.words}</span>
-              </button>
-            </li>
-          ))}
-        </ol>
-        {step && (
-          <StepDetail
-            key={step.id} step={step} record={run.steps[step.id]} rounds={activity[step.id] ?? []}
-            words={shown[step.id]!.words} project={project}
+      <div ref={look} className="look">
+        <div className="first">
+          <Approvals runId={id} approvals={approvals} />
+          {run.error && <p className="notice bad">{run.error}</p>}
+          <p className="asked">{run.message}</p>
+          {Object.entries(run.variables).length > 0 && (
+            <p className="quiet">{Object.entries(run.variables).map(([key, value]) => `${key}: ${value}`).join(", ")}</p>
+          )}
+        </div>
+        {steps.length > 1 && (
+          <Graph
+            steps={steps} shown={shown} selected={step?.id} chosenStep={picked ?? undefined} onSelect={choose}
+            selectedLine={line?.open ? line.ends : null} onSelectLine={(from, to) => { openLine(from, to); fill.bring(); }} fill={fill}
           />
         )}
+        <div className="beside">
+          {run.answer && (
+            <section aria-label="Answer" className="answer"><h3>Answer</h3><Markdown text={run.answer} original /></section>
+          )}
+          <Timeline
+            steps={steps} run={run} times={times} approvals={approvals} shown={shown} now={now} selected={step?.id} onSelect={choose}
+          />
+          <div className="steps">
+            <ol aria-label="Steps">
+              {steps.map(({ id: name }) => (
+                <li key={name}>
+                  <button aria-pressed={name === step?.id} onClick={() => pick(name)}>
+                    {name} <span className={`state ${shown[name]!.state}`}>{shown[name]!.words}</span>
+                    <Marks of={marks(steps, name)} />
+                  </button>
+                </li>
+              ))}
+            </ol>
+            {line?.open && (
+              <Passed
+                from={line.ends[0]} to={line.ends[1]} run={run} rounds={activity[line.ends[1]] ?? []}
+                onClose={() => setLine({ ...line, open: false })}
+              />
+            )}
+            {step && !line?.open && (
+              <StepDetail
+                key={step.id} step={step} steps={steps} onReceived={(from) => openLine(from, step.id)}
+                returnTo={line?.ends[0] ?? null} record={run.steps[step.id]} rounds={activity[step.id] ?? []}
+                words={shown[step.id]!.words} project={project}
+              />
+            )}
+          </div>
+        </div>
       </div>
     </section>
   );
