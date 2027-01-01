@@ -248,7 +248,7 @@ test("a new agent", async () => {
 test.each([
   ["read-only", /turned off/], ["no permission", /permission/], ["no permission in Docker", /\.\/context:\/project\/context/],
 ])("when editing is off (%s), the page says why", async (editing, words) => {
-  const config = { name: "writer", description: "", file: "w.md", instructions: "", provider: null, model: null, model_from: null, tools: [], context: [], settings: {}, chosen: [] };
+  const config = { name: "writer", description: "", file: "w.md", instructions: "", provider: null, model: null, model_from: null, tools: [], context: [], settings: {}, chosen: [], results: [] };
   open("#/agent/writer", { "GET /api/config/agent/writer": { body: config } }, { editing });
   expect(await screen.findByText(words)).toBeTruthy();
   expect(screen.queryByRole("link", { name: "Edit" })).toBeNull();

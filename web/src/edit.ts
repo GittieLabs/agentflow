@@ -1,7 +1,7 @@
 /** An edit that hasn't been saved. It is kept for the tab, so that loading the page again doesn't lose it. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  asApiError, call, type ApiError, type Edit, type Editable, type EditKind, type EditStart, type Preview, type Project, type StepChanges, type StepValues, type Values,
+  asApiError, call, type ApiError, type Edit, type Editable, type EditKind, type EditStart, type Preview, type Project, type ResultValues, type StepChanges, type StepValues, type Values,
 } from "./api";
 
 import { findAt } from "./find";
@@ -109,6 +109,12 @@ export function useEdit(kind: EditKind, start: EditStart, address: string): Edit
       if (moved) {
         const { steps: _, ...others } = changes!;
         changes = moved.changes ? { ...others, steps: moved.changes } : others;
+      }
+      if (changes?.returns) {
+        // One that isn't in this file any more is a new one here
+        const names = ((found.values.returns ?? []) as ResultValues[]).map(({ name }) => name);
+        const returns = (changes.returns as ResultValues[]).map((row) => (row.was !== null && !names.includes(row.was) ? { ...row, was: null } : row));
+        changes = { ...changes, returns };
       }
       setNotes(moved?.notes ?? []);
       // Changes continue from the file they were made to, unless told to move to this one

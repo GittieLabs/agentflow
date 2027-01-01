@@ -19,7 +19,7 @@ interface Props {
 
 const WORDS = { agent: "agent", text: "shared text", workflow: "workflow" };
 const FIELDS = {
-  agent: ["name", "description", "body", "provider", "model", "tools", "require_approval", "context_files",
+  agent: ["name", "description", "body", "returns", "provider", "model", "tools", "require_approval", "context_files",
     "max_tokens", "max_tool_rounds", "max_total_tokens", "max_seconds"],
   text: ["name", "body"],
   workflow: ["name", "description", "steps", "nodes"],

@@ -26,7 +26,7 @@ const AGENT = {
     temperature: 0.7, max_tokens: 4096, max_tool_rounds: 3, max_total_tokens: null, max_seconds: 90,
     parallel_tool_calls: false, params: { effort: "high" },
   },
-  chosen: ["max_seconds", "max_tool_rounds", "params"],
+  chosen: ["max_seconds", "max_tool_rounds", "params"], results: [],
 };
 const source = (name: string, value: string, step: string | null = null, artifact: string | null = null) => ({ name, value, step, artifact });
 const step = (id: string, changes = {}) => ({
@@ -36,7 +36,7 @@ const step = (id: string, changes = {}) => ({
 const WORKFLOW = {
   name: "report", description: "", file: "context/workflows/report.workflow.md",
   steps: [
-    step("split", { agent: null, handler: "split_up", label: "Split up", description: "Makes a list.", inputs: [source("message", "", "__initial__")], next: ["each", "say"] }),
+    step("split", { agent: null, handler: "split_up", label: "Split up", results: [{ name: "items" }, { name: "count" }], description: "Makes a list.", inputs: [source("message", "", "__initial__")], next: ["each", "say"] }),
     step("each", { repeats: source("", "split.artifacts.items", "split", "items"), inputs: [source("message", "__loop__.text", "__loop__")], stops_run: true }),
     step("say", { agent: "gone", mode: "parallel", inputs: [source("task", "Be brief."), source("list", "split.text", "split")] }),
     step("last"),
@@ -103,6 +103,7 @@ test("a workflow's setup, in words", async () => {
   const [split, each, say, last] = within(shown).getAllByRole("listitem").map((item) => item);
   expect(split!.textContent).toContain("Split up");
   expect(split!.textContent).toContain("Makes a list.");
+  expect(split!.textContent).toContain("Gives back items and count");
   expect(split!.textContent).toContain("Receives the run's message");
   expect(split!.textContent).toContain("Then each and say");
   expect(each!.textContent).toContain("Repeats for each item in items from split");

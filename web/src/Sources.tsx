@@ -1,7 +1,8 @@
 /** What a step receives, and the list it repeats for. */
-import { useEffect, useRef, useState } from "react";
+import { useRef } from "react";
 import type { Choices, Source } from "./api";
 import { Notes } from "./Field";
+import { moved, useListFocus } from "./focus";
 import { Check, Group, problemsWith, type StepProps } from "./StepForm";
 import { isGiven, nameFor } from "./receives";
 import {
@@ -55,15 +56,7 @@ export function Receives({ step, steps, choices, problems, onChange, lockedBy }:
   const first = isFirst(steps, step.id);
   const done = before(steps, step.id);
   const lost = lostSources(steps, step.id);
-  const list = useRef<HTMLUListElement>(null);
-  const [moved, setMoved] = useState<{ to: number; by: number } | null>(null);
-  useEffect(() => {
-    if (!moved) return;
-    const [up, down] = list.current!.children[moved.to]!.querySelectorAll<HTMLButtonElement>(".move button");
-    const wanted = moved.by < 0 ? up : down;
-    (wanted?.disabled ? (wanted === up ? down : up) : wanted)?.focus();
-    setMoved(null);
-  }, [moved]);
+  const { list, changed } = useListFocus<HTMLUListElement>();
 
   /** A single part that was given a name in the file, which the agent is shown. */
   const hasOwnName = inputs.length === 1 && inputs[0]!.name !== "message";
@@ -88,10 +81,8 @@ export function Receives({ step, steps, choices, problems, onChange, lockedBy }:
     set([...now, { ...made, name: nameFor(made, now) }]);
   };
   const move = (from: number, by: number) => {
-    const next = [...inputs];
-    next.splice(from + by, 0, ...next.splice(from, 1));
-    set(next);
-    setMoved({ to: from + by, by });
+    set(moved(inputs, from, from + by));
+    changed(by < 0 ? "up" : "down", from + by);
   };
 
   const several = inputs.length > 1 || hasOwnName;

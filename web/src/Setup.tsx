@@ -5,6 +5,7 @@ import {
 import { FromFile } from "./GitState";
 import { usePolling } from "./live";
 import { Markdown } from "./Markdown";
+import { GivesBack } from "./Returns";
 import { asText } from "./text";
 
 const agentAddress = (name: string) => `#/agent/${encodeURIComponent(name)}`;
@@ -44,7 +45,7 @@ export function Setup({ project, kind, name, git }: Props) {
 }
 
 function AgentSetup({ config }: { config: AgentConfig }) {
-  const { provider, model, model_from, instructions, tools, context } = config;
+  const { provider, model, model_from, instructions, tools, context, results } = config;
   return (
     <>
       <div>
@@ -56,6 +57,12 @@ function AgentSetup({ config }: { config: AgentConfig }) {
         <h4>Instructions</h4>
         {instructions.trim() ? <Markdown text={instructions} original /> : <p>It has no instructions.</p>}
       </div>
+      {results.length > 0 && (
+        <div>
+          <h4>Gives back</h4>
+          <GivesBack results={results} />
+        </div>
+      )}
       {context.length > 0 && (
         <div>
           <h4>Shared text</h4>
@@ -137,6 +144,7 @@ function StepSetup({ step, project }: { step: StepConfig; project: Project }) {
       {step.description && <p className="quiet lines">{step.description}</p>}
       {step.repeats && <p>Repeats for each item in {origin(step.repeats)}</p>}
       <p>Receives {received(step.inputs)}</p>
+      {!step.repeats && !!step.results?.length && <p>Gives back {inWords(step.results.map(({ name }) => name))}</p>}
       {step.next.length > 0 && <p>Then {inWords(step.next)}</p>}
       {step.mode !== "sync" && <p>Can run at the same time as other steps</p>}
       {step.stops_run && <p>If it fails, the run stops</p>}

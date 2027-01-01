@@ -24,7 +24,7 @@ const OPENED = {
 };
 const config = (file: string) => ({ body: {
   name: "writer", description: "", file, instructions: "Hi", provider: "google", model: "g", model_from: null, tools: [], context: [],
-  settings: {}, chosen: [] } });
+  settings: {}, chosen: [], results: [] } });
 const at = (page: string, name: string) => `#/${page}/${encodeURIComponent(name)}`;
 const open = (address: string, project = {}, answers: Parameters<typeof serve>[0] = {}) => {
   history.replaceState(null, "", `/${address}`);
