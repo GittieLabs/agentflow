@@ -36,6 +36,49 @@ export interface Project {
   restart_needed: string[];
 }
 
+export interface AgentConfig {
+  name: string;
+  description: string;
+  file: string;
+  instructions: string;
+  provider: string | null;
+  model: string | null;
+  model_from: string | null;
+  tools: { name: string; label: string; description: string; needs_approval: boolean; found: boolean }[];
+  context: { name: string; file: string; text: string | null; when: string | null }[];
+  settings: Record<string, unknown>;
+  /** Settings the file gives. The others are defaults. */
+  chosen: string[];
+}
+
+export interface Source {
+  name: string;
+  value: string;
+  /** Null if the value is plain text. */
+  step: string | null;
+  artifact: string | null;
+}
+
+export interface StepConfig {
+  id: string;
+  agent: string | null;
+  handler: string | null;
+  label: string;
+  description: string;
+  inputs: Source[];
+  repeats: Source | null;
+  next: string[];
+  mode: string;
+  stops_run: boolean;
+}
+
+export interface WorkflowConfig {
+  name: string;
+  description: string;
+  file: string;
+  steps: StepConfig[];
+}
+
 export interface RunSummary {
   id: string;
   kind: Kind;

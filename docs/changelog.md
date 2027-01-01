@@ -2,6 +2,15 @@
 
 All notable changes to AgentFlow are documented here.
 
+## 0.16.0
+
+### Added
+
+- **The browser page shows how agents and workflows are set up:** an agent's model, instructions, shared text,
+  tools and limits, and what each step of a workflow receives and does next. Steps in a run link to their
+  agent. See the [browser guide](guides/browser.md#how-things-are-set-up).
+- From Python, `Project.details(kind, name)` returns the same.
+
 ## 0.15.0
 
 See the [Using a Project in Your Browser](guides/browser.md) guide.

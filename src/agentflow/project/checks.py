@@ -84,6 +84,7 @@ class ProjectChecker:
         self.filled_in: Collection[str] | None = ALWAYS_FILLED_IN
         self.agents: dict[str, tuple[str, AgentConfig, str]] = {}  # name: file, config, prompt
         self.workflows: dict[str, WorkflowConfig] = {}
+        self.workflow_files: dict[str, str] = {}
         self.broken: set[str] = set()  # Agents and context files that exist but have errors
         self.context: dict[str, str] = {}  # Text by the name agents use for it
         self.profiles: dict[str, ContextProfile] = {}
@@ -206,7 +207,7 @@ class ProjectChecker:
 
     def check_workflows(self) -> set[str]:
         """Check every workflow, and return the agents used in repeated steps."""
-        files: dict[str, str] = {}
+        files = self.workflow_files
         repeated: set[str] = set()
         for path in sorted((self.root / "workflows").glob("*.workflow.md")):
             file = self.show(path)

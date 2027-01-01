@@ -37,6 +37,7 @@ def create_app(project: Project, token: str, allowed_hosts: Collection[str] = ()
             Route(SIGN_IN, is_signed_in, methods=["GET"]),
             Route(SIGN_IN, sign_in, methods=["POST"]),
             Route("/api/project", describe),
+            Route("/api/config/{kind}/{name:path}", show_config),
             Route("/api/runs", list_runs, methods=["GET"]),
             Route("/api/runs", start_run, methods=["POST"]),
             Route("/api/runs/{run_id}/stream", stream_run),
@@ -114,6 +115,17 @@ async def sign_in(request: Request) -> Response:
 async def describe(request: Request) -> Response:
     project: Project = request.app.state.project
     return JSONResponse(asdict(await in_thread(project.describe)))
+
+
+async def show_config(request: Request) -> Response:
+    project: Project = request.app.state.project
+    kind, name = request.path_params["kind"], request.path_params["name"]
+    if kind not in ("agent", "workflow"):
+        raise HTTPException(404)
+    try:
+        return JSONResponse(asdict(await in_thread(project.details, kind, name)))
+    except KeyError as exc:
+        raise HTTPException(404) from exc
 
 
 # ── Runs ─────────────────────────────────────────────────────────────────────

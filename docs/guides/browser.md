@@ -57,6 +57,22 @@ information to another website. Links show which website they go to.
 - **Past runs** lists the newest 50, including any started with `agentflow run`. You can watch those here
   too, but approve and stop them in their terminal. Older runs stay in `.agentflow/runs/`.
 
+## How things are set up
+
+Below the form, **How it's set up** shows the agent or workflow as its files are now, and names the file to
+edit.
+
+- **An agent** shows its model, its instructions, the shared text added to them, its tools and its limits.
+  Tools that need your approval say so, and shared text that is only used for some messages shows its
+  condition.
+- **A workflow** shows each step: its agent or Python function, what it receives, whether it repeats, and
+  what comes next.
+
+In a run, each step links to its agent. A run doesn't keep the setup it used, so if you have edited the files
+since, this shows your edited version.
+
+API keys from `.env` are hidden if they appear in these files.
+
 ## Approving tools
 
 When an agent wants to use a tool that [needs approval](projects.md#asking-before-a-tool-runs), the run waits
@@ -77,6 +93,7 @@ There's no time limit. If you have the page open in two tabs, the first answer c
 |---|---|
 | Agents, workflows, shared text, `agentflow.yaml` | Nothing. The next run uses them |
 | Python files or `.env` | Restart. The page reminds you |
+| A new version of AgentFlow | `pip install --upgrade gittielabs-agentflow`, or `docker compose build --no-cache`. Then start it again |
 | `requirements.txt` | `pip install -r requirements.txt`, or `docker compose up --build` |
 
 With Docker, "restart" means Ctrl-C and `docker compose up`.

@@ -107,7 +107,7 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
         {step && (
           <StepDetail
             key={step.id} step={step} record={run.steps[step.id]} rounds={activity[step.id] ?? []}
-            words={shown[step.id]!.words} labels={project.tool_labels}
+            words={shown[step.id]!.words} project={project}
           />
         )}
       </div>
