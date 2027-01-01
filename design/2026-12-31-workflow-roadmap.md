@@ -2,7 +2,8 @@
 
 **Status:** Keith chose drawing before routing. On 31 December 2026 Keith asked for tools, domains, Git versions and a
 better sidebar too. They are placed below as a proposal, so releases after 0.20.0 have new numbers. Each release still
-needs its own design and approval. 0.17.0 to 0.21.0 are published, and 0.22.0 is built.
+needs its own design and approval. 0.17.0 to 0.22.0 are published. On 1 January 2027
+MCP servers moved from 0.23.0 to 0.24.0, and later releases down by one.
 
 **Goal:** a technical person who doesn't write Python can build, understand and run any workflow AgentFlow
 supports. The page gains features in an order where each release is useful alone and nothing is built twice.
@@ -117,7 +118,7 @@ stay as they were left. A search box finds by name, description or file once a l
 line to tell similar ones apart: its description, or its file when two are alike.
 
 **Same names.** When two files use one name, both are listed with their files and the mistake, instead of one hiding the
-other. They still can't both be used: a step or router that says `writer` has to mean one agent. Domains (0.25.0) could
+other. They still can't both be used: a step or router that says `writer` has to mean one agent. Domains (0.26.0) could
 allow one `writer` in each domain, which is decided there.
 
 **Git.** Every agent, workflow and shared text shows where it stands, in words with the short SHA:
@@ -135,38 +136,37 @@ those names instead of typing them. Python functions can declare theirs too. See
 an agent's prose is unreliable. It also lets a non-developer make a list to repeat over, which needs Python today.
 
 ### 0.23.0: Make and share tools
-A Tools section beside agents. A tool is made once and any agent can use it, and each tool shows who uses it. Three kinds:
+A Tools section beside agents. A tool is made once and any agent can use it, and each tool shows who uses it. Two kinds: a
+**Python function**, which the page shows and can try but not edit, and a **web service**, which someone who doesn't write code
+connects with an address, inputs, a key's name, and the parts of the answer to give back. New web service tools ask for approval
+before each use until someone turns that off. See the [design](2027-01-01-release-0.23.0-design.md).
+**Why here:** inputs are described as in 0.22.0, and a non-developer can't give an agent a new ability today.
 
-| Kind | What a person gives | What has to be decided in its design |
-|---|---|---|
-| Python function | Nothing new: `@tool` in `tools/`. The page shows its inputs, its description and its file | Whether the page can edit Python. Proposed: no |
-| Web service | Address, method, inputs (name, kind, needed or not), where each one goes, and which part of the answer to return | Which addresses are allowed, size and time limits |
-| MCP server | An address, or a command to start one. Its tools are then listed to choose from | Starting a command runs code on the computer, so who may add one. What happens when a server's tools change |
+### 0.24.0: Tools from MCP servers
+An address, or a command to start a server. Its tools are then listed to choose from, and each works like the other tools. This
+was part of 0.23.0, and was moved out because it has risks of its own: other people's tools, and commands that run on the computer.
+**To decide in its design:** who may add a command, and what happens when a server's tools change. The 0.23.0 design has proposals.
 
-All three can be tried on their own before an agent uses them. Keys are named, as in `WEATHER_API_KEY`, and never written in
-the file or shown. New web service and MCP tools ask for approval before each use until someone turns that off.
-**Why here:** inputs and outputs are described as in 0.22.0, and a non-developer can't give an agent a new ability today.
-
-### 0.24.0: Choose a path
+### 0.25.0: Choose a path
 A choice step sends the run down one path or several, by rules on named values, or by asking a model. There is always an
 "otherwise" path. A join waits only for paths that were taken.
 **Hardest engine work here:** skipped steps, what a join receives when a path wasn't taken, and checks that find a source
 that may not exist.
 
-### 0.25.0: Separate into domains
+### 0.26.0: Separate into domains
 A message goes to the right domain, such as sales or support, and then to an agent or workflow in it. The engine has both levels
 already, so this brings them into projects: a page for each domain with its description, members and shared text, a diagram of
 where messages can go, and a way to try a message and see what was chosen and why. "Ask the project" becomes a choice beside
 running one agent. The sidebar can group by domain.
-**Different from 0.24.0:** that chooses the next step inside one workflow. This chooses which workflow or agent answers.
+**Different from 0.25.0:** that chooses the next step inside one workflow. This chooses which workflow or agent answers.
 **To decide in its design:** whether an agent can be in several domains, and whether two domains can each have an agent with the same
 name.
 
-### 0.26.0: Wait, and recover
+### 0.27.0: Wait, and recover
 A step that waits for a person to approve, choose or type something. Retries and time limits for steps. Repeat several
 items at once, with a limit. Waiting for days needs runs that survive a restart, which has to be designed first.
 
-### 0.27.0: Reuse and start by itself
+### 0.28.0: Reuse and start by itself
 Use a workflow as a step (`callable`). Start from an API call or web request, then a schedule (`trigger`). Needs access
 keys that aren't a person's sign-in link.
 
@@ -185,5 +185,4 @@ The first two were settled in 0.19.0 and 0.20.0: two choices, and automatic layo
 
 1. **Layout:** automatic only, or saved positions. Saved positions need a second file beside each workflow.
 2. **Timing:** two choices in the page, as above, or all three of the engine's modes.
-3. **Order after 0.20.0:** as above, or tools or domains sooner. Tools can come before 0.22.0 if their outputs are only text at
-   first. Domains don't depend on anything before them.
+3. **Order after 0.23.0:** as above, or domains sooner. They don't depend on anything before them.
