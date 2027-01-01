@@ -176,6 +176,7 @@ nav .committing a { display: inline-block; padding: 0.15rem 0; }
 .choices label .lines { display: block; white-space: pre-line; color: var(--soft); }
 .choices .ask { margin: 0.6rem 0 0 1.85rem; }
 .choices .ordered { display: flex; justify-content: space-between; align-items: center; gap: 1rem; min-height: 4rem; }
+.choices .about-tool { display: inline-block; margin: 0.35rem 0 0 1.85rem; padding: 0.1rem 0; font-size: 0.875rem; }
 .move { display: flex; gap: 0.4rem; flex: none; }
 .move button { padding: 0; width: 2.5rem; }
 .limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 1rem; }
@@ -384,6 +385,9 @@ button.step { pointer-events: all; } /* React Flow turns this off for steps that
 .results .markdown ol > li { display: list-item; padding: 0; background: none; }
 .results .markdown ol > li::before { content: none; }
 
+.tool-title { display: grid; gap: 0.35rem; }
+.tool-title p { display: flex; flex-wrap: wrap; gap: 0 1rem; overflow-wrap: anywhere; }
+.tool-title h2 { overflow-wrap: anywhere; }
 .setup { display: grid; gap: 1.5rem; grid-template-columns: minmax(0, 1fr); padding-top: 1.5rem; border-top: 1px solid var(--edge); }
 .setup > div { display: grid; gap: 0.5rem; justify-items: start; grid-template-columns: minmax(0, 1fr); }
 .setup p { max-width: 72ch; overflow-wrap: anywhere; }

@@ -1,4 +1,5 @@
 /** Finding things in the sidebar, and telling them apart. */
+import type { EditKind, Project } from "./api";
 import { inWords } from "./steps";
 
 /** Without capitals or accents. */
@@ -36,6 +37,23 @@ export function usedBy(agents: string[]): string {
   if (!agents.length) return "Not used";
   return `Used by ${inWords(agents.length > 3 ? [...agents.slice(0, 2), `${agents.length - 2} more`] : agents)}`;
 }
+
+/** Say how many agents use a tool, with what tells it apart from others with the same label. */
+export function toolSubtitles(tools: Project["tools"]): string[] {
+  const alike = (one: Project["tools"][number]) => tools.filter(({ label }) => plain(label) === plain(one.label));
+  return tools.map((tool) => {
+    const count = tool.used_by.length;
+    const words = !count ? "Not used" : count === 1 ? "1 agent" : `${count} agents`;
+    const others = alike(tool);
+    if (others.length < 2 && !tool.same_name.length) return words;
+    const sameName = tool.file && (tool.same_name.length || others.some((other) => other !== tool && other.name === tool.name));
+    return `${sameName ? baseName(tool.file) : tool.name}. ${words}`;
+  });
+}
+
+/** Everything of a kind that has a page found by its name or its file. */
+export const allOf = (project: Project, kind: Exclude<EditKind, "text">) =>
+  ({ agent: project.agents, workflow: project.workflows, tool: project.tools })[kind];
 
 /** What an address leads to: a name, or a file if others have the same name. */
 export const findAt = <T extends { name: string; file: string; address?: string }>(items: T[], address: string): T | undefined =>

@@ -284,7 +284,7 @@ function At({ editing, path, label, children }: { editing: Editing; path: string
   );
 }
 
-const inShort = ({ kind, optional }: ResultPart) => `${KINDS[kind]}${optional ? ", can be left out" : ""}`;
+export const inShort = ({ kind, optional }: { kind: ResultKind | null; optional: boolean }) => `${kind ? KINDS[kind] : "Another type"}${optional ? ", can be left out" : ""}`;
 
 /** The same, where nothing can be changed. */
 export function GivesBack({ results }: { results: ResultConfig[] }) {

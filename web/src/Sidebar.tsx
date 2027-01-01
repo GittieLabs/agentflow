@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { GitFile, Problem, Project, RunSummary } from "./api";
-import { baseName, matches, subtitles, usedBy } from "./find";
+import type { EditKind, GitFile, Problem, Project, RunSummary } from "./api";
+import { baseName, matches, subtitles, toolSubtitles, usedBy } from "./find";
 import { addressOf } from "./Manage";
 import { clock, day, STATUS_WORDS } from "./text";
 
@@ -13,9 +13,9 @@ interface Props {
 const MANY = 10; // More than this can be searched
 
 export function Sidebar({ project, runs, place }: Props) {
-  const { workflows, agents, texts, deleted } = project;
+  const { workflows, agents, tools, texts, deleted } = project;
   const [typed, setTyped] = useState("");
-  const many = workflows.length + agents.length + texts.length > MANY;
+  const many = workflows.length + agents.length + tools.length + texts.length > MANY;
   const query = many ? typed.trim() : "";
   const sections = useSections(project.name, query, place);
   const waiting = runs.reduce((total, run) => total + run.waiting, 0);
@@ -23,13 +23,15 @@ export function Sidebar({ project, runs, place }: Props) {
 
   const waitingFiles = project.to_commit?.files.length ?? 0;
 
+  const toolAbout = toolSubtitles(tools);
   const about = subtitles([...workflows, ...agents]);
-  const listed: Record<"workflow" | "agent" | "text", Listed[]> = {
+  const listed: Record<EditKind, Listed[]> = {
     workflow: workflows.map((target, index) => ({ ...target, label: target.name, about: about[index]! })),
     agent: agents.map((target, index) => ({ ...target, label: target.name, about: about[workflows.length + index]! })),
+    tool: tools.map((tool, index) => ({ ...tool, about: toolAbout[index]! })),
     text: texts.map((text) => ({ ...text, address: text.name, about: usedBy(text.used_by) })),
   };
-  const found = (items: Listed[]) => items.filter(({ label, description = "", file }) => matches(query, label, description, baseName(file)));
+  const found = (items: Listed[]) => items.filter(({ label, name = "", description = "", file }) => matches(query, label, name, description, baseName(file)));
   const foundRuns = runs.filter((run) => matches(query, run.target, run.message));
   const days = Map.groupBy(foundRuns, (run) => day(run.started_at));
   const total = foundRuns.length + Object.values(listed).reduce((sum, items) => sum + found(items).length, 0);
@@ -65,6 +67,7 @@ export function Sidebar({ project, runs, place }: Props) {
       {many && <Find typed={typed} onType={setTyped} query={query} total={total} />}
       {targets("Workflows", "workflow", "New workflow")}
       {targets("Agents", "agent", "New agent")}
+      {targets("Tools", "tool", "New tool")}
       {targets("Shared text", "text", "New shared text")}
       {deleted.length > 0 && !project.editing && !query && (
         <Section title="Deleted" count={deleted.length} {...sections("deleted", false)}>
@@ -133,7 +136,7 @@ function useSections(project: string, query: string, place: string): (section: s
   const [chosen, setChosen] = useState(() => readChosen(project));
   const [closed, setClosed] = useState<{ query: string; sections: string[] }>({ query, sections: [] }); // While finding
   const first = useRef(true);
-  const page = /^#\/(?:edit\/|new\/)?(workflow|agent|text|run)\b/.exec(place)?.[1];
+  const page = /^#\/(?:edit\/|new\/)?(workflow|agent|tool|text|run)\b/.exec(place)?.[1];
   useEffect(() => {
     // On a narrow screen the list is above, and would push down what was opened
     if (!first.current && page && !isNarrow()) setChosen((now) => ({ ...now, [page]: true }));
@@ -189,6 +192,7 @@ function Section({ title, count, needs, open, onToggle, children }: SectionProps
 // ── What is in them ──────────────────────────────────────────────────────────
 
 interface Listed {
+  name?: string;
   label: string;
   about: string;
   address: string;

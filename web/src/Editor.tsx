@@ -4,7 +4,7 @@ import { AgentFields, Body } from "./AgentFields";
 import { ProblemList } from "./App";
 import { keptAt, useEdit, type Editing } from "./edit";
 import { fieldId, mistakesIn, TextField } from "./Field";
-import { findAt } from "./find";
+import { allOf, findAt } from "./find";
 import { Versions } from "./Manage";
 import { Review } from "./Review";
 import { WorkflowFields } from "./WorkflowFields";
@@ -17,12 +17,13 @@ interface Props {
   onStarted: (id: string) => void;
 }
 
-const WORDS = { agent: "agent", text: "shared text", workflow: "workflow" };
+const WORDS = { agent: "agent", text: "shared text", workflow: "workflow", tool: "tool" };
 const FIELDS = {
   agent: ["name", "description", "body", "returns", "provider", "model", "tools", "require_approval", "context_files",
     "max_tokens", "max_tool_rounds", "max_total_tokens", "max_seconds"],
   text: ["name", "body"],
   workflow: ["name", "description", "steps", "nodes"],
+  tool: ["label", "name", "body", "method", "address", "inputs", "always", "keys", "take", "approval", "seconds", "send"],
 };
 
 /** A form for an agent, shared text or a workflow. */
@@ -48,8 +49,11 @@ export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
     name.select();
   }, [shared, ready]);
 
-  const called = (address: string) => (kind === "text" ? project.texts.find(({ name }) => name === address)?.label
-    : findAt(kind === "agent" ? project.agents : project.workflows, address)?.name) ?? address;
+  const called = (address: string) => {
+    if (kind === "text") return project.texts.find(({ name }) => name === address)?.label ?? address;
+    const found = findAt<{ name: string; label?: string; file: string }>(allOf(project, kind), address);
+    return found?.label ?? found?.name ?? address;
+  };
   const title = start.source === "new" ? `New ${WORDS[kind]}`
     : start.source === "copy" ? `Copy of ${called(start.name)}`
       : start.source === "file" ? `Edit ${called(start.name)}` : `Restore ${opened?.values.name ?? ""}`;

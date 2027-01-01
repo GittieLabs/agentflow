@@ -17,7 +17,7 @@ TOKEN = "browser-test-token"
 AGENT = "---\nname: {name}\ndescription: {about}\ntools: [{tools}]\n---\n{name} {{{{topic}}}}"
 FILES = {
     "agentflow.yaml": "name: Research helper\nprovider: anthropic\nmodel: pretend\n",
-    ".env": "ANTHROPIC_API_KEY=pretend-key-for-tests\n",
+    ".env": "ANTHROPIC_API_KEY=pretend-key-for-tests\nWEATHER_API_KEY=pretend-weather-key\n",
     ".agentflow/token": TOKEN,
     "tools/work.py": '''
 from typing import Annotated
@@ -51,6 +51,33 @@ context_files: [shared/tone.context.md, shared/facts.context.md]
 # Poems
 
 Write a poem about {{topic}}.
+""",
+    "context/agents/forecaster.prompt.md":
+        "---\nname: forecaster\ndescription: Plans a day out\ntools: [get_forecast, search]\n---\nforecaster",
+    "context/tools/get_forecast.tool.md": """---
+name: get_forecast
+label: Weather forecast
+method: GET
+address: https://api.weather.example/v1/{city}/forecast
+inputs:
+  city:
+    kind: text
+    about: The town, in English
+  days:
+    kind: number
+    optional: true
+always:
+  query:
+    units: metric
+keys:
+  - variable: WEATHER_API_KEY
+    header: X-Api-Key
+take:
+  temperature: current.temp_c
+  summary: current.condition.text
+approval: true
+---
+The forecast for a city, up to 7 days ahead.
 """,
     "context/agents/outliner.prompt.md":
         "---\nname: outliner\nreturns: {title: text, points: list}\n---\noutliner",

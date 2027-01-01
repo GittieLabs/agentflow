@@ -1,27 +1,31 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { asApiError, call, type Draft, type EditKind, type EditStart, type GitFile, type Kind, type Project, type RunSummary } from "./api";
+import { asApiError, call, type Draft, type EditKind, type EditStart, type GitFile, type Project, type RunSummary } from "./api";
 import { CommitPage } from "./Commit";
 import { Editor } from "./Editor";
-import { findAt } from "./find";
+import { allOf, findAt } from "./find";
 import { usePolling } from "./live";
 import { addressOf, EditingOff, TextPage } from "./Manage";
 import { RunView } from "./RunView";
 import { isNarrow, Sidebar } from "./Sidebar";
 import { SignIn, tokenIn } from "./SignIn";
 import { StartForm } from "./StartForm";
+import { ToolView } from "./ToolView";
 
 type Place =
-  | { page: Kind | "run" | "text"; name: string }
+  | { page: EditKind | "run"; name: string }
   | { page: "edit"; kind: EditKind; start: EditStart }
   | { page: "commit" }
   | null;
 
+const KINDS = "agent|text|workflow|tool"; // What can be changed here
+const [MADE, PAGE, KIND] = [`^#/new/(${KINDS})$`, `^#/(${KINDS}|run|edit|copy|restore)/(.+)$`, `^(${KINDS})/(.+)$`].map((text) => new RegExp(text)) as [RegExp, RegExp, RegExp];
+
 function readPlace(): Place {
   if (location.hash === "#/commit") return { page: "commit" };
-  const made = /^#\/new\/(agent|text|workflow)$/.exec(location.hash);
+  const made = MADE.exec(location.hash);
   if (made) return { page: "edit", kind: made[1] as EditKind, start: { source: "new" } };
-  const [, page, rest] = /^#\/(workflow|agent|run|text|edit|copy|restore)\/(.+)$/.exec(location.hash) ?? [];
-  const [, kind, what] = /^(agent|text|workflow)\/(.+)$/.exec(rest ?? "") ?? [];
+  const [, page, rest] = PAGE.exec(location.hash) ?? [];
+  const [, kind, what] = KIND.exec(rest ?? "") ?? [];
   try {
     if (page === "edit" || page === "copy" || page === "restore") {
       if (!kind || !what) return null;
@@ -29,7 +33,7 @@ function readPlace(): Place {
       return { page: "edit", kind: kind as EditKind, start:
         page === "restore" ? { source: "version", version: name } : { source: page === "edit" ? "file" : "copy", name } };
     }
-    return page && rest ? { page: page as Kind | "run" | "text", name: decodeURIComponent(rest) } : null;
+    return page && rest ? { page: page as EditKind | "run", name: decodeURIComponent(rest) } : null;
   } catch {
     return null; // Not a proper address
   }
@@ -67,7 +71,7 @@ export function App() {
       const [found, listed] = await Promise.all([
         call<Project>("/api/project"), call<{ runs: RunSummary[] }>("/api/runs"),
       ]);
-      setProject(found);
+      setProject({ ...found, tools: found.tools ?? [] });
       setRuns(listed.runs);
       setOffline("");
     } catch (error) {
@@ -133,6 +137,7 @@ export function App() {
           />
         )}
         {place?.page === "text" && <TextPage key={place.name} project={project} name={place.name} onDeleted={deleted} />}
+        {place?.page === "tool" && <ToolView key={place.name} project={project} name={place.name} onDeleted={deleted} />}
         {place?.page === "edit" && (project.editing
           ? <section><h2>Editing is off</h2><EditingOff why={project.editing} /></section>
           : (
@@ -159,8 +164,8 @@ export function App() {
 
 /** Whether what a page shows has a version that Git doesn't have yet. */
 function isUncommitted(project: Project, place: Place): boolean {
-  if (place?.page !== "agent" && place?.page !== "workflow" && place?.page !== "text") return false;
-  const all = { agent: project.agents, workflow: project.workflows, text: project.texts }[place.page];
+  if (place?.page !== "agent" && place?.page !== "workflow" && place?.page !== "text" && place?.page !== "tool") return false;
+  const all = place.page === "text" ? project.texts : allOf(project, place.page);
   const state = findAt<{ name: string; file: string; git?: GitFile | null }>(all, place.name)?.git?.state;
   return state === "changed" || state === "new";
 }

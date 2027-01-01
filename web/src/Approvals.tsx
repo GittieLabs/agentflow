@@ -36,6 +36,7 @@ function Request({ runId, approval }: { runId: string; approval: Approval }) {
     <article aria-label={`${approval.label} needs your approval`}>
       <h3>{visible(approval.label)} <code>{visible(approval.tool)}</code></h3>
       <p>{approval.agent} wants to use this{approval.node && ` in the step ${approval.node}`}.</p>
+      {approval.calls && <p>It calls <code>{visible(approval.calls)}</code></p>}
       {fields?.length === 0 && <p className="quiet">It takes no details.</p>}
       {fields ? (
         <dl>
