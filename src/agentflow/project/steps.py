@@ -14,12 +14,12 @@ from agentflow.project.details import Source, source_of
 from agentflow.project.settings_text import CantEdit
 from agentflow.workflow.node import is_plain_text
 
-__all__ = ["Source", "StepProblem", "StepValues", "apply_steps", "steps_of"]
+__all__ = ["SETTINGS", "Source", "StepProblem", "StepValues", "apply_steps", "steps_of"]
 
 STEP_FIELDS = (
     "id", "agent", "handler", "inputs", "repeats", "next", "parallel", "stops_run",
 )
-_SETTINGS = {"repeats": "foreach", "parallel": "mode", "stops_run": "on_error"}  # Others match
+SETTINGS = {"repeats": "foreach", "parallel": "mode", "stops_run": "on_error"}  # Others match
 _WITH_A_FIELD = ("id", "agent", "handler", "inputs", "foreach", "next")
 _UNUSED = "inputs that aren't used"
 _NAME = re.compile(r"[^\W_][\w-]{0,59}")

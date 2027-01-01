@@ -7,6 +7,7 @@ rely on that, so projects are checked here instead.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -106,6 +107,7 @@ class ProjectChecker:
         self.filled_in: Collection[str] | None = ALWAYS_FILLED_IN
         self.agents: dict[str, tuple[str, AgentConfig, str]] = {}  # name: file, config, prompt
         self.workflows: dict[str, WorkflowConfig] = {}
+        self.sound_workflows: set[str] = set()  # Files whose steps could all be checked
         self.broken: set[str] = set()  # Agents and context files that exist but have errors
         self.context: dict[str, str] = {}  # Text by the name agents use for it
         self.profiles: dict[str, ContextProfile] = {}
@@ -158,7 +160,12 @@ class ProjectChecker:
         except ValidationError as exc:
             for detail in exc.errors():
                 message, fix = value_problem(detail)
-                self.error(message, file, ".".join(str(part) for part in detail["loc"]), fix)
+                place = list(detail["loc"])
+                if kind is WorkflowConfig and len(place) > 1:  # Steps are known by name
+                    node = meta["nodes"][place[1]]
+                    place[1] = node.get("id", "?") if isinstance(node, dict) else "?"
+                    message = re.sub(r"Node '.*?': ", "", message, count=1)
+                self.error(message, file, ".".join(str(part) for part in place), fix)
             return None
 
     def check_names(
@@ -305,11 +312,12 @@ class ProjectChecker:
         except ValueError:
             self.error(
                 "These steps lead back to each other, so the workflow would never finish.",
-                file, "nodes", "Remove one of the 'next' settings.",
+                file, "nodes", "Change what comes next after one of them.",
             )
             return
         for node in config.nodes:
             self.check_inputs(file, node, dag)
+        self.sound_workflows.add(file)
 
     def check_inputs(self, file: str, node: WorkflowNode, dag: WorkflowDAG) -> None:
         earlier = _all_before(dag, node.id)
@@ -323,7 +331,8 @@ class ProjectChecker:
             self.warn(
                 f"The step '{node.id}' would be given an empty message.", file,
                 f"nodes.{node.id}.inputs",
-                f"Say what it should receive, such as inputs: {{message: {sorted(earlier)[0]}.text}}.",
+                f"Say what it should receive, such as the output of '{sorted(earlier)[0]}' "
+                f"(inputs: {{message: {sorted(earlier)[0]}.text}}).",
             )
 
     def check_reference(
@@ -335,7 +344,7 @@ class ProjectChecker:
             if not node.foreach or setting.endswith(".foreach"):
                 self.error(
                     f"'{step}' only exists in a repeated step.", file, setting,
-                    "Add foreach to this step, or use another step's output.",
+                    "Make this step repeat, with foreach, or use another step's output.",
                 )
         elif step == "__initial__":
             if earlier:
@@ -351,7 +360,7 @@ class ProjectChecker:
         elif step not in earlier:
             self.error(
                 f"The step '{step}' may not have finished before '{node.id}' starts.", file, setting,
-                f"Connect them by adding '{node.id}' to a 'next' setting that follows from '{step}'.",
+                f"Make '{node.id}' come after '{step}', with a 'next' setting.",
             )
 
     # ── Agents ───────────────────────────────────────────────────────────────
@@ -421,7 +430,7 @@ class ProjectChecker:
             unfilled -= LOOP_NAMES
         for name in sorted(unfilled):
             fix = (
-                "It only works in a step with foreach."
+                "It only works in a repeated step, which has foreach."
                 if name in LOOP_NAMES else f"Give it a value when you run, with --var {name}=..."
             )
             self.warn(
