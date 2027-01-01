@@ -16,6 +16,15 @@ const middle = async (target: ReturnType<typeof box>): Promise<Point> => {
   const { x, y, width, height } = (await target.boundingBox())!;
   return { x: x + width / 2, y: y + height / 2 };
 };
+/** Filling the window moves everything in the diagram, a moment later. */
+const still = async (page: Page) => {
+  let before = "";
+  await expect.poll(async () => {
+    const was = before;
+    before = JSON.stringify([await middle(dot(page, "draft")), await middle(box(page, "join"))]);
+    return was === before;
+  }, { intervals: [100] }).toBe(true);
+};
 /** A place in the diagram with nothing in it. */
 const empty = async (page: Page): Promise<Point> => {
   const { x, y, width } = (await graph(page).boundingBox())!;
@@ -48,7 +57,11 @@ for (const kind of ["mouse", "touch"] as const) {
         await (kind === "mouse" ? page.mouse.move(at.x, at.y) : touch("touchMove", at));
       }
     };
-    const up = (page: Page) => (kind === "mouse" ? page.mouse.up() : touch("touchEnd"));
+    const up = async (page: Page) => {
+      if (kind === "mouse") return page.mouse.up();
+      await touch("touchEnd");
+      await page.waitForTimeout(400); // Chromium on Linux ignores a tap straight after a flick, sooner than a person could
+    };
     const drag = async (page: Page, from: Point, to: Point) => {
       await down(page, from);
       await go(page, from, to);
@@ -109,10 +122,13 @@ for (const kind of ["mouse", "touch"] as const) {
     test("nothing happens if it's given up", async ({ page }) => {
       await open(page, `given-up-${kind}`);
       await button(page, "Fill the window").click();
+      await expect(button(page, "Leave the full window")).toBeVisible();
+      await still(page);
       const from = await middle(dot(page, "draft"));
       const target = await middle(box(page, "join"));
       await down(page, from);
       await go(page, from, target);
+      await expect(box(page, "facts")).toHaveClass(/faded/);
       await page.keyboard.press("Escape");
       await idle(page);
       await up(page);
