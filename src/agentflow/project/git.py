@@ -15,6 +15,7 @@ from typing import Literal
 IN_DOCKER = Path("/.dockerenv")  # Docker puts this in every container
 LONGEST = 2.0  # Seconds, for everything that is asked at once
 WAIT = 30.0  # Before asking again, after it took too long
+_NONE = "(initial)"  # What Git calls the commit before the first
 _KEPT = ("GIT_CONFIG",)  # Other variables can lead to another repository
 
 What = Literal["changed", "new", "deleted"]
@@ -36,6 +37,16 @@ class ToCommit:
     files: list[tuple[str, What]]  # From the project's folder
     commands: list[str]  # For a person to run there. None during a merge, as Git would refuse
     merging: bool
+
+
+@dataclass(frozen=True)
+class _Known:
+    """What stays the same until something is committed."""
+
+    commit: str
+    prefix: str  # Of the project's folder in the repository
+    merge: Path  # Exists during a merge
+    files: dict[str, GitFile]
 
 
 class _NoAnswer(Exception):
@@ -101,7 +112,7 @@ class Git:
             place for place in places
             if Path(os.path.normpath(self._folder / place)).is_relative_to(self._folder)
         ]
-        self._commits: tuple[str, dict[str, GitFile]] = ("", {})  # As of a commit
+        self._known: _Known | None = None
         self._not_before = 0.0
 
     def missing(self) -> bool:
@@ -124,12 +135,11 @@ class Git:
             return None
 
     def _look(self, until: float) -> GitView:
-        prefix = self._ask(until, "rev-parse", "--show-prefix").removesuffix("\n")
         status = self._ask(
             until, "status", "--porcelain=v2", "--branch", "--no-renames", "--untracked-files=all",
             "--ignored=matching", "-z", "--", *self._places,
         )
-        now, states, merging = "", {}, False
+        now, found, merging = "", {}, False
         for line in status.split("\0"):
             kind, _, rest = line.partition(" ")
             if kind == "#" and rest.startswith("branch.oid "):
@@ -137,29 +147,38 @@ class Git:
             fields = {"1": 7, "u": 9, "?": 0, "!": 0}.get(kind)
             if fields is None:
                 continue
-            path = rest.split(" ", fields)[-1].removeprefix(prefix)
+            path = rest.split(" ", fields)[-1]
             if kind == "!":
-                states[path] = "ignored"
+                found[path] = "ignored"
             elif kind == "?":  # It may also be a file whose deletion is staged
-                states[path] = "changed" if path in states else "new"
-            elif os.path.lexists(self._folder / path):
-                states[path] = "new" if rest.startswith("A") else "changed"
-            elif not rest.startswith("A"):
-                states[path] = "deleted"
+                found[path] = "changed" if path in found else "new"
+            else:
+                found[path] = "new" if rest.startswith("A") else "changed"
             merging = merging or kind == "u"
-        if now != self._commits[0]:
-            found = {} if now == "(initial)" else self._last_commits(until)
-            self._commits = (now, found)
-        if not merging and states:
-            merging = bool(self._ask(
-                until, "rev-parse", "--verify", "--quiet", "MERGE_HEAD", or_nothing=True))
-        return GitView(self._commits[1], states, merging, self._places)
+        known = self._known
+        if known is None or known.commit != now or now == _NONE:
+            known = self._known = self._learn(until, now)
+        states: dict[str, What | Literal["ignored"]] = {}
+        for path, state in found.items():
+            path = path.removeprefix(known.prefix)
+            if state == "ignored" or os.path.lexists(self._folder / path):
+                states[path] = state
+            elif state == "changed":
+                states[path] = "deleted"
+        return GitView(known.files, states, merging or known.merge.exists(), self._places)
 
-    def _last_commits(self, until: float) -> dict[str, GitFile]:
+    def _learn(self, until: float, commit: str) -> _Known:
+        """Ask for what only changes with the commit."""
+        prefix, shallow, merge = self._ask(
+            until, "rev-parse", "--show-prefix", "--git-path", "shallow", "--git-path", "MERGE_HEAD",
+        ).removesuffix("\n").rsplit("\n", 2)
+        files = {} if commit == _NONE else self._last_commits(until, self._folder / shallow)
+        return _Known(commit, prefix, self._folder / merge, files)
+
+    def _last_commits(self, until: float, shallow: Path) -> dict[str, GitFile]:
         oldest: set[str] = set()  # Where a copy with only recent commits begins
-        shallow = self._ask(until, "rev-parse", "--git-path", "shallow").removesuffix("\n")
-        if (self._folder / shallow).is_file():
-            oldest = set((self._folder / shallow).read_text("ascii").split())
+        if shallow.is_file():
+            oldest = set(shallow.read_text("ascii").split())
         found: dict[str, GitFile] = {}
         # Each commit is a mark, two SHAs and a time, and then its files
         for commit in self._ask(
@@ -174,7 +193,7 @@ class Git:
                     found.setdefault(path, last)
         return found
 
-    def _ask(self, until: float, *words: str, or_nothing: bool = False) -> str:
+    def _ask(self, until: float, *words: str) -> str:
         """Return what Git prints."""
         settings = ["core.fsmonitor=false", "log.showSignature=false", "color.ui=false"]
         if IN_DOCKER.exists() and (self._folder / ".git").exists():
@@ -197,7 +216,7 @@ class Git:
         except BaseException as exc:
             _stop(asked)
             raise _NoAnswer from exc
-        if asked.returncode and not or_nothing:
+        if asked.returncode:
             raise _NoAnswer
         return answer.decode("utf-8", "surrogateescape")
 

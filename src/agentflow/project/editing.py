@@ -20,6 +20,7 @@ from agentflow.config.schemas import AgentConfig
 from agentflow.project.checks import ALWAYS_FILLED_IN, ProjectChecker, name_of
 from agentflow.project.config_files import ConfigFiles
 from agentflow.project.describe import workflow_target
+from agentflow.project.git import GitFile
 from agentflow.project.models import choose_model, key_problem, package_problem
 from agentflow.project.problems import Problem
 from agentflow.project.runs import HIDDEN
@@ -71,7 +72,8 @@ class Start:
     """What an edit starts from."""
 
     source: Literal["new", "file", "version", "copy"]
-    name: str | None = None  # Of the file, or the one to copy
+    # Of the file, or the one to copy. If others have the same name, where the file is instead
+    name: str | None = None
     version: str | None = None
 
 
@@ -108,6 +110,7 @@ class Editable:
     locked: dict[str, str]  # Fields that can't be edited, and why
     unreadable: str | None  # The file's text, if its settings can't be read
     used_by: list[Use]
+    same_name: list[str] = field(default_factory=list)  # Other files that use its name
 
 
 @dataclass(frozen=True)
@@ -142,6 +145,8 @@ class TextTarget:
     label: str
     used_by: list[str] = field(default_factory=list)  # Agents
     editable: bool = True
+    file: str = ""
+    git: GitFile | None = None
 
 
 @dataclass(frozen=True)
@@ -246,6 +251,7 @@ class Editor:
             problems=self._project._hide(problems), locked=locked,
             unreadable=None if unreadable is None else self._project.runs.hide(unreadable),
             used_by=[use for use, _, _ in self._uses(found, kind, name)[0]] if name else [],
+            same_name=self._same_name(found, kind, name, file) if name and file else [],
         )
 
     def texts(self) -> list[TextTarget]:
@@ -258,7 +264,10 @@ class Editor:
             for name in found.texts_used(config):
                 used.setdefault(name, []).append(agent)
         return [
-            TextTarget(name, _label(name), sorted(used.get(name, ())), name not in found.profiles)
+            TextTarget(
+                name, _label(name), sorted(used.get(name, ())), name not in found.profiles,
+                found.show(found.context_path(name)),
+            )
             for name in sorted(self._text_names(found))
         ]
 
@@ -342,7 +351,9 @@ class Editor:
             return plan.preview.name
 
     def delete(self, kind: EditKind, name: str, hash: str) -> None:
-        """Delete something that isn't used. It can be restored.
+        """Delete something that isn't used, or whose name another file has too.
+
+        It can be restored.
 
         Raises:
             NotThere: if there is no such thing.
@@ -355,7 +366,8 @@ class Editor:
             assert opened.path is not None and opened.current is not None
             if hash_of(opened.current) != hash:
                 raise Changed
-            if opened.name:
+            file = found.show(opened.path)
+            if opened.name and not self._same_name(found, kind, opened.name, file):
                 uses, in_the_way = self._uses(found, kind, opened.name)
                 if files := [*(use.file for use, _, _ in uses), *in_the_way]:
                     raise NotSaved(f"This is used in {', '.join(files)}, so it can't be deleted.")
@@ -402,10 +414,10 @@ class Editor:
                 raise NotThere(start.version)
             path, text = found.root / version.path, self._versions.text(version)
         elif kind != "text":
-            files = _files(found, kind)
-            if start.name not in files:
-                raise NotThere(start.name)
-            path = found.paths[files[start.name][0]]
+            try:
+                path = found.paths[found.files_for(kind, start.name or "")[1][0]]
+            except KeyError as exc:
+                raise NotThere(start.name) from exc
             text = _read(path)
         else:
             if start.name not in self._text_names(found):
@@ -426,6 +438,14 @@ class Editor:
             return _text_key(found.root, path)
         file = found.show(path)
         return next((name for name, files in _files(found, kind).items() if file in files), None)
+
+    def _same_name(
+        self, found: ProjectChecker, kind: EditKind, name: str, file: str
+    ) -> list[str]:
+        """Return the other files that use something's name."""
+        if kind == "text":  # Shared text is known by its file
+            return []
+        return [other for other in _files(found, kind).get(name, ()) if other != file]
 
     def _text_names(self, found: ProjectChecker) -> set[str]:
         return {*found.context, *(name for name in found.broken if name.endswith(_TEXT_ENDING))}
@@ -512,6 +532,7 @@ class Editor:
             raise _Refused(_mistake(None, str(exc), before, opened.path)) from exc
         name, path = self._result(before, opened, edit, changes, text)
 
+        left: list[str] = []  # Other files with the name it had
         moved = opened.current is not None and path != opened.path
         planned = [FileChange(path, None if moved else opened.current, text, why="edited")]
         if moved:
@@ -523,6 +544,7 @@ class Editor:
         ):  # A broken file is known by its file name, which nothing meant to use
             planned[0] = FileChange(path, planned[0].before, text, why="renamed")
             planned += self._follow(before, edit.kind, opened.name, name)
+            left = self._same_name(before, edit.kind, opened.name, before.show(opened.path or path))
         planned = [change for change in planned if change.before != change.after]
 
         files = ConfigFiles(before.root, {change.path: change.after for change in planned})
@@ -536,15 +558,20 @@ class Editor:
         ]
         tries = [
             Tryable(agent, sorted(after.names_used(*after.agents[agent][1:]) - ALWAYS_FILLED_IN))
-            for agent in sorted(users) if agent in after.agents
+            for agent in sorted(users)
+            if agent in after.agents and len(after.agent_files[agent]) == 1
         ]
-        if name in after.workflows and edit.kind == "workflow":
+        if edit.kind == "workflow" and name in after.workflows and (
+            len(after.workflow_files[name]) == 1
+        ):
             tries = [Tryable(name, workflow_target(after, name).variables)]
         matter = [] if edit.kind == "text" else after.problems_for(edit.kind, name)
         problems = [
             problem for problem in after.problems
             if problem in matter or problem.file in touched or _same_problem(problem) not in known
         ]
+        if left and opened.name:
+            problems += self._now_used(before, edit.kind, opened.name, left)
         return Plan(
             Preview(
                 name=name, files=self._shown(before, planned),
@@ -734,6 +761,19 @@ class Editor:
         if problems:
             raise _Refused(*problems)
         return changes
+
+    def _now_used(
+        self, found: ProjectChecker, kind: EditKind, name: str, left: list[str]
+    ) -> list[Problem]:
+        """Say what refers to other files, now that one no longer has their name."""
+        users = sorted(use.name for use, _, _ in self._uses(found, kind, name)[0])
+        if len(left) > 1 and users:
+            what = f"{len(left)} files still use the name '{name}', so {' and '.join(users)} can't run."
+            return [Problem("warning", what)]
+        return [
+            Problem("warning", f"{user} uses '{name}', which will now be the one in {left[0]}.")
+            for user in users
+        ]
 
     def _uses(
         self, found: ProjectChecker, kind: EditKind, name: str

@@ -9,9 +9,9 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 from pydantic import AliasChoices, BaseModel, ValidationError
 
@@ -77,6 +77,16 @@ def inspect_project(
 def check_project(*args: Any, **options: Any) -> list[Problem]:
     """Like ``inspect_project``, returning only the problems."""
     return inspect_project(*args, **options).problems
+
+
+@dataclass(frozen=True)
+class UsedFile:
+    """A config file that an agent or workflow uses."""
+
+    file: str
+    kind: Literal["workflow", "agent", "text"]
+    name: str
+    maybe: bool = False  # Whether it is only used on a condition
 
 
 class ProjectChecker:
@@ -438,17 +448,22 @@ class ProjectChecker:
                 file, None, fix,
             )
 
-    def texts_used(self, config: AgentConfig) -> set[str]:
-        """Return every context file an agent might include."""
-        waiting, included = list(config.context_files), set()
-        while waiting:
-            name = waiting.pop()
-            if name not in included:
-                included.add(name)
+    def texts_used(self, config: AgentConfig) -> dict[str, bool]:
+        """Return every context file an agent might include, and whether only on a condition."""
+        found: dict[str, bool] = {}
+
+        def include(names: Iterable[str], maybe: bool) -> None:
+            for name in names:
+                if name in found and (maybe or not found[name]):
+                    continue  # Nothing new, which also ends a circle
+                found[name] = maybe
                 if profile := self.profiles.get(name):
-                    waiting += profile.includes
-                    waiting += [n for c in profile.conditional_includes for n in c.include_list()]
-        return included
+                    include(profile.includes, maybe)
+                    for conditional in profile.conditional_includes:
+                        include(conditional.include_list(), True)
+
+        include(config.context_files, False)
+        return found
 
     def names_used(self, config: AgentConfig, prompt: str) -> set[str]:
         """Return every ``{{name}}`` an agent's prompt might contain."""
@@ -494,26 +509,60 @@ class ProjectChecker:
 
     # ── What a run needs ─────────────────────────────────────────────────────
 
+    def _agents_in(self, kind: RunKind, name: str) -> list[str]:
+        if kind == "agent":
+            return [name]
+        workflow = self.workflows.get(name)
+        steps = workflow.nodes if workflow else []
+        return list(dict.fromkeys(node.agent for node in steps if node.agent))
+
+    def files_used(self, kind: RunKind, name: str) -> list[UsedFile]:
+        """Return the config files that one workflow or agent uses."""
+        used = []
+        if kind == "workflow":
+            used += [UsedFile(file, kind, name) for file in self.workflow_files.get(name, ())]
+        agents = self._agents_in(kind, name)
+        used += [
+            UsedFile(file, "agent", agent)
+            for agent in agents for file in self.agent_files.get(agent, ())
+        ]
+        texts: dict[str, bool] = {}
+        for agent in agents:
+            if agent in self.agents:
+                for text, maybe in self.texts_used(self.agents[agent][1]).items():
+                    texts[text] = maybe and texts.get(text, True)
+        return used + [
+            UsedFile(self.show(self.context_path(text)), "text", text, maybe)
+            for text, maybe in texts.items()
+        ]
+
     def problems_for(self, kind: RunKind, name: str) -> list[Problem]:
         """Return the problems that matter to one workflow or agent."""
-        files: set[str] = set()
-        agents = {name}
-        if kind == "workflow":
-            files.update(self.workflow_files.get(name, ()))
-            workflow = self.workflows.get(name)
-            agents = {node.agent for node in workflow.nodes if node.agent} if workflow else set()
+        files = {used.file for used in self.files_used(kind, name)}
         matter = list(self.for_everything)
-        for agent in agents:
-            files.update(self.agent_files.get(agent, ()))
+        for agent in self._agents_in(kind, name):
             if agent in self.agents:
-                config = self.agents[agent][1]
-                files.update(
-                    self.show(self.context_path(text)) for text in self.texts_used(config)
-                )
-                chosen = choose_model(config, self.settings)
+                chosen = choose_model(self.agents[agent][1], self.settings)
                 if not isinstance(chosen, Problem):
                     matter += self.model_problems.get(chosen[0], ())
         return [problem for problem in self.problems if problem in matter or problem.file in files]
+
+    def files_for(self, kind: RunKind, address: str) -> tuple[str, list[str]]:
+        """Find an agent or workflow by its name, or by its file if others have the same name.
+
+        Returns:
+            Its name, and the files that define it, which is more than one if a name is shared.
+
+        Raises:
+            KeyError: if there is no such thing.
+        """
+        known = self.agent_files if kind == "agent" else self.workflow_files
+        if address in known:
+            return address, known[address]
+        for name, files in known.items():
+            if address in files:
+                return name, [address]
+        raise KeyError(address)
 
     def get_agent(self, name: str) -> tuple[AgentConfig, str]:
         return self.agents[name][1:]

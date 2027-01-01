@@ -41,6 +41,27 @@ export interface Target {
   graph: Step[];
   /** Those that matter to it. */
   problems: Problem[];
+  /** Its name, or its file if others have the same name. */
+  address: string;
+  file: string;
+  /** The other files that use its name. */
+  same_name: string[];
+  git?: GitFile | null;
+}
+
+/** Where a file stands in Git. Missing if Git doesn't say. */
+export interface GitFile {
+  state: "committed" | "changed" | "new" | "ignored";
+  /** The last that changed it, shortened. Null if it isn't known. */
+  commit: string | null;
+  committed_at: string | null;
+}
+
+export interface ToCommit {
+  files: [string, "changed" | "new" | "deleted"][];
+  /** None during a merge. */
+  commands: string[];
+  merging: boolean;
 }
 
 export interface Project {
@@ -55,6 +76,9 @@ export interface Project {
   editing: "read-only" | "no permission" | "no permission in Docker" | null;
   tool_labels: Record<string, string>;
   restart_needed: string[];
+  to_commit?: ToCommit | null;
+  /** This is a repository, but Git isn't installed in the container, or on this computer. */
+  git_missing?: "docker" | "here" | null;
 }
 
 export interface AgentConfig {
@@ -131,6 +155,20 @@ export interface Run extends Omit<RunSummary, "waiting"> {
   error: string | null;
   steps: Record<string, StepRecord>;
   graph: Step[];
+  /** Missing from runs saved before 0.21.0, and empty without Git. */
+  files?: FileUsed[];
+}
+
+/** Which version of a file a run used. */
+export interface FileUsed {
+  file: string;
+  kind: EditKind | "settings";
+  name: string;
+  /** Whether it is only used on a condition. */
+  maybe: boolean;
+  state: GitFile["state"] | "unsaved" | null;
+  commit: string | null;
+  committed_at: string | null;
 }
 
 export interface Approval {
@@ -188,6 +226,8 @@ export interface TextTarget {
   label: string;
   used_by: string[];
   editable: boolean;
+  file: string;
+  git?: GitFile | null;
 }
 
 export interface Version {
@@ -230,6 +270,8 @@ export interface Editable {
   /** The file's text, if its settings can't be read. */
   unreadable: string | null;
   used_by: Use[];
+  /** The other files that use its name. */
+  same_name: string[];
 }
 
 export interface Choices {
