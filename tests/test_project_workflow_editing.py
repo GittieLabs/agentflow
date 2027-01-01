@@ -251,3 +251,46 @@ async def test_trying_uses_the_changed_steps(make, tmp_path):
         assert (record.status, record.answer, record.unsaved) == ("completed", "a,b", True)
         assert [step["handler"] for step in record.graph] == ["split"]
     assert (tmp_path / REPORT_FILE).read_text() == before
+
+
+# ── Choosing ─────────────────────────────────────────────────────────────────
+
+
+async def test_what_a_step_can_do(make, tmp_path):
+    make({
+        **workflow("halves", "id: cut, handler: split, next: each",
+                   "id: each, handler: split, foreach: cut.artifacts.items, inputs: {message: __loop__.text}"),
+        "context/agents/bad.prompt.md": "---\nname: bad\nmax_tokens: lots\n---\nHi",
+        "project.py": "from contextlib import asynccontextmanager\n@asynccontextmanager\n"
+                      "async def setup(project):\n    project.handlers['added'] = print\n    yield\n",
+    })
+    async with Project(tmp_path) as project:
+        before = project.editor.choices()
+        assert before.agents == ["checker", "sender", "writer"]
+        assert {h.name: h.lists for h in before.handlers} == {"added": [], "broken": [], "split": []}
+        assert before.handlers[2].label == "Split"
+        for message in ("a,b", "c"):
+            record = await (await project.start("halves", message)).wait()
+        assert (record.steps["cut"]["lists"], record.steps["each"]["lists"]) == (["items"], ["results"])
+        # Runs from earlier versions, and ones that can't be read
+        older = project.runs.get(record.id)
+        older.id = "20200101-000000-aaaaaa"
+        del older.steps["cut"]["lists"]
+        older.steps["each"] = 5
+        project.runs.create(older)
+        (project.runs.folder / record.id / "run.json").write_text("{")
+        # What a repeated step makes doesn't say what its function does by itself
+        assert {h.name: h.lists for h in project.editor.choices().handlers}["split"] == ["items"]
+
+
+async def test_lists_named_after_a_key_are_left_out(make, tmp_path):
+    make({
+        "tools/more.py": "from agentflow import NodeOutput, handler\n@handler\ndef odd(message, prior_outputs):\n"
+                         f"    return NodeOutput('odd', '', '', artifacts={{'{SECRET}': [1], 'a.b': [1], 'text': 'x', 'ok': []}})\n",
+        **workflow("odd", "id: odd, handler: odd"),
+    })
+    async with Project(tmp_path) as project:
+        await (await project.start("odd", "hi")).wait()
+        found = project.editor.choices()
+        assert {h.name: h.lists for h in found.handlers}["odd"] == ["ok"]
+        assert SECRET not in str(found)

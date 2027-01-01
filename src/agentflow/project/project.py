@@ -210,6 +210,15 @@ class Project:
                     tools[added] = (added, str(about or ""))
         return tools
 
+    def _handlers(self) -> dict[str, tuple[str, str]]:
+        """Return each handler's label and description."""
+        known = self._python.handlers
+        names = {*known, *(self._setup.handlers if self._setup is not None else ())}
+        return {
+            name: (known[name].label, known[name].description) if name in known else (name, "")
+            for name in names
+        }
+
     def _hide_in(self, value: Any) -> Any:
         """Hide secrets everywhere in some details, and make them ready to send."""
         if is_dataclass(value) and not isinstance(value, type):
@@ -545,7 +554,7 @@ class Run:
     def _step(self, node_id: str) -> dict[str, Any]:
         return self._record.steps.setdefault(node_id, {
             "status": "running", "input": "", "output": "", "error": None,
-            "messages": None, "iterations": [], "tokens": {},
+            "messages": None, "iterations": [], "tokens": {}, "lists": [],
         })
 
     def _update_steps(self, event_type: str, data: dict[str, Any]) -> None:
@@ -572,6 +581,10 @@ class Run:
     def _keep_output(self, output: NodeOutput) -> None:
         step = self._step(output.node_id)
         step["output"] = output.text
+        # Later steps can repeat for each item in one of these
+        step["lists"] = sorted(
+            str(name) for name, value in output.artifacts.items() if isinstance(value, list)
+        )
         step["messages"] = _conversation(output.messages)
         for kept, iteration in zip(step["iterations"], output.iterations):
             kept["messages"] = _conversation(iteration.messages)

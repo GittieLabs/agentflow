@@ -46,6 +46,7 @@ AGENT_FIELDS = ("name", "description", "provider", "model", *LISTS, *LIMITS, "bo
 TEXT_FIELDS = ("name", "body")
 WORKFLOW_FIELDS = ("name", "description", "steps")
 NEW_TEXT_FOLDER = "shared"
+RUNS_TO_LEARN_FROM = 50
 
 _AGENT_ENDING, _TEXT_ENDING = ".prompt.md", ".context.md"
 _FIELDS: dict[EditKind, tuple[str, ...]] = {
@@ -124,6 +125,16 @@ class ToolChoice:
 
 
 @dataclass(frozen=True)
+class HandlerChoice:
+    """A Python function that a step can use."""
+
+    name: str
+    label: str
+    description: str
+    lists: list[str]  # The names of the lists it has made in past runs
+
+
+@dataclass(frozen=True)
 class TextTarget:
     """A shared text."""
 
@@ -135,13 +146,15 @@ class TextTarget:
 
 @dataclass(frozen=True)
 class Choices:
-    """What an agent can be given."""
+    """What an agent or a step can be given."""
 
     providers: list[ProviderChoice]
     models: dict[str, list[str]]  # Used in this project, by provider
     tools: list[ToolChoice]
     texts: list[TextTarget]
     defaults: dict[str, Any]
+    agents: list[str]
+    handlers: list[HandlerChoice]
 
 
 @dataclass(frozen=True)
@@ -250,7 +263,7 @@ class Editor:
         ]
 
     def choices(self) -> Choices:
-        """Return what there is to choose from when editing an agent."""
+        """Return what there is to choose from when editing an agent or a workflow."""
         found, env = self._inspect(), self._project._env
         settings = found.settings
         models: dict[str, set[str]] = {}
@@ -265,6 +278,7 @@ class Editor:
             problem = package_problem(name, settings) or key_problem(name, settings, env)
             why_not = f"{problem.message} {problem.fix}" if problem else None
             providers.append(ProviderChoice(name, why_not))
+        lists = self._lists_made()
         defaults = {name: AgentConfig.model_fields[name].default for name in LIMITS}
         return self._project._hide_in(Choices(
             providers=providers,
@@ -275,7 +289,26 @@ class Editor:
             ],
             texts=self.texts_in(found),
             defaults={**defaults, "provider": settings.provider, "model": settings.model},
+            agents=sorted(name for name in found.agents if not self._holds_a_key(name)),
+            handlers=[
+                HandlerChoice(name, label, about, sorted(lists.get(name, ())))
+                for name, (label, about) in sorted(self._project._handlers().items())
+            ],
         ))
+
+    def _lists_made(self) -> dict[str, set[str]]:
+        """Return the names of the lists that each handler has made in recent runs."""
+        found: dict[str, set[str]] = {}
+        for record in self._project.runs.list(limit=RUNS_TO_LEARN_FROM):
+            for step in record.graph:
+                made = record.steps.get(step["id"])
+                # A repeated step makes a list of results, whatever its function does
+                if step.get("handler") and not step.get("repeats") and isinstance(made, dict):
+                    found.setdefault(step["handler"], set()).update(
+                        name for name in made.get("lists", ())
+                        if HIDDEN not in name and "." not in name and name.strip()
+                    )
+        return found
 
     # ── Changing ─────────────────────────────────────────────────────────────
 
