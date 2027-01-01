@@ -1,13 +1,13 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { App } from "./App";
-import { FakeEventSource, serve } from "./testing";
+import { FakeEventSource, named, serve } from "./testing";
 
 const graph = [{ id: "draft", agent: "writer/1", handler: null, repeats: false, next: [] }];
 const PROJECT = {
   name: "Helper", texts: [], deleted: [], editing: null, problems: [], tool_labels: {}, restart_needed: [],
-  workflows: [{ name: "report", description: "", variables: [], graph, problems: [] }],
-  agents: [{ name: "writer/1", description: "", variables: [], graph, problems: [] }],
+  workflows: [{ ...named("report", "workflows"), description: "", variables: [], graph, problems: [] }],
+  agents: [{ ...named("writer/1"), description: "", variables: [], graph, problems: [] }],
 };
 const AGENT = {
   name: "writer/1", description: "", file: "context/agents/writer.prompt.md", instructions: "Write **well** about {{topic}}.",

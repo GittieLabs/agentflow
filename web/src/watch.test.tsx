@@ -4,7 +4,7 @@ import { beforeEach, expect, test } from "vitest";
 import { App } from "./App";
 import { Graph, stepState } from "./Graph";
 import { layout } from "./layout";
-import { FakeEventSource, serve } from "./testing";
+import { FakeEventSource, named, serve } from "./testing";
 import { visible } from "./text";
 import { scale } from "./Timeline";
 
@@ -26,7 +26,7 @@ beforeEach(() => {
   answers = {
     "GET /api/session": { status: 204 }, "GET /api/runs": { body: { runs: [] } },
     "GET /api/project": { body: { name: "Helper", texts: [], deleted: [], editing: null, problems: [], restart_needed: [], agents: [], tool_labels: { search: "Search documents" },
-      workflows: [{ name: "report", description: "", variables: ["topic"], graph: RUN.graph, problems: [] }] } },
+      workflows: [{ ...named("report", "workflows"), description: "", variables: ["topic"], graph: RUN.graph, problems: [] }] } },
   };
 });
 async function watch(run = {}, approvals: object[] = [], mine = true) {

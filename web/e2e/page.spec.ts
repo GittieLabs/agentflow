@@ -178,13 +178,17 @@ test("a run with thousands of events stays quick", async ({ page }) => {
 
 test("everything works with the keyboard, on a narrow screen", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const reach = async (name: string) => {
+  const reach = async (name: string | RegExp) => {
     for (let presses = 0; presses < 40; presses++) {
-      if (await page.evaluate((text) => document.activeElement?.textContent?.trim() === text, name)) return;
+      const text = await page.evaluate(() => document.activeElement?.textContent?.trim() ?? "");
+      if (typeof name === "string" ? text === name : name.test(text)) return;
       await page.keyboard.press("Tab");
     }
     throw new Error(`Couldn't reach ${name}`);
   };
+  await page.reload(); // Lists are closed to begin with on a narrow screen
+  await reach(/^Agents/);
+  await page.keyboard.press("Enter");
   await reach("sender");
   await page.keyboard.press("Enter");
   await page.getByLabel("Message").focus();

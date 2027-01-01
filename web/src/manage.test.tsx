@@ -2,12 +2,12 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
 import { App } from "./App";
-import { serve } from "./testing";
+import { named, serve } from "./testing";
 
 const agent = (name: string) => ({
-  name, description: "", variables: [], problems: [], graph: [{ id: name, agent: name, handler: null, repeats: false, next: [] }],
+  ...named(name), description: "", variables: [], problems: [], graph: [{ id: name, agent: name, handler: null, repeats: false, next: [] }],
 });
-const STYLE = { name: "shared/style.context.md", label: "style", used_by: ["writer", "editor"], editable: true };
+const STYLE = { name: "shared/style.context.md", label: "style", used_by: ["writer", "editor"], editable: true, file: "context/shared/style.context.md" };
 const PROJECT = {
   name: "Helper", workflows: [], problems: [], tool_labels: {}, restart_needed: [], editing: null,
   agents: [agent("writer"), agent("editor")], texts: [STYLE], deleted: [] as object[],
@@ -98,7 +98,7 @@ test("earlier versions open as an unsaved edit", async () => {
 });
 
 const REPORT = {
-  name: "report", description: "", variables: [], problems: [],
+  ...named("report", "workflows"), description: "", variables: [], problems: [],
   graph: [{ id: "draft", agent: "writer", handler: null, repeats: false, next: [] }],
 };
 

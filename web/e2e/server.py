@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -102,6 +103,53 @@ nodes:
 }
 
 
+ABOUT = ["Plans", "Drafts", "Checks", "Shortens", "Translates", "Illustrates", "Summarises", "Publishes"]
+TOPICS = ["news articles", "product pages", "release notes", "interviews and long features"]
+
+
+def large() -> dict[str, str]:
+    """A project with long lists, and two agents with the same name."""
+    agents = {
+        f"context/agents/{does.lower()}-{topic.split()[0]}.prompt.md": AGENT.format(
+            name=f"{does.lower()}-{topic.split()[0]}", tools="",
+            about=f"{does} {topic} for the website, in the style that the editors agreed on last year",
+        ).replace(" {{topic}}", "")
+        for does in ABOUT for topic in TOPICS
+    }
+    agents |= {
+        f"context/agents/{name}.prompt.md": f"---\nname: {name}\n---\n{name}"
+        for name in ("saved", "copied", "plain", "other", "spare", "last")
+    }
+    agents["context/agents/first-writer.prompt.md"] = "---\nname: Writer\ndescription: Writes the news\n---\nnews"
+    agents["context/agents/second-writer.prompt.md"] = "---\nname: Writer\ndescription: Writes poems\n---\npoems"
+    workflows = {
+        f"context/workflows/{does.lower()}.workflow.md":
+            f"---\nname: {does} everything\nnodes:\n  - {{id: only, agent: {does.lower()}-news}}\n---\n"
+        for does in ABOUT
+    }
+    workflows["context/workflows/uses-writer.workflow.md"] = (
+        "---\nname: Uses Writer\nnodes:\n  - {id: only, agent: Writer}\n---\n")
+    texts = {f"context/shared/{name}.context.md": f"Be {name}.\n" for name in (
+        "kind", "brief", "formal", "exact", "warm", "plain", "bold", "calm", "clear", "fair")}
+    return {
+        **{name: FILES[name] for name in (".env", ".agentflow/token", "tools/work.py")},
+        "agentflow.yaml": "name: Large helper\nprovider: anthropic\nmodel: pretend\n",
+        ".gitignore": ".env\n.agentflow/\n__pycache__/\n", **agents, **workflows, **texts,
+    }
+
+
+def commit(folder: Path) -> None:
+    """Put the project in a repository, except for one changed file and one new one."""
+    who = [f"-c user.{name}" for name in ("name=Someone", "email=someone@example.com")]
+    for words in ("init -q -b main", "add -A", f"{' '.join(who)} -c commit.gpgsign=false commit -qm First"):
+        subprocess.run(["git", *words.split()], cwd=folder, check=True)
+    for name in ("user.name", "user.email"):
+        subprocess.run(["git", "config", name, "someone@example.com"], cwd=folder, check=True)
+    with open(folder / "context/agents/plain.prompt.md", "a") as file:
+        file.write(" and more")
+    (folder / "context/agents/new.prompt.md").write_text("---\nname: new\ndescription: Just made\n---\nnew")
+
+
 class Pretend:
     """Does what the message says: "slow", "fail", "busy", or answers."""
 
@@ -134,14 +182,18 @@ class Pretend:
 
 
 def main() -> int:
-    folder = Path(os.environ.get("E2E_FOLDER") or tempfile.mkdtemp())
-    for name, text in FILES.items():
+    is_large = "--large" in sys.argv
+    options = [word for word in sys.argv[1:] if word != "--large"]
+    folder = Path(os.environ.get("E2E_LARGE" if is_large else "E2E_FOLDER") or tempfile.mkdtemp())
+    for name, text in (large() if is_large else FILES).items():
         path = folder / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
+    if is_large:
+        commit(folder)
     models.is_installed = lambda provider_type: True
     project.create_provider = lambda *args: Pretend()
-    return cli.main(["serve", "--project", str(folder), *sys.argv[1:]])
+    return cli.main(["serve", "--project", str(folder), *options])
 
 
 if __name__ == "__main__":

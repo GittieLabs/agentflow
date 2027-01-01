@@ -4,12 +4,12 @@ import { afterEach, expect, test } from "vitest";
 import type { Problem, StepValues } from "./api";
 import { App } from "./App";
 import { output } from "./steps";
-import { serve } from "./testing";
+import { named, serve } from "./testing";
 
 const PROJECT = {
   name: "Helper", problems: [], tool_labels: {}, restart_needed: [], editing: null, texts: [], deleted: [],
-  agents: [{ name: "writer", description: "", variables: [], graph: [], problems: [] }],
-  workflows: [{ name: "report", description: "", variables: [], graph: [], problems: [] }],
+  agents: [{ ...named("writer"), description: "", variables: [], graph: [], problems: [] }],
+  workflows: [{ ...named("report", "workflows"), description: "", variables: [], graph: [], problems: [] }],
 };
 const RUN = { name: "message", value: "", step: "__initial__", artifact: null };
 const step = (id: string, next: string[], from: string | null, more: Partial<StepValues> = {}): StepValues => ({
@@ -422,8 +422,8 @@ test("nothing can be undone into another version of the file", async () => {
 
 const CHOICE = { agents: ["checker", "poet", "writer"], handlers: CHOICES.handlers };
 const ABOUT = [
-  { ...PROJECT.agents[0]!, description: "Writes drafts" }, { ...PROJECT.agents[0]!, name: "poet", description: "Rhymes" },
-  { ...PROJECT.agents[0]!, name: "checker", description: "Checks poems and facts" },
+  { ...PROJECT.agents[0]!, description: "Writes drafts" }, { ...PROJECT.agents[0]!, ...named("poet"), description: "Rhymes" },
+  { ...PROJECT.agents[0]!, ...named("checker"), description: "Checks poems and facts" },
 ];
 const openWithAgents = (answers: Answers = {}) => open({
   "GET /api/project": { body: { ...PROJECT, agents: ABOUT } }, "GET /api/edit/choices": { body: { ...CHOICES, ...CHOICE } }, ...answers });

@@ -16,7 +16,7 @@ test.beforeEach(async ({ page }) => {
 /** Press Tab until something has the focus, as someone without a mouse would. */
 async function tabTo(page: Page, target: Locator) {
   await expect(target).toBeVisible();
-  for (let press = 0; press < 150; press++) {
+  for (let press = 0; press < 300; press++) {
     if (await target.evaluate((element) => element === document.activeElement)) return;
     await page.keyboard.press("Tab");
   }
@@ -44,7 +44,7 @@ test("build, try, save and run a workflow with only the keyboard", async ({ page
   /** Add a step that runs an agent, and name it. */
   const add = async (opener: string, agent: string, name: string) => {
     await press(button(page, opener));
-    await expect(page.getByRole("searchbox")).toBeFocused();
+    await expect(page.getByRole("main").getByRole("searchbox")).toBeFocused();
     await page.keyboard.type(agent);
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");

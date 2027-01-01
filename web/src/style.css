@@ -89,9 +89,25 @@ nav h3 { font-size: 0.875rem; font-weight: 500; color: var(--soft); padding: 0 0
 nav summary { cursor: pointer; }
 nav summary h2 { display: inline-block; padding: 0; }
 nav details .quiet { padding: 0.5rem 0.6rem; }
-nav li a { display: block; padding: 0.4rem 0.6rem; border-radius: 4px; text-decoration: none; overflow-wrap: anywhere; }
-nav li a:hover { background: var(--plate); }
-nav li a[aria-current] { background: var(--plate); box-shadow: inset 4px 0 var(--run); }
+nav summary { padding: 0 0.6rem; margin-top: 1.5rem; }
+nav summary h2 { margin: 0; color: var(--ink); }
+nav summary .state { display: block; font-size: 0.875rem; }
+nav .count { color: var(--soft); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+nav .find { display: grid; gap: 0.35rem; padding: 0 0.6rem; margin-top: 1.25rem; justify-items: start; }
+nav .find label { font-weight: 650; }
+nav .find p:empty { display: none; }
+/* All of an item can be pressed, though only its name is a link */
+nav li { position: relative; border-radius: 4px; overflow-wrap: anywhere; }
+nav li a { display: block; padding: 0.4rem 0.6rem; text-decoration: none; }
+nav li a::after { content: ""; position: absolute; inset: 0; border-radius: 4px; }
+nav li a:focus-visible { outline: none; }
+nav li a:focus-visible::after { outline: 3px solid var(--run); outline-offset: 1px; }
+nav li:hover { background: var(--plate); }
+nav li:has(a[aria-current]) { background: var(--plate); box-shadow: inset 4px 0 var(--run); }
+nav li a:has(+ div) { padding-bottom: 0; }
+nav li > div { padding: 0 0.6rem 0.4rem; font-size: 0.875rem; color: var(--soft); }
+nav .about { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+nav .git { font-weight: 650; }
 nav li a:has(time) { display: grid; grid-template-columns: 1fr auto; column-gap: 0.5rem; }
 nav time { color: var(--soft); font-size: 0.875rem; }
 nav li .state { font-size: 0.875rem; grid-column: 1 / -1; }

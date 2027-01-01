@@ -2,13 +2,13 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test } from "vitest";
 import { App } from "./App";
-import { serve } from "./testing";
+import { named, serve } from "./testing";
 
 const step = { id: "writer", agent: "writer", handler: null, repeats: false, next: [] };
 const PROJECT = {
   name: "Helper", workflows: [], problems: [], tool_labels: {}, restart_needed: [], editing: null as string | null,
-  agents: [{ name: "writer", description: "", variables: [], graph: [step], problems: [] }],
-  texts: [{ name: "shared/style.context.md", label: "style", used_by: ["writer"], editable: true }], deleted: [],
+  agents: [{ ...named("writer"), description: "", variables: [], graph: [step], problems: [] }],
+  texts: [{ name: "shared/style.context.md", label: "style", used_by: ["writer"], editable: true, file: "context/shared/style.context.md" }], deleted: [],
 };
 const VALUES = {
   name: "writer", description: "Writes", provider: "google", model: "g-1", tools: ["search", "send"],
@@ -19,7 +19,7 @@ const OPENED = {
   others: { temperature: 0.2 }, problems: [], locked: {}, unreadable: null,
   used_by: [{ kind: "workflow", name: "report", file: "w.md" }],
 };
-const text = (name: string) => ({ name: `shared/${name}.context.md`, label: name, used_by: [], editable: true });
+const text = (name: string) => ({ name: `shared/${name}.context.md`, label: name, used_by: [], editable: true, file: `context/shared/${name}.context.md` });
 const CHOICES = {
   providers: [{ name: "google", why_not: null }, { name: "anthropic", why_not: "ANTHROPIC_API_KEY isn't set." }],
   models: { google: ["g-1", "g-2"] }, texts: [text("a"), text("b"), text("c")],
