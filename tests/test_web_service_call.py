@@ -433,3 +433,10 @@ async def test_stopping_a_run_stops_the_call(service):
     calling.cancel()
     with pytest.raises(asyncio.CancelledError):
         await calling
+
+
+def test_this_computer_can_be_called_from_a_container_in_orbstack():
+    """It is in a range that no one else uses, and that tools otherwise may not call."""
+    assert _call.may_be_called("0.250.250.254") and _call.is_private("0.250.250.254")
+    assert not _call.may_be_called("0.250.250.253")
+    assert not _call.may_be_called("0.0.0.0")

@@ -44,7 +44,9 @@ _NEVER = frozenset(map(ipaddress.ip_address, (
     "fd00:ec2::254", "fd20:ce::254", "100.100.100.200", "192.0.0.192", "168.63.129.16",
 )))
 _NEVER_NETWORKS = tuple(map(ipaddress.ip_network, ("0.0.0.0/8", "240.0.0.0/4")))
-_PRIVATE = tuple(map(ipaddress.ip_network, (
+# What OrbStack calls this computer in a container, as host.docker.internal
+_ORBSTACK = ipaddress.ip_network("0.250.250.254/32")
+_PRIVATE = (_ORBSTACK, *map(ipaddress.ip_network, (
     "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7",
 )))
 _WITH_V4_AT_THE_END = tuple(map(ipaddress.ip_network, ("64:ff9b::/96", "::/96")))
@@ -381,7 +383,9 @@ def may_be_called(address: str) -> bool:
     """Whether tools may call an address, whichever way it is written."""
     return not any(
         ip in _NEVER or ip.is_link_local or ip.is_multicast or ip.is_unspecified
-        or any(ip in network for network in _NEVER_NETWORKS if network.version == ip.version)
+        or (ip not in _ORBSTACK and any(
+            ip in network for network in _NEVER_NETWORKS if network.version == ip.version
+        ))
         for ip in _all_forms(address)
     )
 

@@ -8,7 +8,7 @@ port=${AGENTFLOW_PORT:-8466}
 folder=$(mktemp -d)
 cd "$folder"
 fail() { echo "FAILED: $1" >&2; docker compose logs >&2 || true; exit 1; }
-trap 'docker compose down --rmi local --timeout 1 >/dev/null 2>&1 || true' EXIT
+trap 'docker compose down --rmi local --timeout 1 >/dev/null 2>&1 || true; kill ${service:-} 2>/dev/null || true' EXIT
 
 python=${PYTHON:-python3}
 "$python" -m venv "$folder/.venv"
@@ -37,7 +37,7 @@ class Pretend:
 project.create_provider = lambda *args: Pretend()
 PY
 secret=a-key-that-must-stay-private
-printf 'ANTHROPIC_API_KEY=%s\nAGENTFLOW_UID=%s\nAGENTFLOW_GID=%s\nAGENTFLOW_PORT=%s\n' \
+printf 'STOCK_KEY=stock-key-12345678\nANTHROPIC_API_KEY=%s\nAGENTFLOW_UID=%s\nAGENTFLOW_GID=%s\nAGENTFLOW_PORT=%s\n' \
   "$secret" "$(id -u)" "$(id -g)" "$port" > .env
 
 # The page says where each file stands in this repository
@@ -88,6 +88,27 @@ ask "$home/api/edit/save" -d '{"kind": "workflow", "start": {"source": "new"}, "
   "steps": {"added": [{"after": null, "id": "only", "agent": "renamed"}]}}}' >/dev/null || fail "a new workflow couldn't be saved"
 [ -O context/workflows/made.workflow.md ] || fail "the new workflow isn't here, or belongs to someone else"
 ask "$home/api/project" | grep -q '"made"' || fail "the new workflow isn't listed"
+
+# A tool made on the page can call a service on this computer, and its key isn't in what comes back
+"$python" -c '
+import http.server, json, sys
+class Stock(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args): pass
+    def do_GET(self):
+        body = json.dumps({"path": self.path, "key": self.headers["X-Api-Key"], "count": 42}).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+server = http.server.HTTPServer(("127.0.0.1" if sys.platform == "darwin" else "0.0.0.0", 0), Stock)
+print(server.server_port, flush=True); server.serve_forever()' > stock-port &
+service=$!
+for _ in $(seq 30); do [ -s stock-port ] && break; sleep 0.1; done
+tool='{"kind": "tool", "start": {"source": "new"}, "hash": null, "changes": {"name": "stock", "body": "Counts stock.",
+  "address": "http://host.docker.internal:'$(cat stock-port)'/items/{item}", "inputs": [{"name": "item", "kind": "text", "was": null}],
+  "keys": [{"variable": "STOCK_KEY", "place": "header", "name": "X-Api-Key", "before": ""}]}}'
+tried=$(ask "$home/api/tools/try" -d "{\"edit\": $tool, \"inputs\": {\"item\": \"lamp\"}}") || fail "the tool couldn't be tried"
+[ "$(look 'd["answer"]' <<< "$tried")" = "{'path': '/items/lamp', 'key': '[hidden]', 'count': 42}" ] || fail "the service answered: $tried"
+ask "$home/api/edit/save" -d "$tool" >/dev/null || fail "the tool couldn't be saved"
+[ -O context/tools/stock.tool.md ] || fail "the new tool isn't here, or belongs to someone else"
+ask "$home/api/tools/try" -d '{"name": "stock", "inputs": {"item": "lamp"}}' | grep -q '"count": *42' || fail "the saved tool didn't work"
 
 # Each check says what it found, so that a command that didn't run can't look like success
 inside() { docker compose exec -T agentflow sh -c "$1"; }
