@@ -90,7 +90,8 @@ def change(text: str, settings: Mapping[SettingPath, Any], body: str | None = No
     if added and block and not block.endswith("\n"):
         block += newline
     if body is not None and _lines(body) != old_body:
-        below = _new_body(below, _lines(body).replace("\n", newline), newline)
+        written = _lines(body).replace("\n", newline)
+        below = _new_body(below, written, newline) if opening or below else written + newline
         if closing and not closing.endswith("\n"):
             closing += newline
     else:

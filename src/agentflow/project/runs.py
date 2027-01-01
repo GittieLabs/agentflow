@@ -146,6 +146,9 @@ class RunStore:
             text = text.replace(secret, HIDDEN)
         return valid_unicode(text)
 
+    def has_secret(self, text: str) -> bool:
+        return any(secret in text for secret in self._secrets)
+
     def clean(self, value: Any, inside: tuple[int, ...] = ()) -> Any:
         """Return a copy that JSON can hold, with secrets hidden."""
         if value is None or isinstance(value, (bool, int)):

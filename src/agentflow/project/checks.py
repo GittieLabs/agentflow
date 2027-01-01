@@ -98,6 +98,7 @@ class ProjectChecker:
         self.model_problems: dict[str, list[Problem]] = {}  # By provider
         # The files that define each name. There is more than one if it's a mistake
         self.agent_files: dict[str, list[str]] = {}
+        self.paths: dict[str, Path] = {}  # By the name that problems use for a file
         self.workflow_files: dict[str, list[str]] = {}
         self.tools = set(python.tools)
         self.handlers = set(python.handlers)
@@ -142,6 +143,7 @@ class ProjectChecker:
     # ── Reading files ────────────────────────────────────────────────────────
 
     def read(self, path: Path) -> tuple[dict[str, Any], str] | None:
+        self.paths[self.show(path)] = path
         try:
             return self.files.read(path)
         except Exception as exc:  # Whatever is wrong, the other files still matter
@@ -446,13 +448,16 @@ class ProjectChecker:
 
     # ── The rest ─────────────────────────────────────────────────────────────
 
+    def unused_files(self) -> list[Path]:
+        """Return the config files that only other applications use."""
+        return sorted([
+            *self.files.matching("", "router.prompt.md"),
+            *self.files.matching("domains", "*.domain.md"),
+            *self.files.matching("agents", "*.memory.md"),
+        ])
+
     def report_unused(self) -> None:
-        unused = [
-            *self.root.glob("router.prompt.md"),
-            *self.root.glob("domains/*.domain.md"),
-            *self.root.glob("agents/*.memory.md"),
-        ]
-        for path in sorted(unused):
+        for path in self.unused_files():
             self.warn(
                 "This file isn't used when running a project.", self.show(path), None,
                 "You can leave it if another application reads it.",

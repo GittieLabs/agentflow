@@ -31,6 +31,7 @@ from agentflow.events import (
     EventBus,
 )
 from agentflow.project.checks import ProjectChecker, inspect_project
+from agentflow.project.config_files import ConfigFiles
 from agentflow.project.describe import (
     ProjectDescription,
     Target,
@@ -46,6 +47,7 @@ from agentflow.project.details import (
     sendable,
     workflow_details,
 )
+from agentflow.project.editing import Editor
 from agentflow.project.models import choose_model, create_provider
 from agentflow.project.problems import Problem, ProjectError, closest, listed
 from agentflow.project.python_files import SETUP_FILE, ProjectSetup, hash_files, load_python
@@ -91,6 +93,7 @@ class Project:
         self._needs_approval = {
             info.name for info in self._python.tools.values() if info.needs_approval
         }
+        self.editor = Editor(self)  # Changes agents and shared text
 
     # ── Opening and closing ──────────────────────────────────────────────────
 
@@ -186,13 +189,17 @@ class Project:
             raise KeyError(name)
         if kind == "workflow":
             return self._hide_in(workflow_details(found, name, self._python.handlers))
+        return self._hide_in(agent_details(found, name, self._tools(), self._needs_approval))
+
+    def _tools(self) -> dict[str, tuple[str, str]]:
+        """Return each tool's label and description."""
         tools = {info.name: (info.label, info.description) for info in self._python.tools.values()}
         if self._setup is not None:
             for tool in self._setup.registry.list_tools():
                 if (added := tool_name(tool)) and added not in tools:
                     about = tool.get("function", tool).get("description")
                     tools[added] = (added, str(about or ""))
-        return self._hide_in(agent_details(found, name, tools, self._needs_approval))
+        return tools
 
     def _hide_in(self, value: Any) -> Any:
         """Hide secrets everywhere in some details, and make them ready to send."""
@@ -212,7 +219,7 @@ class Project:
         return self._inspect(running, variables)[:2]
 
     def _inspect(
-        self, running: bool, variables: Collection[str] | None
+        self, running: bool, variables: Collection[str] | None, files: ConfigFiles | None = None
     ) -> tuple[ProjectSettings | None, list[Problem], ProjectChecker | None]:
         settings, problems = load_settings(self.folder)
         if settings is None and not (self.folder / "context").is_dir():
@@ -227,7 +234,7 @@ class Project:
             running=running,
             extra_tools=opened.tool_names if opened else None,
             extra_handlers=set(opened.handlers) if opened else None,
-            variables=variables, settings_problems=problems,
+            variables=variables, settings_problems=problems, files=files,
         )
         return settings, self._hide(found.problems), found
 
