@@ -24,6 +24,7 @@ AgentFlow is a framework-agnostic toolkit for building multi-agent workflows usi
 - **Projects** -- Check and run a folder of agents with the `agentflow` command, with approvals and run history
 - **Browser page** -- Create and change agents and workflows, and start, watch, approve and stop runs with `agentflow serve`, with or without Docker
 - **Tool registry** -- Local and HTTP tool dispatchers with structured `raw_result` in events
+- **Web service tools** -- Connect a service in the browser, try it, and choose what the model reads, without code
 - **Event-driven observability** -- EventBus with Langfuse telemetry (session, trace context, resource attributes)
 
 ## Install

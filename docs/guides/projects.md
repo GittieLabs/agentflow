@@ -103,6 +103,8 @@ tools: [search_documents]
 - With the `agentflow` command, tools can read keys from `.env` with `os.environ`. From Python, load them
   yourself first, with `dotenv.load_dotenv("my-project/.env")`.
 
+To call a web service without writing a function, [make a tool for it](tools.md) in `context/tools/`.
+
 `@handler` marks a function for a workflow's `handler` steps. It takes the message and earlier outputs,
 and returns text, a `NodeOutput`, or nothing:
 

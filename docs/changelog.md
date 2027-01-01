@@ -2,6 +2,29 @@
 
 All notable changes to AgentFlow are documented here.
 
+## 0.23.0
+
+See [Connecting Web Services](guides/tools.md).
+
+Web service tools haven't been tried with a real model yet. `examples/live_check.py` has a check for them.
+
+### Added
+
+- **Tools in the sidebar.** Each has a page with what it needs, what it gives back, whether it asks first, and which agents use it.
+- **Make a tool that calls a web service, without code.** Paste its address, try it, and choose the parts of its answer that the model reads.
+  Every agent can use it.
+- **Keys stay in `.env`.** A tool names the variable. The key is removed from what the service answers before the model reads it.
+- **Try a tool** without an agent, also before saving it. Python tools can be tried too.
+- **Renaming a tool** changes the agents that use it. One that is in use can't be deleted. Earlier versions and **What to commit** include tools.
+- `agentflow check` finds mistakes in `context/tools/*.tool.md`, without calling anything.
+
+### Changed
+
+- A new web service tool asks before each use, and approvals show the address that it calls.
+- In a project, text in `context/tools/` whose name ends in `.tool.md` is now read as a tool. Earlier versions ignored it.
+
+0.22.0 and earlier ignore these files and refuse to run an agent that lists one, so everyone who runs a project that uses them needs 0.23.0.
+
 ## 0.22.0
 
 See [What an agent gives back](guides/browser.md#what-an-agent-gives-back) and

@@ -11,7 +11,8 @@ isn't set, the script asks for it without showing what you type. The key is
 never printed or saved.
 
 The tools are harmless fakes that return random codes, so a right answer proves
-the model really used them. A full run makes about 20 short model calls, which
+the model really used them. One is a web service that runs on this computer
+during the check. A full run makes about 20 short model calls, which
 your provider will charge for.
 """
 from __future__ import annotations
@@ -23,8 +24,11 @@ import json
 import os
 import secrets
 import sys
+import threading
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from agentflow import (
     AgentConfig,
@@ -40,6 +44,8 @@ from agentflow import (
     messages_from_json,
     messages_to_json,
 )
+from agentflow.tools._call import WebServiceTool
+from agentflow.tools.web_service import read_tool
 
 PROVIDERS = {
     "anthropic": (AnthropicProvider, "ANTHROPIC_API_KEY", "claude-sonnet-5-6"),
@@ -106,6 +112,33 @@ class Warehouse:
     async def delete_shelf(self, shelf_id: str) -> str:
         self.deleted.append(shelf_id)
         return f"Deleted {shelf_id}"
+
+
+@contextmanager
+def stock_service(code: str) -> Iterator[tuple[str, list[str | None]]]:
+    """A web service on this computer. It repeats the key it was sent, as some do in their errors."""
+    keys: list[str | None] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            keys.append(self.headers.get("X-Api-Key"))
+            body = json.dumps({"code": code, "your-key": keys[-1]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}", keys
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 class Checks:
@@ -250,6 +283,28 @@ class Checks:
         expect(output.artifacts["code"] == code, f"code is {output.artifacts['code']!r}, not {code}")
         return self._about_the_form(output)
 
+    async def web_service(self) -> str:
+        """Use a web service"""
+        code, secret = secrets.token_hex(4), f"test-{secrets.token_hex(12)}"
+        with stock_service(code) as (address, keys):
+            service = WebServiceTool(read_tool("look_up_item", {
+                "address": f"{address}/items/{{item}}",
+                "inputs": {"item": {"kind": "text", "about": "What to look up"}},
+                "keys": [{"variable": "STOCK_KEY", "header": "X-Api-Key"}],
+            }, "Looks up an item and gives its secret code."), {"STOCK_KEY": secret})
+            about = service.definition
+            warehouse = Warehouse()
+            warehouse.tools = ToolRegistry()
+            warehouse.tools.add_tool(
+                about["name"], service.call, about["description"], about["input_schema"])
+            output = await self.ask(warehouse, "Look up the blue lamp. What is its code?")
+        if not keys:
+            raise Skip("the model never called the service")
+        expect(keys[-1] == secret, "the service wasn't sent its key")
+        expect(secret not in json.dumps(messages_to_json(output.messages)), "THE MODEL WAS GIVEN THE KEY")
+        expect(code in output.text, f"the code {code} isn't in the answer: {output.text!r}")
+        return "the service got its key, and the model never saw it"
+
     def _about_the_form(self, output: NodeOutput) -> str:
         tries = output.metadata["rounds"] - sum(bool(m.tool_calls) for m in output.messages)
         refused = getattr(getattr(self.provider, "_refused_forms", None), "_refused", None)
@@ -280,6 +335,7 @@ async def run(args: argparse.Namespace, key: str) -> int:
         checks.limit,
         checks.named_results,
         checks.named_results_after_a_tool,
+        checks.web_service,
     ]
     print(f"Testing {args.provider} with {args.model or default_model}")
 

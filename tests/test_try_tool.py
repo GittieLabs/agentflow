@@ -5,11 +5,13 @@ import asyncio
 
 import pytest
 
-from agentflow.project import tools as tools_module
-from tests.pretend import SECRET
-from tests.service import service  # noqa: F401
-from tests.serving import Page, make, outside  # noqa: F401
-from tests.test_project_tools import FILE, INPUT, KEY, tool_file
+pytest.importorskip("starlette")
+
+from agentflow.project import tools as tools_module  # noqa: E402
+from tests.pretend import SECRET  # noqa: E402
+from tests.service import service  # noqa: E402, F401
+from tests.serving import Page, make, outside  # noqa: E402, F401
+from tests.test_project_tools import FILE, INPUT, KEY, tool_file  # noqa: E402
 
 MORE = '''
 import asyncio, time

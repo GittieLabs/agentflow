@@ -121,8 +121,8 @@ instructions, model, tools, shared text and limits. Mistakes appear beside their
   an email will send it. In the list of past runs, these say "not saved".
 - **Review and save** shows each line that will change in each file. Nothing is written until you press
   **Save**.
-- **Tools** come from the project's Python files. You choose which ones an agent can use, and whether a person
-  has to approve each use. Approval that is set in a tool's code can't be turned off here.
+- **Tools** are Python functions, or [web services that you connect here](tools.md). You choose which ones an agent can use, and whether a person
+  has to approve each use. Approval that is set on the tool itself can't be turned off for one agent.
 - **Renaming** an agent also changes the workflows that use it. An agent that is in use can't be deleted.
 
 **Shared text** works the same way. Its page lists the agents that use it. To try a change to it, choose one
@@ -161,6 +161,12 @@ code, so ask a developer if a function reads it by name. **Removing** one that s
 
 **Keep private information out of names, choices and descriptions.** Providers can keep the form for a day or so to answer faster, separately
 from your messages.
+
+## Tools
+
+**Tools** in the sidebar lists every tool. Each one's page says what it needs, what it gives back, whether it asks first and which
+agents use it, and lets you try it. To make one that calls a web service, see [Connecting Web Services](tools.md). One written in Python
+is changed in its file.
 
 ## Editing workflows
 
@@ -371,7 +377,7 @@ There's no time limit. If you have the page open in two tabs, the first answer c
 
 | Change | What to do |
 |---|---|
-| Agents, workflows, shared text, `agentflow.yaml` | Nothing. The next run uses them |
+| Agents, workflows, shared text, web service tools, `agentflow.yaml` | Nothing. The next run uses them |
 | Python files or `.env` | Restart. The page reminds you |
 | A new version of AgentFlow | `pip install --upgrade gittielabs-agentflow`, or `docker compose build --no-cache`. Then start it again |
 | `requirements.txt` | `pip install -r requirements.txt`, or `docker compose up --build` |

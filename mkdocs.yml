@@ -72,6 +72,7 @@ nav:
   - Guides:
       - Projects and the Command Line: guides/projects.md
       - Using a Project in Your Browser: guides/browser.md
+      - Connecting Web Services: guides/tools.md
       - Multi-Agent Pipeline: guides/multi-agent-pipeline.md
       - Foreach Workflow (Resumes): guides/foreach-workflow.md
       - Agentic Loop: guides/agentic-loop.md

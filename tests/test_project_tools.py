@@ -7,10 +7,12 @@ from dataclasses import asdict
 
 import pytest
 
-from agentflow import ProjectError, ToolApproval
-from agentflow.types import ToolCall
-from tests.service import service  # noqa: F401
-from tests.serving import Page, make, outside  # noqa: F401
+pytest.importorskip("starlette")
+
+from agentflow import ProjectError, ToolApproval  # noqa: E402
+from agentflow.types import ToolCall  # noqa: E402
+from tests.service import service  # noqa: E402, F401
+from tests.serving import Page, make, outside  # noqa: E402, F401
 
 FILE = "context/tools/look_up.tool.md"
 KEY = "demo-key-12345678"
