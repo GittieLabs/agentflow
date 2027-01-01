@@ -14,10 +14,10 @@ type Place =
   | null;
 
 function readPlace(): Place {
-  const made = /^#\/new\/(agent|text)$/.exec(location.hash);
+  const made = /^#\/new\/(agent|text|workflow)$/.exec(location.hash);
   if (made) return { page: "edit", kind: made[1] as EditKind, start: { source: "new" } };
   const [, page, rest] = /^#\/(workflow|agent|run|text|edit|copy|restore)\/(.+)$/.exec(location.hash) ?? [];
-  const [, kind, what] = /^(agent|text)\/(.+)$/.exec(rest ?? "") ?? [];
+  const [, kind, what] = /^(agent|text|workflow)\/(.+)$/.exec(rest ?? "") ?? [];
   try {
     if (page === "edit" || page === "copy" || page === "restore") {
       if (!kind || !what) return null;
@@ -150,7 +150,7 @@ function Welcome({ project }: { project: Project }) {
       <p>
         {first
           ? "Pick a workflow or an agent from the list, or open a past run to see what it did."
-          : "Make an agent with “New agent”, or add files to context/agents. They will appear here."}
+          : "Make an agent with “New agent”, then join agents together with “New workflow”. Files added to context/agents appear here too."}
       </p>
       <ProblemList problems={project.problems} />
     </section>

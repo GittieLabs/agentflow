@@ -2,6 +2,26 @@
 
 All notable changes to AgentFlow are documented here.
 
+## 0.18.0
+
+See [Editing workflows](guides/browser.md#editing-workflows).
+
+### Added
+
+- **Create and change workflows in the browser**, with a diagram and a form for each step: what it runs, what it
+  receives, what comes next, whether it repeats, and what happens if it fails. Adding, renaming and deleting
+  steps keeps the others connected. As for agents, you can try changes before saving them, and restore earlier
+  versions.
+- An agent's page lists the workflows that use it.
+- Runs now record the names of the lists that each step makes, as `lists` in `run.json`. The page suggests
+  them when you choose what a step repeats for.
+- From Python: `Project.editor` also changes workflows.
+
+### Changed
+
+- `agentflow check` explains mistakes in workflows in plainer words.
+- A diagram can be made taller, and can no longer be dragged out of sight.
+
 ## 0.17.0
 
 See [Editing agents](guides/browser.md#editing-agents).

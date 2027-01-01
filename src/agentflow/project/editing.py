@@ -1,4 +1,4 @@
-"""Changing a project's agents and shared text, for people who don't edit files.
+"""Changing a project's agents, shared text and workflows, for people who don't edit files.
 
 An edit is some changed fields, and what to start from. It is turned into new
 file contents in memory, and the whole project is checked with those in place.
@@ -11,7 +11,7 @@ import hashlib
 import re
 import threading
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -19,6 +19,7 @@ from agentflow.config.parser import parse_prompt_string
 from agentflow.config.schemas import AgentConfig
 from agentflow.project.checks import ALWAYS_FILLED_IN, ProjectChecker, name_of
 from agentflow.project.config_files import ConfigFiles
+from agentflow.project.describe import workflow_target
 from agentflow.project.models import choose_model, key_problem, package_problem
 from agentflow.project.problems import Problem
 from agentflow.project.runs import HIDDEN
@@ -29,21 +30,29 @@ from agentflow.project.settings_text import (
     CantEdit,
     SettingPath,
     change,
+    change_steps,
     new_file,
     read_settings,
 )
+from agentflow.project.steps import SETTINGS, StepProblem, apply_steps, steps_of
 
 if TYPE_CHECKING:
     from agentflow.project.project import Project
 
-EditKind = Literal["agent", "text"]
+EditKind = Literal["agent", "text", "workflow"]
 LIMITS = ("max_tokens", "max_tool_rounds", "max_total_tokens", "max_seconds")
 LISTS = ("tools", "require_approval", "context_files")
 AGENT_FIELDS = ("name", "description", "provider", "model", *LISTS, *LIMITS, "body")
 TEXT_FIELDS = ("name", "body")
+WORKFLOW_FIELDS = ("name", "description", "steps")
 NEW_TEXT_FOLDER = "shared"
+RUNS_TO_LEARN_FROM = 50
 
 _AGENT_ENDING, _TEXT_ENDING = ".prompt.md", ".context.md"
+_FIELDS: dict[EditKind, tuple[str, ...]] = {
+    "agent": AGENT_FIELDS, "text": TEXT_FIELDS, "workflow": WORKFLOW_FIELDS,
+}
+_PLACES = {"agent": ("agents", _AGENT_ENDING), "workflow": ("workflows", ".workflow.md")}
 _AGENT_NAME = re.compile(r"[^\W_][\w -]{0,59}")
 _TEXT_NAME = re.compile(r"[^\W_][\w-]{0,59}")
 _HOLDS_A_KEY = "This contains an API key, so it can't be shown or edited here."
@@ -68,7 +77,7 @@ class Start:
 
 @dataclass(frozen=True)
 class Edit:
-    """Changes to one agent or shared text. None means going back to the default."""
+    """Changes to one agent, shared text or workflow. None means going back to the default."""
 
     kind: EditKind
     start: Start
@@ -87,7 +96,7 @@ class Use:
 
 @dataclass(frozen=True)
 class Editable:
-    """An agent or shared text, as its file has it, with secrets hidden."""
+    """An agent, shared text or workflow, as its file has it, with secrets hidden."""
 
     kind: EditKind
     name: str
@@ -116,6 +125,16 @@ class ToolChoice:
 
 
 @dataclass(frozen=True)
+class HandlerChoice:
+    """A Python function that a step can use."""
+
+    name: str
+    label: str
+    description: str
+    lists: list[str]  # The names of the lists it has made in past runs
+
+
+@dataclass(frozen=True)
 class TextTarget:
     """A shared text."""
 
@@ -127,13 +146,15 @@ class TextTarget:
 
 @dataclass(frozen=True)
 class Choices:
-    """What an agent can be given."""
+    """What an agent or a step can be given."""
 
     providers: list[ProviderChoice]
     models: dict[str, list[str]]  # Used in this project, by provider
     tools: list[ToolChoice]
     texts: list[TextTarget]
     defaults: dict[str, Any]
+    agents: list[str]
+    handlers: list[HandlerChoice]
 
 
 @dataclass(frozen=True)
@@ -147,7 +168,7 @@ class ShownChange:
 
 @dataclass(frozen=True)
 class Tryable:
-    """An agent that an edit can be tried with."""
+    """An agent or workflow that an edit can be tried with."""
 
     name: str
     variables: list[str]
@@ -242,7 +263,7 @@ class Editor:
         ]
 
     def choices(self) -> Choices:
-        """Return what there is to choose from when editing an agent."""
+        """Return what there is to choose from when editing an agent or a workflow."""
         found, env = self._inspect(), self._project._env
         settings = found.settings
         models: dict[str, set[str]] = {}
@@ -257,6 +278,7 @@ class Editor:
             problem = package_problem(name, settings) or key_problem(name, settings, env)
             why_not = f"{problem.message} {problem.fix}" if problem else None
             providers.append(ProviderChoice(name, why_not))
+        lists = self._lists_made()
         defaults = {name: AgentConfig.model_fields[name].default for name in LIMITS}
         return self._project._hide_in(Choices(
             providers=providers,
@@ -267,7 +289,26 @@ class Editor:
             ],
             texts=self.texts_in(found),
             defaults={**defaults, "provider": settings.provider, "model": settings.model},
+            agents=sorted(name for name in found.agents if not self._holds_a_key(name)),
+            handlers=[
+                HandlerChoice(name, label, about, sorted(lists.get(name, ())))
+                for name, (label, about) in sorted(self._project._handlers().items())
+            ],
         ))
+
+    def _lists_made(self) -> dict[str, set[str]]:
+        """Return the names of the lists that each handler has made in recent runs."""
+        found: dict[str, set[str]] = {}
+        for record in self._project.runs.list(limit=RUNS_TO_LEARN_FROM):
+            for step in record.graph:
+                made = record.steps.get(step["id"])
+                # A repeated step makes a list of results, whatever its function does
+                if step.get("handler") and not step.get("repeats") and isinstance(made, dict):
+                    found.setdefault(step["handler"], set()).update(
+                        name for name in made.get("lists", ())
+                        if HIDDEN not in name and "." not in name and name.strip()
+                    )
+        return found
 
     # ── Changing ─────────────────────────────────────────────────────────────
 
@@ -334,7 +375,7 @@ class Editor:
     def deleted_from(self, root: Path) -> list[Version]:
         return [
             version for version in self._versions.latest()
-            if version.kind in ("agent", "text") and not (root / version.path).exists()
+            if version.kind in _FIELDS and not (root / version.path).exists()
         ]
 
     def _write(self, changes: list[FileChange]) -> None:
@@ -360,10 +401,11 @@ class Editor:
             if version is None or version.kind != kind:
                 raise NotThere(start.version)
             path, text = found.root / version.path, self._versions.text(version)
-        elif kind == "agent":
-            if start.name not in found.agent_files:
+        elif kind != "text":
+            files = _files(found, kind)
+            if start.name not in files:
                 raise NotThere(start.name)
-            path = found.paths[found.agent_files[start.name][0]]
+            path = found.paths[files[start.name][0]]
             text = _read(path)
         else:
             if start.name not in self._text_names(found):
@@ -383,7 +425,7 @@ class Editor:
         if kind == "text":
             return _text_key(found.root, path)
         file = found.show(path)
-        return next((name for name, files in found.agent_files.items() if file in files), None)
+        return next((name for name, files in _files(found, kind).items() if file in files), None)
 
     def _text_names(self, found: ProjectChecker) -> set[str]:
         return {*found.context, *(name for name in found.broken if name.endswith(_TEXT_ENDING))}
@@ -395,7 +437,7 @@ class Editor:
 
         The last is the text of a file whose settings can't be read.
         """
-        names = AGENT_FIELDS if kind == "agent" else TEXT_FIELDS
+        names = _FIELDS[kind]
         why = ""
         try:
             _plain(opened.text)
@@ -421,9 +463,23 @@ class Editor:
             name: why or _HOLDS_A_KEY
             for name in names if why or self._holds_a_key(values.get(name))
         }
+        if kind == "workflow":
+            nodes = others.pop("nodes", None)
+            try:
+                values["steps"] = [asdict(step) for step in steps_of(nodes)]
+            except CantEdit as exc:
+                values["steps"] = []
+                locked.setdefault("steps", str(exc))
+            locked |= {
+                f"steps.{step['id']}.{name}": _HOLDS_A_KEY
+                for step in values["steps"] for name, value in step.items()
+                if name != "others" and self._holds_a_key(value)
+            }
         return values, others, locked, None
 
     def _holds_a_key(self, value: Any) -> bool:
+        if isinstance(value, dict):
+            return self._holds_a_key([*value, *value.values()])
         if isinstance(value, (list, tuple)):
             return any(self._holds_a_key(item) for item in value)
         return isinstance(value, str) and self._project.runs.has_secret(value)
@@ -471,14 +527,20 @@ class Editor:
 
         files = ConfigFiles(before.root, {change.path: change.after for change in planned})
         after = self._inspect(files)
-        blocked = self._blocking(before, after, opened, edit, before.show(path), set(changes))
+        blocked = self._blocking(before, after, opened, edit, before.show(path), changes)
         known = {_same_problem(problem) for problem in before.problems}
         touched = {before.show(change.path) for change in planned} | {before.show(path)}
         users = [name] if edit.kind == "agent" else [
             agent for agent, (_, config, _) in after.agents.items()
-            if name in after.texts_used(config)
+            if edit.kind == "text" and name in after.texts_used(config)
         ]
-        matter = after.problems_for("agent", name) if edit.kind == "agent" else []
+        tries = [
+            Tryable(agent, sorted(after.names_used(*after.agents[agent][1:]) - ALWAYS_FILLED_IN))
+            for agent in sorted(users) if agent in after.agents
+        ]
+        if name in after.workflows and edit.kind == "workflow":
+            tries = [Tryable(name, workflow_target(after, name).variables)]
+        matter = [] if edit.kind == "text" else after.problems_for(edit.kind, name)
         problems = [
             problem for problem in after.problems
             if problem in matter or problem.file in touched or _same_problem(problem) not in known
@@ -487,11 +549,7 @@ class Editor:
             Preview(
                 name=name, files=self._shown(before, planned),
                 problems=self._project._hide(problems), blocked=bool(blocked),
-                tries=[
-                    Tryable(agent, sorted(
-                        after.names_used(*after.agents[agent][1:]) - ALWAYS_FILLED_IN))
-                    for agent in sorted(users) if agent in after.agents
-                ],
+                tries=tries,
             ),
             planned, files,
         )
@@ -504,7 +562,7 @@ class Editor:
         Raises:
             _Refused: if any of them isn't allowed.
         """
-        allowed = AGENT_FIELDS if edit.kind == "agent" else TEXT_FIELDS
+        allowed = _FIELDS[edit.kind]
         values, _, locked, unreadable = self._fields(edit.kind, opened)
         if edit.start.source == "copy":
             values["name"] = ""
@@ -516,6 +574,12 @@ class Editor:
                 wrong = "This can't be changed here."
             elif name in locked:
                 wrong = locked[name]
+            elif name == "steps":
+                steps, wrong_steps = self._steps(found, opened, value, locked)
+                problems += wrong_steps
+                if steps is not None:
+                    changes[name] = steps
+                continue
             else:
                 value = value.strip() if name == "name" and isinstance(value, str) else value
                 wrong = self._wrong(edit.kind, name, value)
@@ -536,19 +600,52 @@ class Editor:
             raise _Refused(*problems)
         return changes
 
-    def _wrong(self, kind: EditKind, name: str, value: Any) -> str | None:
-        """Say why a field can't have a value."""
+    def _steps(
+        self, found: ProjectChecker, opened: _Opened, changes: Any, locked: Mapping[str, str]
+    ) -> tuple[list[tuple[int | None, dict[Any, Any]]] | None, list[Problem]]:
+        """Return a workflow's changed steps, or None if they are the same, and mistakes."""
+        nodes = read_settings(opened.text)[0].get("nodes") if opened.text else None
+        if not isinstance(changes, dict):
+            return None, [_mistake("steps", "This change couldn't be read.", found, opened.path)]
+        changed = changes.get("changed")
+        problems = [
+            _mistake(f"nodes.{step}.{SETTINGS.get(name, name)}", why, found, opened.path)
+            for step, new in (changed if isinstance(changed, dict) else {}).items()
+            for name in (new if isinstance(new, dict) else {})
+            if (why := locked.get(f"steps.{step}.{name}"))
+        ]
+        if problems:
+            return None, problems
+        try:
+            steps = apply_steps(nodes, changes, self._not_allowed)
+        except StepProblem as exc:
+            return None, [
+                _mistake(".".join(["nodes", step, *([setting] if setting else [])])
+                         if step or setting else "steps", message, found, opened.path)
+                for step, setting, message in exc.problems
+            ]
+        same = [place for place, _ in steps] == list(range(len(nodes or [])))
+        return (None if same and [step for _, step in steps] == (nodes or []) else steps), []
+
+    def _not_allowed(self, value: Any) -> str | None:
+        """Say why some text can't be in a file."""
         if self._holds_a_key(value):
             return "This contains one of the project's API keys. Remove it."
         if any(HIDDEN in text for text in (value if isinstance(value, list) else [value])
                if isinstance(text, str)):
             return f"Replace {HIDDEN}, which stands for an API key."
+        return None
+
+    def _wrong(self, kind: EditKind, name: str, value: Any) -> str | None:
+        """Say why a field can't have a value."""
+        if why := self._not_allowed(value):
+            return why
         if name == "name":
-            pattern = _AGENT_NAME if kind == "agent" else _TEXT_NAME
+            pattern = _TEXT_NAME if kind == "text" else _AGENT_NAME
             if not value:
                 return "Give it a name."
             if not isinstance(value, str) or not pattern.fullmatch(value):
-                spaces = "spaces, " if kind == "agent" else ""
+                spaces = "" if kind == "text" else "spaces, "
                 return (
                     f"Use up to 60 letters, numbers, {spaces}'-' and '_', starting with a "
                     "letter or number."
@@ -593,20 +690,23 @@ class Editor:
 
         path = opened.path
         settings = (_settings_of(text) or {}) if _is_as_kept(edit) else read_settings(text)[0]
-        stand_in = path or Path(edit.start.name or "agent")
+        files = _files(found, edit.kind)
+        folder_name, ending = _PLACES[edit.kind]
+        stand_in = path or Path(edit.start.name or edit.kind)
         name = name_of(stand_in, settings)
         if name != opened.name:
-            if _is_taken(name, [other for other in found.agent_files if other != opened.name]):
-                raise _Refused(_mistake("name", "Another agent has this name.", found, path))
+            if _is_taken(name, [other for other in files if other != opened.name]):
+                raise _Refused(
+                    _mistake("name", f"Another {edit.kind} has this name.", found, path))
         if path is None:
-            slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "agent"
+            slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or edit.kind
             names = [slug, *(f"{slug}-{number}" for number in range(2, 1000))]
-            folder = found.root / "agents"
+            folder = found.root / folder_name
             used = {
                 other.name.lower() for other in (folder.iterdir() if folder.is_dir() else ())
             }
             path = folder / next(
-                f"{each}{_AGENT_ENDING}" for each in names if f"{each}{_AGENT_ENDING}" not in used
+                f"{each}{ending}" for each in names if f"{each}{ending}" not in used
             )
         return name, path
 
@@ -614,8 +714,8 @@ class Editor:
         self, found: ProjectChecker, kind: EditKind, old: str, new: str
     ) -> list[FileChange]:
         """Update everything that refers to something by its old name."""
-        if kind == "agent" and len(found.agent_files[old]) > 1:
-            return []  # Another agent still has the old name
+        if kind != "text" and len(_files(found, kind)[old]) > 1:
+            return []  # Another one still has the old name
         uses, in_the_way = self._uses(found, kind, old)
         problems = [
             _mistake("name", f"{file} mentions this name, and has to be edited by hand.", found, None)
@@ -638,7 +738,7 @@ class Editor:
     def _uses(
         self, found: ProjectChecker, kind: EditKind, name: str
     ) -> tuple[list[tuple[Use, Path, list[SettingPath]]], list[str]]:
-        """Find what refers to an agent or text by name.
+        """Find what refers to something by name. Nothing in a project can use a workflow.
 
         Returns:
             What uses it, with the settings that do, and files that mention it, or
@@ -678,7 +778,7 @@ class Editor:
 
         if kind == "agent":
             look("workflow", found.files.matching("workflows", "*.workflow.md"))
-        else:
+        elif kind == "text":
             look("agent", found.files.matching("agents", f"*{_AGENT_ENDING}"))
             look("text", [found.context_path(other) for other in sorted(self._text_names(found))])
         for path in found.unused_files():
@@ -692,12 +792,16 @@ class Editor:
 
     def _blocking(
         self, before: ProjectChecker, after: ProjectChecker, opened: _Opened, edit: Edit,
-        file: str, changed: set[str],
+        file: str, changes: Mapping[str, Any],
     ) -> list[Problem]:
         """Return the errors that stop an edit from being saved."""
+        changed, touched = set(changes), _touched(opened, changes)
         known = {_same_problem(problem) for problem in before.problems}
         # Until a file's first mistake is fixed, others in it may not be found
-        was_sound = edit.kind == "text" or opened.name in before.agents
+        was_sound = {
+            "text": True, "agent": opened.name in before.agents,
+            "workflow": file in before.sound_workflows,
+        }[edit.kind]
         blocking = []
         for problem in after.problems:
             if problem.severity != "error":
@@ -711,6 +815,11 @@ class Editor:
                 stops = False
             elif opened.current is None:
                 stops = True
+            elif setting == "nodes":
+                in_changed = any(
+                    f"{problem.setting}.".startswith(f"nodes.{step}.") for step in touched)
+                of_all = problem.setting == "nodes" and bool(touched)
+                stops = in_changed or (new and (was_sound or of_all))
             else:
                 stops = problem.setting is None or setting in changed or (new and was_sound)
             if stops:
@@ -735,6 +844,22 @@ class Editor:
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
 
+def _files(found: ProjectChecker, kind: EditKind) -> dict[str, list[str]]:
+    """Return the files that define each agent or workflow."""
+    return found.agent_files if kind == "agent" else found.workflow_files
+
+
+def _touched(opened: _Opened, changes: Mapping[str, Any]) -> set[str]:
+    """Return the names of the steps that an edit changed or added."""
+    if "steps" not in changes:
+        return set()
+    nodes = (_settings_of(opened.text) or {}).get("nodes") or []
+    return {
+        str(step.get("id", "")) for place, step in changes["steps"]
+        if place is None or step != nodes[place]
+    }
+
+
 def _is_as_kept(edit: Edit) -> bool:
     """Whether an edit puts an earlier version back exactly."""
     return edit.start.source == "version" and not edit.changes
@@ -752,7 +877,7 @@ def _apply(edit: Edit, opened: _Opened, changes: Mapping[str, Any]) -> str:
     """Return a file's new text."""
     if _is_as_kept(edit):
         return opened.text
-    settings = {name: value for name, value in changes.items() if name != "body"}
+    settings = {name: value for name, value in changes.items() if name not in ("body", "steps")}
     body = changes.get("body")
     if edit.kind == "text":
         return opened.text if body is None else change(opened.text, {}, body)
@@ -760,7 +885,8 @@ def _apply(edit: Edit, opened: _Opened, changes: Mapping[str, Any]) -> str:
         chosen = {
             name: settings[name] for name in AGENT_FIELDS if not _is_unset(settings.get(name))
         }
-        return new_file(chosen, body or "")
+        text = new_file(chosen, body or "")
+        return change_steps(text, changes["steps"]) if "steps" in changes else text
     _plain(opened.text)
     existing = read_settings(opened.text)[0]
     if "requireApproval" in existing and "require_approval" in settings:
@@ -768,7 +894,8 @@ def _apply(edit: Edit, opened: _Opened, changes: Mapping[str, Any]) -> str:
     places: dict[SettingPath, Any] = {
         (name,): REMOVE if value is None else value for name, value in settings.items()
     }
-    return change(opened.text, places, body)
+    text = change(opened.text, places, body)
+    return change_steps(text, changes["steps"]) if "steps" in changes else text
 
 
 def _read(path: Path) -> str:

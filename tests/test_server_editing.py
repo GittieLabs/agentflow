@@ -71,7 +71,7 @@ async def test_mistakes(make):
 
 
 @pytest.mark.parametrize("wrong", [
-    {"kind": "workflow"}, {"kind": ["agent"]}, {"start": None}, {"start": {"source": "x"}},
+    {"kind": "tool"}, {"kind": ["agent"]}, {"start": None}, {"start": {"source": "x"}},
     {"start": {"source": "file", "name": 5}}, {"start": {"source": "file"}}, {"hash": 5},
     {"changes": None}, {"changes": []},
 ])
@@ -146,3 +146,31 @@ async def test_signing_in_and_this_page_are_needed(make, path):
         assert other.status_code == 403
         page.client.cookies.clear()
         assert (await page.post(f"/api/edit/{path}")).status_code == 401
+
+
+async def test_changing_a_workflow(make, tmp_path):
+    async with Page(make()) as page:
+        found = await opened(page, "workflow", source="file", name="report")
+        assert [step["id"] for step in found["values"]["steps"]] == ["draft", "check"]
+        change = {"kind": "workflow", "start": {"source": "file", "name": "report"},
+                  "hash": found["hash"], "changes": {"steps": {"changed": {"check": {"parallel": True}}}}}
+        preview = (await page.post("/api/edit/preview", **change)).json()
+        assert not preview["blocked"] and preview["tries"][0]["name"] == "report"
+        assert (await page.post("/api/edit/save", **change)).json() == {"name": "report"}
+        [version] = (await page.post("/api/edit/versions", kind="workflow", name="report")).json()["versions"]
+        now = await opened(page, "workflow", source="file", name="report")
+        gone = await page.post("/api/edit/delete", kind="workflow", name="report", hash=now["hash"])
+        assert gone.status_code == 204
+        old = await opened(page, "workflow", source="version", version=version["id"])
+        assert old["values"]["steps"][1]["parallel"] is False
+
+
+@pytest.mark.parametrize("value", [None, 5, "x", [], [[1]], {"a": 1}, {"added": [{"id": {}}]},
+                                   {"changed": {"check": {"inputs": [{"name": [], "value": 1}]}}}])
+async def test_steps_of_any_type_are_answered(make, value):
+    async with Page(make()) as page:
+        found = await opened(page, "workflow", source="file", name="report")
+        answer = await page.post(
+            "/api/edit/preview", kind="workflow", start={"source": "file", "name": "report"},
+            hash=found["hash"], changes={"steps": value})
+        assert answer.status_code == 200

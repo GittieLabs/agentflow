@@ -107,7 +107,7 @@ function TryForm({ editing, tries, onStarted }: { editing: Editing; tries: Previ
     const variables = Object.fromEntries(target.variables.map((key) => [key, values[key] ?? ""]));
     try {
       const { id } = await call<{ id: string }>(
-        "/api/runs", { kind: "agent", target: target.name, message, variables, edit: editing.edit });
+        "/api/runs", { kind: editing.kind === "workflow" ? "workflow" : "agent", target: target.name, message, variables, edit: editing.edit });
       onStarted(id);
     } catch (error) {
       setProblem(asApiError(error));

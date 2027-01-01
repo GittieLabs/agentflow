@@ -59,7 +59,7 @@ run=$(ask "$home/api/runs" -d '{"kind": "workflow", "target": "article", "messag
 ask --max-time 20 "$home/api/runs/$run/stream" | grep -q "An article from Docker" || fail "the run gave no answer"
 [ -O ".agentflow/runs/$run/run.json" ] || fail "the run's files aren't here, or belong to someone else"
 
-# Agents and shared text can be changed from the page, and nothing else can be
+# Agents, shared text and workflows can be changed from the page, and nothing else can be
 look() { "$python" -c "import json, sys; d = json.load(sys.stdin); print($1)"; }
 [ "$(ask "$home/api/project" | look 'd["editing"]')" = None ] || fail "editing should be on"
 save() { # Renames an agent or shared text
@@ -76,6 +76,11 @@ ask "$home/api/edit/save" -d '{"kind": "text", "start": {"source": "new"}, "hash
   "changes": {"name": "first", "body": "Hi"}}' >/dev/null || fail "new shared text couldn't be saved"
 save text shared/first.context.md second || fail "the shared text couldn't be renamed"
 [ -O context/shared/second.context.md ] && [ ! -e context/shared/first.context.md ] || fail "the shared text wasn't moved"
+
+ask "$home/api/edit/save" -d '{"kind": "workflow", "start": {"source": "new"}, "hash": null, "changes": {"name": "made",
+  "steps": {"added": [{"after": null, "id": "only", "agent": "renamed"}]}}}' >/dev/null || fail "a new workflow couldn't be saved"
+[ -O context/workflows/made.workflow.md ] || fail "the new workflow isn't here, or belongs to someone else"
+ask "$home/api/project" | grep -q '"made"' || fail "the new workflow isn't listed"
 
 # Each check says what it found, so that a command that didn't run can't look like success
 inside() { docker compose exec -T agentflow sh -c "$1"; }

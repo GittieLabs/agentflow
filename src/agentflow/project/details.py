@@ -186,7 +186,7 @@ def workflow_details(
             label=info.label if info else node.agent or node.handler or "",
             description=info.description if info else "",
             inputs=_inputs(node, is_first=node.id not in later),
-            repeats=_source("", node.foreach) if node.foreach else None,
+            repeats=source_of("", node.foreach) if node.foreach else None,
             next=node.next_nodes(), mode=node.mode, stops_run=node.on_error == "abort",
         ))
     return WorkflowDetails(name, workflow.description, found.workflow_files[name][0], steps)
@@ -195,13 +195,14 @@ def workflow_details(
 def _inputs(node: WorkflowNode, is_first: bool) -> list[Source]:
     """Return what makes up a step's message, as NodeRunner.resolve_message would."""
     if "message" in node.inputs:
-        return [_source("message", node.inputs["message"])]  # Any others aren't used
+        return [source_of("message", node.inputs["message"])]  # Any others aren't used
     if node.inputs:
-        return [_source(name, value) for name, value in node.inputs.items()]
+        return [source_of(name, value) for name, value in node.inputs.items()]
     return [Source("message", "", "__initial__")] if is_first else []
 
 
-def _source(name: str, value: str) -> Source:
+def source_of(name: str, value: str) -> Source:
+    """Return where something written in a file comes from."""
     if is_plain_text(value):
         return Source(name, value)
     step, kind, *rest = value.split(".")

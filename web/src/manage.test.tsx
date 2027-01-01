@@ -96,3 +96,40 @@ test("earlier versions open as an unsaved edit", async () => {
   location.hash = link.getAttribute("href")!;
   expect(await screen.findByRole("heading", { name: "Restore style" })).toBeTruthy();
 });
+
+const REPORT = {
+  name: "report", description: "", variables: [], problems: [],
+  graph: [{ id: "draft", agent: "writer", handler: null, repeats: false, next: [] }],
+};
+
+test("workflows can be made, changed and restored like agents", async () => {
+  open("#/workflow/report", { "GET /api/config/workflow/report": { status: 500, body: { message: "no" } } }, {
+    workflows: [REPORT], deleted: [{ ...VERSION, kind: "workflow", name: "old" }] });
+  const sidebar = within(await screen.findByRole("navigation"));
+  const address = (name: string) => screen.getByRole("link", { name }).getAttribute("href");
+  expect(sidebar.getByRole("link", { name: "New workflow" }).getAttribute("href")).toBe("#/new/workflow");
+  expect(address("Restore old")).toBe("#/restore/workflow/a%2F1.md");
+  expect(address("Edit")).toBe("#/edit/workflow/report");
+  expect(address("Copy")).toBe("#/copy/workflow/report");
+  expect(screen.getByRole("button", { name: "Earlier versions" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Delete" })).toBeTruthy();
+});
+
+test("an agent says which workflows use it", async () => {
+  open("#/agent/writer", { "GET /api/config/agent/writer": { status: 500, body: { message: "no" } } }, { workflows: [REPORT] });
+  const users = await screen.findByRole("list", { name: "Used by" });
+  expect(within(users).getByRole("link", { name: "report" }).getAttribute("href")).toBe("#/workflow/report");
+});
+
+test("with editing off, workflows say why", async () => {
+  open("#/workflow/report", { "GET /api/config/workflow/report": { status: 500, body: { message: "no" } } }, {
+    workflows: [REPORT], editing: "read-only" });
+  expect(await screen.findByText("Editing is turned off on this server.")).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "New workflow" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Edit" })).toBeNull();
+});
+
+test("an empty project suggests an agent first, then a workflow", async () => {
+  open("", {}, { agents: [], texts: [] });
+  expect((await screen.findByText(/Make an agent with “New agent”/)).textContent).toMatch(/then.*“New workflow”/);
+});

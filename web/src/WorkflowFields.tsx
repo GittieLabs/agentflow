@@ -1,0 +1,131 @@
+/** The form for a workflow: its diagram, its steps, and the one being edited. */
+import { useEffect, useRef, useState } from "react";
+import type { Choices, Problem, StepChanges, StepValues } from "./api";
+import { OtherSettings } from "./AgentFields";
+import type { Editing } from "./edit";
+import { mistakesIn, ownProblems, Notes, TextField } from "./Field";
+import { Graph, type Shown } from "./Graph";
+import { StepForm } from "./StepForm";
+import { addStep, applyChanges, changesFrom, gone, lostSources, removeStep, type EditedStep } from "./steps";
+
+/** The problems of one step, by its name. Names can contain full stops, so the longest that fits is meant. */
+function byStep(problems: Problem[], steps: EditedStep[]): Map<string, Problem[]> {
+  const found = new Map<string, Problem[]>(steps.map(({ id }) => [id, []]));
+  for (const problem of problems) {
+    const fits = steps.map(({ id }) => id)
+      .filter((id) => `${problem.setting}.`.startsWith(`nodes.${id}.`)).sort((a, b) => b.length - a.length);
+    if (fits[0] !== undefined) found.get(fits[0])!.push(problem);
+  }
+  return found;
+}
+
+export function WorkflowFields({ editing, choices }: { editing: Editing; choices: Choices }) {
+  const base = (editing.opened!.values.steps ?? []) as StepValues[];
+  const changes = (editing.edit.changes.steps ?? null) as StepChanges | null;
+  const steps = applyChanges(base, changes);
+  const [selected, setSelected] = useState(steps[0]?.id);
+  const [focus, setFocus] = useState<"heading" | "name" | "list" | null>(null);
+  const list = useRef<HTMLOListElement>(null);
+  const shownIndex = Math.max(0, steps.findIndex(({ id }) => id === selected));
+  const step = steps[shownIndex];
+
+  useEffect(() => {
+    if (focus === "list") list.current?.querySelector<HTMLElement>("[aria-pressed=true]")?.focus();
+    if (focus === "heading") document.getElementById("step-heading")?.focus();
+    if (focus === "name") document.getElementById("step-id")?.focus();
+    setFocus(null);
+  }, [focus]);
+
+  const problems = byStep(mistakesIn(editing, "nodes"), steps);
+  const inSteps = new Set([...problems.values()].flat());
+  const overall = ownProblems(editing).filter(({ setting }) => setting === "steps" || setting?.startsWith("nodes"))
+    .filter((problem) => !inSteps.has(problem));
+  const mark = (id: string) => (
+    lostSources(steps, id).length ? "Needs a new source"
+      : problems.get(id)!.some(({ severity }) => severity === "error") ? "Has a mistake" : ""
+  );
+  const shown: Record<string, Shown> = Object.fromEntries(
+    steps.filter(({ id }) => mark(id)).map(({ id }) => [id, { state: "failed", words: mark(id) }]));
+
+  const change = (next: EditedStep[]) => editing.set({ steps: changesFrom(base, next) });
+  const add = (previous: string | null, how?: "branch") => {
+    const { steps: next, added } = addStep(steps, previous, how);
+    change(next);
+    setSelected(added);
+    setFocus("name");
+  };
+  const missing = gone(base, changes);
+  const locked = editing.opened!.locked.steps;
+  const notes = String(editing.values.body ?? "").trim();
+  return (
+    <>
+      <TextField editing={editing} field="name" label="Name" />
+      <TextField editing={editing} field="description" label="Description" hint="Shown where people choose what to run." />
+      <section aria-labelledby="steps" className="workflow">
+        <h3 id="steps">Steps</h3>
+        {missing.length > 0 && (
+          <div className="notice bad" role="alert">
+            <p>Someone else removed {missing.join(" and ")}, so your changes to it can't be kept.</p>
+            <button type="button" onClick={() => change(steps)}>Continue without them</button>
+          </div>
+        )}
+        <Notes id="notes-steps" locked={locked} problems={missing.length || locked ? [] : overall} />
+        {!locked && (
+          <>
+            {steps.length > 0 && (
+              <Graph
+                steps={steps.map(({ repeats, ...each }) => ({ ...each, repeats: repeats !== null }))}
+                shown={shown} selected={step?.id} onSelect={setSelected}
+              />
+            )}
+            <div className="steps">
+              <div className="step-list">
+                <button type="button" className="plain" onClick={() => add(null)}>
+                  {steps.length ? "Add a step before these" : "Add the first step"}
+                </button>
+                <ol ref={list} aria-label="Steps">
+                  {steps.map(({ id, agent, handler }) => (
+                    <li key={id}>
+                      <button
+                        type="button" aria-pressed={id === step?.id}
+                        onClick={() => { setSelected(id); setFocus("heading"); }}
+                      >
+                        {id} <span className="state">{mark(id)
+                          ? <span className="state failed">{mark(id)}</span>
+                          : agent ?? choices.handlers.find(({ name }) => name === handler)?.label ?? handler}</span>
+                      </button>
+                      <button type="button" className="plain" aria-label={`Add a step after ${id}`} onClick={() => add(id)}>
+                        Add after
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+              {step && (
+                <StepForm
+                  key={`${step.was ?? "new"} ${step.was === null ? shownIndex : ""}`} // Not its name, which can be typed here
+                  step={step} steps={steps} choices={choices} problems={problems.get(step.id)!}
+                  locked={editing.opened!.locked}
+                  onChange={change} onRenamed={setSelected} onAddAfter={(how) => add(step.id, how)}
+                  onDelete={() => {
+                    change(removeStep(steps, step.id));
+                    setSelected((steps[shownIndex - 1] ?? steps[shownIndex + 1])?.id);
+                    setFocus("list");
+                  }}
+                />
+              )}
+            </div>
+          </>
+        )}
+      </section>
+      <OtherSettings values={editing.opened!.others} />
+      {notes && (
+        <details>
+          <summary>Notes in the file</summary>
+          <p className="quiet">Runs don't use these. To change them, edit the file.</p>
+          <pre>{notes}</pre>
+        </details>
+      )}
+    </>
+  );
+}

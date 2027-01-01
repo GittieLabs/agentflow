@@ -1,11 +1,12 @@
 # Using a Project in Your Browser
 
 `agentflow serve` opens a [project](projects.md) in your browser. You can start workflows and agents, watch
-each step, approve tools, stop a run, and read past ones. You can also create and change agents.
+each step, approve tools, stop a run, and read past ones. You can also create and change agents and
+workflows.
 
 ![A run waiting for a person to approve an email](../images/browser-approval.png)
 
-Workflows can't be edited here yet. Change their files, and the page updates by itself.
+If you change the files yourself, the page updates by itself.
 
 ## Starting it
 
@@ -73,6 +74,52 @@ instructions, model, tools, shared text and limits. Mistakes appear beside their
 **Shared text** works the same way. Its page lists the agents that use it. To try a change to it, choose one
 of those agents.
 
+## Editing workflows
+
+A workflow is a list of steps. Each runs an agent or a Python function, and can pass its output on. Choose a
+workflow and press **Edit**, or choose **New workflow**. Make the agents first, as steps choose from them.
+
+Select a step in the diagram or in the list to change it. Drag the background to see the rest of a large
+diagram, and drag its bottom right corner to make it taller. **Add after** puts a new step between that one and
+what follows it. To start a branch instead, use **Add another step to follow this** in the step's form.
+
+- **What it does** is the agent or Python function that the step runs. Python functions come from the
+  project's `tools/` folder.
+- **Then** chooses the steps that come next. With several, the workflow branches. A step that several others
+  lead to waits for all of them.
+- **If it fails**, a step can stop the run, or carry on. If it carries on, later steps receive the error message
+  as though it were its output. New steps stop the run.
+- **Run at the same time as other steps** saves time when several steps are ready at the same moment.
+
+Renaming a step also changes the steps that use it. Python functions can look up steps by name, so the page warns
+you if one runs later. Deleting a step connects the steps on both sides. A step that used its output then says
+**Needs a new source**, and the workflow can't be saved until you choose one.
+
+**Try it**, **Review and save**, copying and deleting work as they do for agents.
+
+### What a step receives
+
+| Choice | What the step is given |
+|---|---|
+| The run's message | What the person typed to start the run. Only for first steps |
+| The output of a step | That step's whole answer. Only steps that have always finished by then are listed |
+| A named result of a step | A value that a Python function stored under a name. Its developer can tell you the name |
+| Fixed text | The same text each time |
+| The current item | In a repeated step, the item of the list that it is working on |
+| The results so far | In a repeated step, the answers for the items before this one |
+| Nothing | Nothing. A Python function can still look at earlier steps, but an agent gets an empty message |
+
+**Add another source** gives a step several parts. Each has a name, which the agent sees with it, so choose names
+that say what the part is.
+
+### Repeating a step
+
+**Repeat for each item in a list** runs a step once for each item. Choose the step that makes the list, and the
+list's name. The page suggests names from past runs. A Python function can make a list. A repeated step makes one
+too, called `results`, so another step can repeat for each of its answers.
+
+## Saving changes
+
 Saving changes only the settings that you changed. Comments, and settings that the form doesn't show, stay as
 they are. The exception is a list written over several lines inside `[ ]`: changing it removes the comments
 inside it. Commit the files to Git as usual.
@@ -89,7 +136,9 @@ Changes made outside the page aren't kept there.
 
 ### What has to be edited by hand
 
-- Workflows, `agentflow.yaml`, and Python files.
+- `agentflow.yaml` and Python files.
+- The notes below a workflow's settings. The page shows them, but can't change them.
+- A workflow in which two steps have the same name.
 - Settings that the form lists under **Other settings**.
 - Text that contains one of your API keys. The page hides the key, so it can't show the text for editing.
 - Files that use YAML features that can't be changed safely, such as anchors. The page says so.

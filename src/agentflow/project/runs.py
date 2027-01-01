@@ -46,7 +46,8 @@ def valid_unicode(text: str) -> str:
 class RunRecord:
     """What is known about a run.
 
-    Each of ``steps`` has a status, input, output, messages, iterations and tokens.
+    Each of ``steps`` has a status, input, output, messages, iterations, tokens and
+    ``lists``, the names of its results that are lists.
     ``graph`` is the workflow as it was when the run started, with an id, agent,
     handler, repeats and next for each step.
     """

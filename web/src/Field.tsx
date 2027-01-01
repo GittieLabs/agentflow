@@ -2,13 +2,17 @@ import type { ReactNode } from "react";
 import type { Problem } from "./api";
 import type { Editing } from "./edit";
 
-/** The mistakes in one field. */
-export function mistakesIn({ opened, preview }: Editing, field: string): Problem[] {
+/** What is wrong with the thing being edited, but not with others. */
+export function ownProblems({ opened, preview }: Editing): Problem[] {
   const file = preview?.files[0]?.file ?? opened?.file;
-  return (preview?.problems ?? opened?.problems ?? []).filter((problem) => {
+  return (preview?.problems ?? opened?.problems ?? []).filter((problem) => problem.file === null || problem.file === file);
+}
+
+/** The mistakes in one field. */
+export function mistakesIn(editing: Editing, field: string): Problem[] {
+  return ownProblems(editing).filter((problem) => {
     const setting = problem.setting?.split(".")[0];
-    return (problem.file === null || problem.file === file)
-      && (setting === "requireApproval" ? "require_approval" : setting) === field;
+    return (setting === "requireApproval" ? "require_approval" : setting) === field;
   });
 }
 
@@ -33,19 +37,33 @@ export function controlFor(editing: Editing, field: string) {
 
 /** A control, with anything there is to say about it below. */
 export function Field({ editing, field, hint, children }: Props) {
-  const locked = editing.opened?.locked[field];
   return (
     <div className="field">
       {children}
-      <div id={notesId(field)} className="notes">
-        {hint && <p className="quiet">{hint}</p>}
-        {locked && <p className="quiet">{locked}</p>}
-        {mistakesIn(editing, field).map((problem, index) => (
-          <p key={index} className={problem.severity === "error" ? "mistake" : "quiet"}>
-            <span>{problem.message}</span> {problem.fix}
-          </p>
-        ))}
-      </div>
+      <Notes id={notesId(field)} hint={hint} locked={editing.opened?.locked[field]} problems={mistakesIn(editing, field)} />
+    </div>
+  );
+}
+
+interface NotesProps {
+  id: string;
+  hint?: ReactNode;
+  /** Why it can't be changed. */
+  locked?: string;
+  problems: Pick<Problem, "severity" | "message" | "fix">[];
+}
+
+/** What there is to say about a control. */
+export function Notes({ id, hint, locked, problems }: NotesProps) {
+  return (
+    <div id={id} className="notes">
+      {hint && <p className="quiet">{hint}</p>}
+      {locked && <p className="quiet">{locked}</p>}
+      {problems.map((problem, index) => (
+        <p key={index} className={problem.severity === "error" ? "mistake" : "quiet"}>
+          <span>{problem.message}</span> {problem.fix}
+        </p>
+      ))}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Choices } from "./api";
+import type { Choices, Values } from "./api";
 import type { Editing } from "./edit";
 import { Field, fieldId, controlFor, TextField } from "./Field";
 import { Markdown } from "./Markdown";
@@ -9,7 +9,6 @@ const asList = (value: unknown) => (Array.isArray(value) ? value.map(String) : [
 const without = (list: string[], name: string) => list.filter((each) => each !== name);
 
 export function AgentFields({ editing, choices }: { editing: Editing; choices: Choices }) {
-  const others = Object.entries(editing.opened!.others);
   return (
     <>
       <TextField editing={editing} field="name" label="Name" />
@@ -27,16 +26,23 @@ export function AgentFields({ editing, choices }: { editing: Editing; choices: C
           <Limit editing={editing} choices={choices} field="max_seconds" label="Time, in seconds" />
         </div>
       </fieldset>
-      {others.length > 0 && (
-        <section aria-labelledby="others">
-          <h3 id="others">Other settings</h3>
-          <p className="quiet">These are kept as they are. To change them, edit the file.</p>
-          <dl>
-            {others.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{asText(value)}</dd></div>)}
-          </dl>
-        </section>
-      )}
+      <OtherSettings values={editing.opened!.others} />
     </>
+  );
+}
+
+/** Settings that have no field. */
+export function OtherSettings({ values }: { values: Values }) {
+  const others = Object.entries(values);
+  if (!others.length) return null;
+  return (
+    <section aria-label="Other settings">
+      <h3>Other settings</h3>
+      <p className="quiet">These are kept as they are. To change them, edit the file.</p>
+      <dl>
+        {others.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{asText(value)}</dd></div>)}
+      </dl>
+    </section>
   );
 }
 

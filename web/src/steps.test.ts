@@ -1,0 +1,263 @@
+import { describe, expect, it } from "vitest";
+import type { StepValues } from "./api";
+import {
+  addStep, applyChanges, canFollow, changesFrom, earlier, FIRST_STEP, gone, handlersAfter, isFirst, lostSources,
+  output, rebase, removeStep, renameStep, setNext, updateStep, type EditedStep,
+} from "./steps";
+
+const RUN = { name: "message", value: "", step: "__initial__", artifact: null };
+const step = (id: string, next: string[] = [], from: string | null = null, more: Partial<StepValues> = {}): StepValues => ({
+  id, agent: "writer", handler: null, inputs: from ? [output(from)] : [RUN], repeats: null, next, parallel: false,
+  stops_run: false, others: {}, ...more,
+});
+/** draft leads to facts and style, which both lead to join. */
+const BRANCH = [
+  step("draft", ["facts", "style"]), step("facts", ["join"], "draft"), step("style", ["join"], "draft"),
+  step("join", [], null, { handler: "split", agent: null, inputs: [output("facts", "facts"), output("style", "style")] }),
+];
+const LINE = [step("draft", ["check"]), step("check", [], "draft")];
+const open = (base: StepValues[]) => applyChanges(base, null);
+const ids = (steps: EditedStep[]) => steps.map(({ id }) => id);
+const find = (steps: EditedStep[], id: string) => steps.find((each) => each.id === id)!;
+
+/** What is sent must lead back to what is shown. */
+function there(base: StepValues[], edited: EditedStep[]) {
+  const sent = JSON.parse(JSON.stringify(changesFrom(base, edited)));
+  expect(applyChanges(base, sent)).toEqual(edited);
+  return sent;
+}
+
+describe("what is sent", () => {
+  it("is nothing when nothing changed, or was changed back", () => {
+    expect(changesFrom(BRANCH, open(BRANCH))).toBeNull();
+    const there = updateStep(open(LINE), "check", { parallel: true });
+    expect(changesFrom(LINE, updateStep(there, "check", { parallel: false }))).toBeNull();
+    expect(changesFrom(LINE, renameStep(renameStep(open(LINE), "draft", "x"), "x", "draft"))).toBeNull();
+    expect(changesFrom(LINE, setNext(setNext(open(LINE), "draft", []), "draft", ["check"]))).toBeNull();
+  });
+
+  it("has only the fields that changed", () => {
+    expect(there(LINE, updateStep(open(LINE), "check", { parallel: true }))).toEqual({ changed: { check: { parallel: true } } });
+    expect(there(LINE, renameStep(open(LINE), "draft", "write"))).toEqual({
+      changed: { draft: { id: "write" }, check: { inputs: [{ ...output("write") }] } },
+    });
+  });
+
+  it("leads back to the same steps after many changes", () => {
+    let steps = open(BRANCH);
+    for (const change of [
+      (now: EditedStep[]) => addStep(now, "draft").steps,
+      (now: EditedStep[]) => addStep(now, "draft", "branch").steps,
+      (now: EditedStep[]) => renameStep(now, "step-1", "facts-2"),
+      (now: EditedStep[]) => removeStep(now, "style"),
+      (now: EditedStep[]) => addStep(now, null).steps,
+      (now: EditedStep[]) => renameStep(now, "draft", "style"),
+      (now: EditedStep[]) => addStep(now, "join").steps,
+      (now: EditedStep[]) => removeStep(now, "facts-2"),
+      (now: EditedStep[]) => setNext(now, "style", ["join"]),
+    ]) {
+      steps = change(steps);
+      there(BRANCH, steps);
+    }
+    expect(new Set(ids(steps)).size).toBe(steps.length);
+  });
+
+  it("can be put onto a newer file", () => {
+    const sent = changesFrom(LINE, addStep(updateStep(open(LINE), "check", { parallel: true }), "check").steps);
+    const newer = [step("draft", ["theirs"], null, { agent: "better" }), step("theirs", ["check"], "draft"), step("check", [], "theirs")];
+    const both = applyChanges(newer, sent);
+    expect(ids(both)).toEqual(["draft", "theirs", "check", "step-1"]);
+    expect(find(both, "draft").agent).toBe("better");
+    expect(find(both, "check").parallel).toBe(true);
+    expect(gone(newer, sent)).toEqual([]);
+    expect(gone([newer[0]!], sent)).toEqual(["check"]);
+  });
+});
+
+describe("moving changes to a file that someone else changed", () => {
+  /** Make the same kind of moves as the page, then move them to the newer file. */
+  const move = (edited: EditedStep[], newer: StepValues[], base = LINE) => {
+    const { changes, notes } = rebase(base, changesFrom(base, edited), newer);
+    return { steps: applyChanges(newer, changes), notes, changes };
+  };
+  const nexts = (steps: EditedStep[]) => Object.fromEntries(steps.map(({ id, next }) => [id, next]));
+
+  it("gives my step another name if theirs has it, and leaves theirs alone", () => {
+    const theirs = step("step-1", [], "check", { agent: "theirs" });
+    const newer = [LINE[0]!, step("check", ["step-1"], "draft"), theirs];
+    let mine = addStep(open(LINE), "check");
+    mine = addStep(mine.steps, mine.added); // Uses the output of the first
+    const { steps, notes } = move(mine.steps, newer);
+    expect(ids(steps)).toEqual(["draft", "check", "step-3", "step-2", "step-1"]);
+    expect(find(steps, "step-1")).toMatchObject(theirs);
+    expect(find(steps, "step-2").inputs).toEqual([output("step-3")]);
+    expect(find(steps, "check").next.sort()).toEqual(["step-1", "step-3"]);
+    expect(notes).toEqual(["Someone else added a step called step-1, so yours is now called step-3."]);
+    expect(nexts(removeStep(steps, "step-3"))["check"]).toContain("step-1");
+  });
+
+  it("does the same for a step that I renamed", () => {
+    const newer = [step("draft", ["check", "final"]), LINE[1]!, step("final", [], "draft")];
+    const { steps } = move(renameStep(open(LINE), "check", "final"), newer);
+    expect(steps.map(({ was, id }) => [was, id])).toEqual([["draft", "draft"], ["check", "final-2"], ["final", "final"]]);
+    expect(find(steps, "draft").next).toEqual(["final-2", "final"]);
+  });
+
+  it("keeps a step that they connected where I inserted one", () => {
+    const newer = [step("draft", ["check", "legal"]), LINE[1]!, step("legal", [], "draft")];
+    const { steps } = move(addStep(open(LINE), "draft").steps, newer);
+    expect(nexts(steps)).toEqual({ draft: ["step-1", "legal"], "step-1": ["check"], check: [], legal: [] });
+  });
+
+  it("keeps steps that they put after, or before, one that I deleted", () => {
+    const after = [LINE[0]!, step("check", ["audit"], "draft"), step("audit", [], null, { inputs: [] })];
+    expect(nexts(move(removeStep(open(LINE), "check"), after).steps)).toEqual({ draft: ["audit"], audit: [] });
+    const before = [step("draft", ["theirs"]), step("theirs", ["check"], "draft"), step("check", [], "theirs")];
+    expect(nexts(move(removeStep(open(LINE), "check"), before).steps)).toEqual({ draft: ["theirs"], theirs: [] });
+  });
+
+  it("follows my new names in what they added", () => {
+    const newer = [step("draft", ["check", "legal"]), LINE[1]!, step("legal", [], "draft")];
+    const { steps } = move(renameStep(open(LINE), "draft", "outline"), newer);
+    expect(find(steps, "legal").inputs).toEqual([output("outline")]);
+    expect(steps.flatMap(({ id }) => lostSources(steps, id))).toEqual([]);
+  });
+
+  it("keeps their change to what I only changed by renaming another step", () => {
+    const theirs = [output("draft", "text"), { name: "rules", value: "Be kind", step: null, artifact: null }];
+    const { steps, notes } = move(renameStep(open(LINE), "draft", "x"), [LINE[0]!, step("check", [], null, { inputs: theirs })]);
+    expect(find(steps, "check").inputs.map(({ value }) => value)).toEqual(["x.text", "Be kind"]);
+    expect(notes).toEqual([]);
+  });
+
+  it("says so when both changed the same thing, or I deleted what they changed", () => {
+    const newer = [LINE[0]!, step("check", [], "draft", { agent: null, handler: "split" })];
+    const { steps, notes } = move(updateStep(open(LINE), "check", { agent: "mine" }), newer);
+    expect(find(steps, "check")).toMatchObject({ agent: "mine", handler: null });
+    expect(notes).toEqual(["You both changed what check does. Your change is used."]);
+    expect(move(removeStep(open(LINE), "check"), newer).notes).toEqual(["You deleted check, which someone else has changed."]);
+  });
+
+  it("still says what they removed, and doesn't lead to it", () => {
+    const mine = addStep(updateStep(open(LINE), "check", { parallel: true }), "draft").steps;
+    const { steps, changes } = move(mine, [step("draft")]);
+    expect(gone([step("draft")], changes)).toEqual(["check"]);
+    expect(nexts(steps)).toEqual({ draft: ["step-1"], "step-1": [] });
+  });
+
+  it("changes nothing if the file is the same", () => {
+    const sent = changesFrom(BRANCH, renameStep(addStep(removeStep(open(BRANCH), "facts"), "draft").steps, "join", "end"));
+    expect(rebase(BRANCH, sent, BRANCH)).toEqual({ changes: sent, notes: [] });
+    expect(rebase(BRANCH, null, LINE)).toEqual({ changes: null, notes: [] });
+  });
+});
+
+describe("adding", () => {
+  it("connects a step to the one before, and uses its output", () => {
+    const { steps, added } = addStep(open(LINE), "check");
+    expect(added).toBe("step-1");
+    expect(find(steps, "check").next).toEqual(["step-1"]);
+    expect(find(steps, "step-1")).toMatchObject({ inputs: [output("check")], next: [], stops_run: true, was: null });
+    expect(addStep(steps, "check").added).toBe("step-2");
+  });
+
+  it("goes between two steps, and the later one keeps its source", () => {
+    const { steps } = addStep(open(LINE), "draft");
+    expect(ids(steps)).toEqual(["draft", "step-1", "check"]);
+    expect(steps.map(({ next }) => next)).toEqual([["step-1"], ["check"], []]);
+    expect(find(steps, "check").inputs).toEqual([output("draft")]);
+    expect(lostSources(steps, "check")).toEqual([]);
+  });
+
+  it("can start a branch", () => {
+    const { steps } = addStep(open(LINE), "draft", "branch");
+    expect(find(steps, "draft").next).toEqual(["check", "step-1"]);
+    expect(find(steps, "step-1").next).toEqual([]);
+  });
+
+  it("before the first step, takes the run's message from it", () => {
+    const { steps } = addStep(open(LINE), null);
+    expect(ids(steps)).toEqual(["step-1", "draft", "check"]);
+    expect(steps[0]).toMatchObject({ inputs: [RUN], next: ["draft"] });
+    expect(lostSources(steps, "draft")).toEqual(["message"]);
+    // Sent as it is, so that the server refuses it too
+    expect(there(LINE, steps).changed.draft.inputs[0].value).toBe("__initial__.text");
+    expect(changesFrom(LINE, removeStep(steps, "step-1"))).toBeNull();
+  });
+
+  it("a new workflow starts with one step", () => {
+    expect(applyChanges([], FIRST_STEP)).toMatchObject([{ id: "step-1", inputs: [RUN], next: [], stops_run: true }]);
+  });
+});
+
+describe("removing", () => {
+  it("connects the steps on both sides, without repeats", () => {
+    const steps = removeStep(open(BRANCH), "facts");
+    expect(find(steps, "draft").next).toEqual(["join", "style"]);
+    expect(removeStep(steps, "style").map(({ next }) => next)).toEqual([["join"], []]);
+    expect(lostSources(steps, "join")).toEqual(["facts"]);
+  });
+
+  it("gives a step that is now first the run's message, if it had nothing", () => {
+    const base = [step("a", ["b"]), step("b", [], null, { inputs: [] })];
+    expect(removeStep(open(base), "a")[0]!.inputs).toEqual([RUN]);
+    expect(lostSources(removeStep(open(LINE), "draft"), "check")).toEqual(["message"]);
+  });
+});
+
+it("renaming changes everything that refers to a step, and keeps the names of parts", () => {
+  const base = [step("draft", ["check"]), step("check", [], null, {
+    repeats: { name: "", value: "draft.artifacts.items", step: "draft", artifact: "items" },
+    inputs: [output("draft", "draft"), { name: "odd", value: "draft.artifacts.a.b", step: "draft", artifact: "a" }, {
+      name: "say", value: "draft. Then", step: null, artifact: null }],
+  })];
+  const [draft, check] = renameStep(open(base), "draft", "write");
+  expect(draft).toMatchObject({ id: "write", was: "draft", next: ["check"] });
+  expect(check!.repeats!.value).toBe("write.artifacts.items");
+  expect(check!.inputs.map(({ name, value, step }) => [name, value, step])).toEqual([
+    ["draft", "write.text", "write"], ["odd", "write.artifacts.a.b", "write"], ["say", "draft. Then", null]]);
+  expect(renameStep(open(base), "check", "x")[0]!.next).toEqual(["x"]);
+});
+
+describe("the order of steps", () => {
+  it("is known on a branch that joins again", () => {
+    const steps = open(BRANCH);
+    expect(earlier(steps, "join").sort()).toEqual(["draft", "facts", "style"]);
+    expect(earlier(steps, "facts")).toEqual(["draft"]);
+    expect(canFollow(steps, "facts")).toEqual(["style", "join"]);
+    expect(canFollow(steps, "draft")).toEqual(["facts", "style", "join"]);
+    expect(canFollow(steps, "join")).toEqual([]);
+    expect([isFirst(steps, "draft"), isFirst(steps, "join")]).toEqual([true, false]);
+    expect(handlersAfter(steps, "draft")).toEqual(["join"]);
+    expect(handlersAfter(steps, "join")).toEqual([]);
+  });
+
+  it("does not hang on steps that lead back to each other", () => {
+    const steps = open([step("a", ["b"]), step("b", ["a"], "a"), step("c", ["gone"])]);
+    expect(earlier(steps, "a")).toEqual(["b"]);
+    expect(canFollow(steps, "a")).toEqual(["c"]);
+  });
+});
+
+it("a source that may not have finished is lost", () => {
+  const steps = setNext(open(LINE), "draft", []);
+  expect(lostSources(steps, "check")).toEqual(["message"]);
+  const repeated = open([step("a", ["b"]), step("b", [], null, {
+    inputs: [{ name: "message", value: "__loop__.text", step: "__loop__", artifact: null }],
+    repeats: { name: "", value: "gone.artifacts.x", step: "gone", artifact: "x" },
+  })]);
+  expect(lostSources(repeated, "b")).toEqual(["repeats"]);
+  expect(lostSources(updateStep(repeated, "b", { repeats: null }), "b")).toEqual(["message"]);
+});
+
+it("nothing is changed in place", () => {
+  const base = JSON.stringify(BRANCH);
+  const steps = open(BRANCH);
+  const shown = JSON.stringify(steps);
+  addStep(steps, "draft");
+  addStep(steps, null);
+  removeStep(steps, "draft");
+  renameStep(steps, "draft", "x");
+  setNext(steps, "draft", []);
+  expect([JSON.stringify(BRANCH), JSON.stringify(steps)]).toEqual([base, shown]);
+});

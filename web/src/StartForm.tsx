@@ -2,7 +2,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { asApiError, call, type ApiError, type Draft, type Kind, type Project } from "./api";
 import { ProblemList } from "./App";
 import { Graph } from "./Graph";
-import { Actions } from "./Manage";
+import { Actions, UsedBy } from "./Manage";
 import { Setup } from "./Setup";
 
 interface Props {
@@ -50,9 +50,10 @@ export function StartForm({ project, kind, name, draft, onStarted, onDeleted }: 
     }
   };
   const blocked = target.problems.some((found) => found.severity === "error");
-  const actions = kind === "agent" && (
-    <Actions project={project} kind="agent" name={name} label={name} onDeleted={onDeleted} />
-  );
+  const actions = <Actions project={project} kind={kind} name={name} label={name} onDeleted={onDeleted} />;
+  const users = kind === "agent"
+    ? project.workflows.filter(({ graph }) => graph.some(({ agent }) => agent === name))
+      .map((workflow) => ({ kind: "workflow" as const, name: workflow.name })) : [];
   if (!target.graph.length) {
     return (
       <section>
@@ -94,6 +95,7 @@ export function StartForm({ project, kind, name, draft, onStarted, onDeleted }: 
       </form>
       <ProblemList problems={target.problems} />
       {actions}
+      {users.length > 0 && <section className="used-by"><h3>Used by</h3><UsedBy uses={users} /></section>}
       <Setup project={project} kind={kind} name={name} />
     </section>
   );
