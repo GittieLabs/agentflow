@@ -59,7 +59,7 @@ def graph_of(workflow: WorkflowConfig) -> list[dict[str, Any]]:
     return [
         {
             "id": node.id, "agent": node.agent, "handler": node.handler,
-            "repeats": bool(node.foreach), "next": node.next_nodes(), "when": WHEN.get(node.mode, "turn"),
+            "repeats": bool(node.foreach), "next": node.next_nodes(), "when": WHEN[node.mode],
             "inputs": [
                 {"name": source.name, **_from(source)}
                 for source in received(node, is_first=node.id not in later)

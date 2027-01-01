@@ -76,7 +76,7 @@ export const gone = (base: StepValues[], changes: StepChanges | null) =>
 
 // ── Order ────────────────────────────────────────────────────────────────────
 
-function reached(from: string, leads: (id: string) => string[]): string[] {
+export function reached(from: string, leads: (id: string) => string[]): string[] {
   const found = new Set<string>();
   const waiting = leads(from);
   for (let id = waiting.pop(); id !== undefined; id = waiting.pop()) {

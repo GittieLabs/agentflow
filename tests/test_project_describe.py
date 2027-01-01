@@ -194,8 +194,3 @@ def test_a_graph_says_what_steps_receive_but_not_fixed_text():
     assert second["repeats_for"] == {"step": "cut", "artifact": "items"}
     assert (second["when"], second["repeats"]) == ("ready", True)
     assert "123" not in str(second)
-
-
-def test_a_mode_that_the_engine_does_not_know_runs_in_turn():
-    [step] = graph_of(WorkflowConfig(name="w", nodes=[{"id": "a", "agent": "w", "mode": "fast"}]))
-    assert step["when"] == "turn"
