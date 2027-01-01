@@ -203,3 +203,16 @@ async def test_artifact_load_missing():
     artifacts = ArtifactStore(storage, session_id="sess1")
     assert await artifacts.load("nope.txt") is None
     assert await artifacts.load_json("nope.json") is None
+
+
+@pytest.mark.parametrize("names", [
+    {"node_id": "../../../x"}, {"node_id": "..\\..\\..\\x"}, {"node_id": "x", "workflow": "../../x"},
+])
+def test_scratchpad_stays_in_its_session(names):
+    with pytest.raises(ValueError, match="outside"):
+        Scratchpad(None, "s", **names)
+
+
+def test_scratchpad_names_can_contain_slashes():
+    pad = Scratchpad(None, "s", "team/writer", workflow="w")
+    assert pad.scratch_path == "sessions/s/w/team/writer_scratch.md"

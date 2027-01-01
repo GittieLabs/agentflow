@@ -361,3 +361,21 @@ def test_every_part_of_a_condition_is_checked(check, condition):
         profile: "---\ntype: profile\nconditionalIncludes:\n"
                  f"  - {{if: \"{condition}\", include: shared/style.context.md}}\n---\n",
     }), "error", profile, "conditionalIncludes")
+
+
+@pytest.mark.parametrize("name", ["../x", "a/../../x", "..\\x", "/etc/x", ".."])
+def test_names_that_lead_out_of_a_runs_folder(check, name):
+    problems = check({
+        WRITER: agent(name=f"'{name}'"),
+        WORKFLOW: f"---\nname: '{name}'\nnodes:\n  - {{id: '{name}', agent: checker}}\n---\n",
+    })
+    found = {(p.file, p.setting) for p in problems if "folder" in p.message}
+    assert found == {(WRITER, "name"), (WORKFLOW, "name"), (WORKFLOW, f"nodes.{name}.id")}
+
+
+def test_names_with_slashes_and_dots_are_fine(check):
+    problems = check({
+        WRITER: agent(name="team/writer"),
+        WORKFLOW: "---\nname: v1..2\nnodes:\n  - {id: a/b, agent: team/writer}\n---\n",
+    })
+    assert not [p for p in problems if p.severity == "error"]

@@ -158,6 +158,13 @@ class ProjectChecker:
                     f"Remove it, or ignore this if it's a note. Settings are: {listed(known)}.",
                 )
 
+    def check_name(self, name: str, file: str, setting: str) -> None:
+        if leads_elsewhere(name):
+            self.error(
+                f"'{name}' would put a run's files in another folder.", file, setting,
+                "Use a name without '..', and that doesn't start with a slash.",
+            )
+
     def read_context(self) -> None:
         folders = [path for path in sorted(self.root.iterdir()) if path.is_dir()]
         for folder in folders:
@@ -201,6 +208,7 @@ class ProjectChecker:
                     file, "name", "Rename one of them.",
                 )
                 continue
+            self.check_name(config.name, file, "name")
             self.agents[config.name] = (file, config, found[1])
 
     # ── Workflows ────────────────────────────────────────────────────────────
@@ -226,6 +234,7 @@ class ProjectChecker:
                     f"The workflow '{config.name}' is also defined in {files[config.name]}.",
                     file, "name", "Rename one of them.",
                 )
+            self.check_name(config.name, file, "name")
             files.setdefault(config.name, file)
             self.workflows.setdefault(config.name, config)
             repeated |= {node.agent for node in config.nodes if node.foreach and node.agent}
@@ -247,6 +256,7 @@ class ProjectChecker:
                     "Rename one of them.",
                 )
             seen.add(node.id)
+            self.check_name(node.id, file, f"nodes.{node.id}.id")
             if node.agent and node.agent not in self.agents and node.agent not in self.broken:
                 self.error(
                     f"There is no agent called '{node.agent}'.", file, f"nodes.{node.id}.agent",
@@ -445,6 +455,12 @@ class ProjectChecker:
         for problem in keys.values():
             report = self.error if running else self.warn
             report(problem.message, None, problem.setting, problem.fix or "")
+
+
+def leads_elsewhere(name: str) -> bool:
+    """Whether a name, used in a path, could lead out of a run's folder."""
+    parts = name.replace("\\", "/").split("/")
+    return ".." in parts or (len(parts) > 1 and not parts[0])
 
 
 def _check_condition(condition: str) -> None:
