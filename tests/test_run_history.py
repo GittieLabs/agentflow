@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import stat
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -42,6 +43,16 @@ def test_a_run_can_be_read_back(folder, store):
     loaded = RunStore(folder, set()).get(run.id)
     assert loaded == run
     assert messages_from_json(loaded.steps["a"]["messages"]) == messages
+
+
+def test_a_run_saved_by_an_earlier_version(folder, store):
+    text = (Path(__file__).parent / "data" / "run-0.21.0.json").read_text()
+    made = json.loads(text)["id"]
+    (folder / made).mkdir(parents=True)
+    (folder / made / "run.json").write_text(text)
+    run = store.get(made)
+    assert run.status == "completed" and run.steps["list"]["lists"] == ["items"]
+    assert "results" not in run.steps["list"] and store.view(run)["steps"]["list"]["output"] == "a,b"
 
 
 def test_ids_sort_by_time_and_are_unique():

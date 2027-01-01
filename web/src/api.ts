@@ -81,6 +81,39 @@ export interface Project {
   git_missing?: "docker" | "here" | null;
 }
 
+export type ResultKind = "text" | "choice" | "yes or no" | "number" | "list";
+
+/** A named part of each item in a list. */
+export interface ResultPart {
+  name: string;
+  kind: ResultKind;
+  about: string;
+  choices: string[];
+  optional: boolean;
+}
+
+/** Something that an agent or a function gives back. */
+export interface ResultConfig extends ResultPart {
+  /** The parts of each item in a list, or null if each is text. */
+  each: ResultPart[] | null;
+}
+
+/** The same in the form, with its name in the file, or null if it is new. */
+export interface ResultValues extends ResultConfig {
+  was: string | null;
+}
+
+export interface NamedResult {
+  name: string;
+  kind: ResultKind;
+}
+
+/** What one gave back in a run. Null if it was left out. */
+export interface ResultValue {
+  name: string;
+  value: unknown;
+}
+
 export interface AgentConfig {
   name: string;
   description: string;
@@ -94,6 +127,8 @@ export interface AgentConfig {
   settings: Record<string, unknown>;
   /** Settings the file gives. The others are defaults. */
   chosen: string[];
+  /** Empty if it gives back text. */
+  results: ResultConfig[];
 }
 
 export interface Source {
@@ -115,6 +150,8 @@ export interface StepConfig {
   next: string[];
   mode: string;
   stops_run: boolean;
+  /** Null if nobody can tell. */
+  results: ResultConfig[] | null;
 }
 
 export interface WorkflowConfig {
@@ -145,6 +182,8 @@ export interface StepRecord {
   /** How many repetitions have ended. */
   iterations: number;
   tokens: Record<string, number>;
+  /** Missing from runs saved before 0.22.0. Empty if nothing was promised, or the step failed. */
+  results?: ResultValue[];
 }
 
 export interface Run extends Omit<RunSummary, "waiting"> {
@@ -282,7 +321,13 @@ export interface Choices {
   defaults: Values;
   agents: string[];
   /** Python functions, with the names of the lists they have made in past runs. */
-  handlers: { name: string; label: string; description: string; lists: string[] }[];
+  handlers: {
+    name: string; label: string; description: string; lists: string[];
+    /** Null if it doesn't say what it gives back. */
+    results: NamedResult[] | null;
+  }[];
+  /** What each agent gives back. Empty if that is text. */
+  results: Record<string, NamedResult[]>;
 }
 
 export interface Preview {

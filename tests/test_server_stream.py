@@ -140,6 +140,28 @@ async def test_output_arrives_while_the_next_step_runs(make):
         assert page.project.runs.get(run_id).status == "running"  # Leaving didn't stop it
 
 
+async def test_named_results_arrive_while_the_next_step_runs(make):
+    carry_on = asyncio.Event()
+
+    async def reply(system, message, rounds):
+        if system.startswith("CHECKER"):
+            await carry_on.wait()
+        return '{"title": "Tea", "parts": ["a"]}' if system.startswith("WRITER") else "ok"
+
+    agent = "---\nname: writer\nreturns: {title: text, parts: list}\n---\nWRITER"
+    async with serving(make({"context/agents/writer.prompt.md": agent}, reply=reply)) as page:
+        run_id = await page.start()
+        async with following(page, run_id) as messages:
+            async for kind, _, data in messages:
+                if kind != "events" and data["run"]["steps"].get("draft", {}).get("results"):
+                    assert data["run"]["status"] == "running"
+                    assert data["run"]["steps"]["draft"]["results"] == [
+                        {"name": "title", "value": "Tea"}, {"name": "parts", "value": ["a"]}]
+                    break
+        carry_on.set()
+        await page.ended(run_id)
+
+
 async def test_approvals_are_sent_whole_and_as_they_change(make):
     def reply(system, message, rounds):
         return ToolCall("c", "send", {"to": "x" * 100_000}) if rounds == 0 else "done"

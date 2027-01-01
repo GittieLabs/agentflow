@@ -626,7 +626,7 @@ class Run:
     def _step(self, node_id: str) -> dict[str, Any]:
         return self._record.steps.setdefault(node_id, {
             "status": "running", "input": "", "output": "", "error": None,
-            "messages": None, "iterations": [], "tokens": {}, "lists": [],
+            "messages": None, "iterations": [], "tokens": {}, "lists": [], "results": [],
         })
 
     def _update_steps(self, event_type: str, data: dict[str, Any]) -> None:
@@ -657,6 +657,10 @@ class Run:
         step["lists"] = sorted(
             str(name) for name, value in output.artifacts.items() if isinstance(value, list)
         )
+        step["results"] = [
+            {"name": name, "value": output.artifacts[name]}
+            for name in output.returns or () if name in output.artifacts
+        ]
         step["messages"] = _conversation(output.messages)
         for kept, iteration in zip(step["iterations"], output.iterations):
             kept["messages"] = _conversation(iteration.messages)

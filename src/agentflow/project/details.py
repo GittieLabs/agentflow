@@ -11,12 +11,13 @@ from agentflow.project.checks import ProjectChecker
 from agentflow.project.models import choose_model
 from agentflow.project.problems import Problem
 from agentflow.project.settings import SETTINGS_FILE
+from agentflow.results import rows_of
 from agentflow.tools.decorators import HandlerInfo
 from agentflow.workflow.node import is_plain_text
 
 _SHOWN_APART = {
     "name", "description", "provider", "model", "tools", "tool_definitions", "require_approval",
-    "context_files",
+    "context_files", "returns",
 }
 
 
@@ -51,6 +52,7 @@ class AgentDetails:
     tools: list[ToolDetails]
     context: list[SharedText]  # In the order the model sees it
     settings: dict[str, Any]
+    results: list[dict[str, Any]]  # As the rows of a form. Empty if it gives back text
     chosen: list[str]  # Settings that the file gives. The others are defaults
 
 
@@ -76,6 +78,7 @@ class StepDetails:
     next: list[str]
     mode: str
     stops_run: bool  # Whether the run ends if this step fails
+    results: list[dict[str, Any]] | None = None  # None if nobody can tell
 
 
 @dataclass(frozen=True)
@@ -117,7 +120,8 @@ def agent_details(
             for tool in config.tools
         ],
         context=shared_text(found, config),
-        settings=settings, chosen=sorted(config.model_fields_set & set(settings)),
+        settings=settings, results=rows_of(config.returns),
+        chosen=sorted(config.model_fields_set & set(settings)),
     )
 
 
@@ -181,6 +185,7 @@ def workflow_details(
     steps = []
     for node in workflow.nodes:
         info = handlers.get(node.handler or "")
+        results = found.results_of(node)
         steps.append(StepDetails(
             id=node.id, agent=node.agent, handler=node.handler,
             label=info.label if info else node.agent or node.handler or "",
@@ -188,6 +193,7 @@ def workflow_details(
             inputs=received(node, is_first=node.id not in later),
             repeats=source_of("", node.foreach) if node.foreach else None,
             next=node.next_nodes(), mode=node.mode, stops_run=node.on_error == "abort",
+            results=None if results is None else rows_of(results),
         ))
     return WorkflowDetails(name, workflow.description, found.workflow_files[name][0], steps)
 

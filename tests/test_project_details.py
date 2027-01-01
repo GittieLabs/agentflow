@@ -179,3 +179,31 @@ async def setup(project):
     async with project:
         [tool] = project.details("agent", "writer").tools
         assert (tool.found, tool.description) == (True, "Does more.")
+
+
+def test_what_agents_and_steps_give_back(make):
+    project = make({
+        "context/agents/writer.prompt.md":
+            "---\nname: writer\nreturns: {title: text, parts: {kind: list, each: {h: text}}}\n---\nW",
+        "tools/more.py": "from agentflow import handler\n\n@handler(returns={'n': int})\n"
+                         "def count(message, prior_outputs): ...\n",
+        **workflow("made", "id: a, agent: writer, next: b",
+                   "id: b, agent: writer, foreach: a.artifacts.parts, inputs: {message: __loop__.text}",
+                   "id: c, handler: count", "id: d, handler: split", "id: e, agent: checker"),
+    })
+    part = {"name": "h", "kind": "text", "about": "", "choices": [], "optional": False}
+    title = {**part, "name": "title", "each": None}
+    rows = [title, {**title, "name": "parts", "kind": "list", "each": [part]}]
+    agent = project.details("agent", "writer")
+    assert agent.results == rows and "returns" not in agent.settings and "returns" not in agent.chosen
+    assert project.details("agent", "checker").results == []
+    assert {step.id: step.results for step in project.details("workflow", "made").steps} == {
+        "a": rows, "b": [{**title, "name": "results", "kind": "list"}],
+        "c": [{**title, "name": "n", "kind": "number"}], "d": None, "e": [],
+    }
+
+
+def test_a_secret_in_what_an_agent_gives_back(make):
+    project = make({"context/agents/writer.prompt.md":
+                    f"---\nname: writer\nreturns: {{t: {{kind: text, about: {SECRET}}}}}\n---\nW"})
+    assert project.details("agent", "writer").results[0]["about"] == "[hidden]"

@@ -143,6 +143,18 @@ def test_only_the_answer_is_on_standard_output(folder, capsys):
     assert "{{topic}}" not in err
 
 
+def test_named_results_are_printed_to_be_read(folder, capsys, monkeypatch):
+    class Model:
+        async def chat(self, messages, system="", **options):
+            return AgentResponse(text='{"title": "Tea", "parts": ["a", "b"]}', stop_reason="end_turn")
+
+    monkeypatch.setattr(project_module, "create_provider", lambda *args: Model())
+    write(folder, {"context/agents/writer.prompt.md":
+                   "---\nname: writer\nreturns: {title: text, parts: list}\n---\nWRITER"})
+    assert cli.main(["run", "--agent", "writer", "hello"]) == 0
+    assert capsys.readouterr().out == "title: Tea\n\nparts:\n- a\n- b\n"
+
+
 def test_options_can_go_anywhere(folder, capsys):
     assert cli.main(["run", "--agent", "writer", "--var", "topic=x", "hello"]) == 0
     assert capsys.readouterr().out == "WRITER x: hello: ['tool-value']\n"

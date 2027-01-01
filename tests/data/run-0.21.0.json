@@ -1,0 +1,100 @@
+{
+  "id": "20270101-202701-53fef6",
+  "kind": "workflow",
+  "target": "each",
+  "message": "a,b",
+  "variables": {},
+  "started_at": "2027-01-01T20:27:01.065938+00:00",
+  "updated_at": "2027-01-01T20:27:01.070834+00:00",
+  "status": "completed",
+  "finished_at": "2027-01-01T20:27:01.070831+00:00",
+  "tokens": {
+    "input_tokens": 20,
+    "output_tokens": 4,
+    "thinking_tokens": 2
+  },
+  "answer": "checker(a)\n\n---\n\nchecker(b)",
+  "error": null,
+  "steps": {
+    "list": {
+      "status": "completed",
+      "input": "a,b",
+      "output": "a,b",
+      "error": null,
+      "messages": null,
+      "iterations": [],
+      "tokens": {},
+      "lists": [
+        "items"
+      ]
+    },
+    "go": {
+      "status": "completed",
+      "input": "",
+      "output": "checker(a)\n\n---\n\nchecker(b)",
+      "error": null,
+      "messages": null,
+      "iterations": [
+        {
+          "input": "a",
+          "output": "checker(a)",
+          "messages": "{\"version\": 1, \"messages\": [{\"role\": \"user\", \"content\": \"a\", \"tool_calls\": [], \"tool_results\": [], \"metadata\": {}}, {\"role\": \"assistant\", \"content\": \"checker(a)\", \"tool_calls\": [], \"tool_results\": [], \"metadata\": {}}]}"
+        },
+        {
+          "input": "b",
+          "output": "checker(b)",
+          "messages": "{\"version\": 1, \"messages\": [{\"role\": \"user\", \"content\": \"b\", \"tool_calls\": [], \"tool_results\": [], \"metadata\": {}}, {\"role\": \"assistant\", \"content\": \"checker(b)\", \"tool_calls\": [], \"tool_results\": [], \"metadata\": {}}]}"
+        }
+      ],
+      "tokens": {
+        "input_tokens": 20,
+        "output_tokens": 4,
+        "thinking_tokens": 2
+      },
+      "lists": [
+        "results"
+      ]
+    }
+  },
+  "graph": [
+    {
+      "id": "list",
+      "agent": null,
+      "handler": "split",
+      "repeats": false,
+      "next": [
+        "go"
+      ],
+      "when": "turn",
+      "inputs": [
+        {
+          "name": "message",
+          "step": "__initial__",
+          "artifact": null
+        }
+      ],
+      "repeats_for": null
+    },
+    {
+      "id": "go",
+      "agent": "checker",
+      "handler": null,
+      "repeats": true,
+      "next": [],
+      "when": "turn",
+      "inputs": [
+        {
+          "name": "message",
+          "step": "__loop__",
+          "artifact": null
+        }
+      ],
+      "repeats_for": {
+        "step": "list",
+        "artifact": "items"
+      }
+    }
+  ],
+  "unsaved": false,
+  "files": []
+}
