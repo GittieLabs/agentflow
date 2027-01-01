@@ -119,6 +119,7 @@ test("a tick only sets the order if what the step receives can't be changed here
 test("adding a step selects it, ready to be named", async () => {
   const made = open();
   await userEvent.click((await list()).getByRole("button", { name: "Add a step after draft" }));
+  await userEvent.click(button("Decide later"));
   const name = await field("Step name");
   expect([name.value, document.activeElement]).toEqual(["step-1", name]);
   type(name, "check");
@@ -130,6 +131,7 @@ test("adding a step selects it, ready to be named", async () => {
       next: ["cut"], when: "ready", stops_run: true }],
   }));
   await userEvent.click(button("Add another step to follow this"));
+  await userEvent.click(button("Decide later"));
   await waitFor(() => expect(last(made).steps.added.map((each: any) => [each.id, each.after, each.next])).toEqual([
     ["check", "draft", ["cut", "step-1"]], ["step-1", "check", []]]));
 });
@@ -348,6 +350,7 @@ test("every change can be undone, and done again", async () => {
   expect(button("Undo").getAttribute("aria-disabled")).toBe("true");
   for (const typed of ["d", "dr", "outline"]) type(name, typed);
   await userEvent.click((await list()).getByRole("button", { name: "Add a step after cut" }));
+  await userEvent.click(button("Decide later"));
   await userEvent.click(button("Delete step"));
   await userEvent.click(button("Delete step-1"));
   type(await field("Description"), "New");
@@ -415,4 +418,74 @@ test("nothing can be undone into another version of the file", async () => {
   type(await field("Description"), "Newer");
   await userEvent.click(button("Undo: change the description"));
   expect((await field("Description")).value).toBe("New");
+});
+
+const CHOICE = { agents: ["checker", "poet", "writer"], handlers: CHOICES.handlers };
+const ABOUT = [
+  { ...PROJECT.agents[0]!, description: "Writes drafts" }, { ...PROJECT.agents[0]!, name: "poet", description: "Rhymes" },
+  { ...PROJECT.agents[0]!, name: "checker", description: "Checks poems and facts" },
+];
+const openWithAgents = (answers: Answers = {}) => open({
+  "GET /api/project": { body: { ...PROJECT, agents: ABOUT } }, "GET /api/edit/choices": { body: { ...CHOICES, ...CHOICE } }, ...answers });
+const offered = () => within(screen.getByRole("list", { name: "What it can do" })).getAllByRole("button").map(({ textContent }) => textContent);
+
+test("a new step is chosen from a list that can be searched", async () => {
+  const made = openWithAgents();
+  await userEvent.click((await list()).getByRole("button", { name: "Add a step after draft" }));
+  expect(screen.getByRole("region", { name: "Add a step after draft" })).toBeTruthy();
+  expect(screen.queryByLabelText("Step name")).toBeNull();
+  const search = screen.getByRole("searchbox", { name: "Find an agent or a Python function" });
+  expect(document.activeElement).toBe(search);
+  expect(offered()).toEqual(["checker Checks poems and facts", "poet Rhymes", "writer Writes drafts", "Split into parts Cuts at commas"]);
+  await userEvent.type(search, "PO");
+  expect(offered()).toEqual(["poet Rhymes", "checker Checks poems and facts"]);
+  await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+  expect(document.activeElement?.textContent).toContain("checker");
+  await userEvent.keyboard("{ArrowUp}{ArrowUp}");
+  expect(document.activeElement).toBe(search);
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  const name = await field("Step name");
+  expect([name.value, document.activeElement]).toEqual(["poet", name]);
+  await waitFor(() => expect(last(made).steps.added).toMatchObject([{ id: "poet", agent: "poet", next: ["cut"] }]));
+});
+
+test("adding can be left, or what the step does can wait", async () => {
+  const made = openWithAgents();
+  await userEvent.click(await screen.findByRole("button", { name: "Fill the window" }));
+  const add = button("Add a step before these");
+  await userEvent.click(add);
+  expect(screen.getByRole("region", { name: "Add a step at the start" })).toBeTruthy();
+  await userEvent.type(screen.getByRole("searchbox"), "xyz");
+  expect(screen.getByText("Nothing matches.")).toBeTruthy();
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByRole("searchbox")).toBeNull();
+  expect(document.activeElement).toBe(add);
+  expect(button("Leave the full window")).toBeTruthy();
+  await waitFor(() => expect(last(made)).toEqual({}));
+  await userEvent.click(button("Add another step to follow this")); // In the form that the list replaces
+  await userEvent.click(button("Don't add a step"));
+  expect(document.activeElement).toBe(button("Add another step to follow this"));
+  await userEvent.click(add);
+  await userEvent.click(button("Decide later"));
+  expect((await field("Step name")).value).toBe("step-1");
+});
+
+test("choosing another step leaves the list, and so does undoing", async () => {
+  openWithAgents();
+  await userEvent.click((await list()).getByRole("button", { name: "Add a step after draft" }));
+  await pick("cut");
+  expect((await field("Step name")).value).toBe("cut");
+  type(await field("Step name"), "parts");
+  await userEvent.click((await list()).getByRole("button", { name: "Add a step after parts" }));
+  await userEvent.click(button("Undo: rename cut to parts"));
+  expect((await field("Step name")).value).toBe("cut");
+});
+
+test("without agents, it says to make one first", async () => {
+  open({ "GET /api/edit/choices": { body: { ...CHOICES, agents: [], handlers: [] } } });
+  await userEvent.click((await list()).getByRole("button", { name: "Add a step after draft" }));
+  const region = within(screen.getByRole("region", { name: "Add a step after draft" }));
+  expect(region.getByText(/Make an agent first, as steps choose from them/)).toBeTruthy();
+  expect(region.getByRole("link", { name: "New agent" }).getAttribute("href")).toBe("#/new/agent");
+  expect(region.queryByRole("searchbox")).toBeNull();
 });

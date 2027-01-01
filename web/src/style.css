@@ -187,6 +187,9 @@ figcaption { margin-bottom: 0.4rem; overflow-wrap: anywhere; }
 .step-form { gap: 1.75rem; max-width: 42rem; padding: 1.25rem; border: 1px solid var(--edge); border-radius: 4px; }
 .step-form h4 { font-size: 1.25rem; overflow-wrap: anywhere; }
 .step-form h4:focus { outline: none; }
+.add-step ul { display: grid; gap: 0.25rem; }
+.add-step li button { width: 100%; display: grid; text-align: left; overflow-wrap: anywhere; border-color: var(--edge); }
+.add-step li .quiet { font-size: 0.875rem; font-weight: 500; }
 .step-form fieldset > button, .step-form > button, .workflow .notice button { justify-self: start; }
 .step-form .notice { display: grid; gap: 0.75rem; }
 .step-form .source { display: grid; gap: 0.75rem; }

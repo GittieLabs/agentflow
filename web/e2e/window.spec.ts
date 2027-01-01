@@ -56,6 +56,7 @@ test("the zoom and position stay when the page or the workflow changes, and a ne
   expect([narrower.x, narrower.width]).toEqual([before.x, before.width]);
 
   await button(page, "Add a step after s6").click();
+  await button(page, "Decide later").click();
   const added = await settled(page, 6);
   const frame = (await graph(page).boundingBox())!;
   expect(added.width).toBeCloseTo(before.width, 0);

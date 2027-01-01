@@ -1,6 +1,7 @@
 /** The form for a workflow: its diagram, its steps, and the one being edited. */
 import { useEffect, useRef, useState } from "react";
-import type { Choices, Problem, StepChanges, StepValues } from "./api";
+import { AddStep } from "./AddStep";
+import type { Choices, Problem, StepChanges, StepValues, Target } from "./api";
 import { OtherSettings } from "./AgentFields";
 import type { Editing, Turn } from "./edit";
 import { mistakesIn, ownProblems, Notes, TextField } from "./Field";
@@ -8,7 +9,7 @@ import { useFill } from "./fill";
 import { asStep, marks } from "./flow";
 import { Graph, Marks, type Shown } from "./Graph";
 import { canNotReceive, StepForm } from "./StepForm";
-import { addStep, applyChanges, changesFrom, gone, lostSources, removeStep, type EditedStep } from "./steps";
+import { addStep, applyChanges, changesFrom, gone, lostSources, removeStep, type Does, type EditedStep, type Place } from "./steps";
 
 /** The problems of one step, by its name. Names can contain full stops, so the longest that fits is meant. */
 function byStep(problems: Problem[], steps: EditedStep[]): Map<string, Problem[]> {
@@ -21,12 +22,25 @@ function byStep(problems: Problem[], steps: EditedStep[]): Map<string, Problem[]
   return found;
 }
 
-export function WorkflowFields({ editing, choices }: { editing: Editing; choices: Choices }) {
+interface Props {
+  editing: Editing;
+  choices: Choices;
+  /** For their descriptions. */
+  agents: Target[];
+}
+
+export function WorkflowFields({ editing, choices, agents }: Props) {
   const base = (editing.opened!.values.steps ?? []) as StepValues[];
   const changes = (editing.edit.changes.steps ?? null) as StepChanges | null;
   const steps = applyChanges(base, changes);
-  const [selected, setSelected] = useState(steps[0]?.id);
-  const [focus, setFocus] = useState<"heading" | "name" | "list" | null>(null);
+  const [selected, choose] = useState(steps[0]?.id);
+  const [adding, setAdding] = useState<Place | null>(null);
+  const opener = useRef<{ element: Element | null; words: string }>({ element: null, words: "" });
+  const setSelected = (id: string | undefined) => {
+    choose(id);
+    setAdding(null);
+  };
+  const [focus, setFocus] = useState<"heading" | "name" | "list" | "opener" | null>(null);
   const list = useRef<HTMLOListElement>(null);
   const look = useRef<HTMLDivElement>(null);
   const missing = gone(base, changes);
@@ -37,6 +51,12 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
   useEffect(() => {
     if (focus === "list") list.current?.querySelector<HTMLElement>("[aria-pressed=true]")?.focus();
     if (focus === "heading") document.getElementById("step-heading")?.focus();
+    if (focus === "opener") {
+      // A button of the form that the list replaced has been made again
+      const { element, words } = opener.current;
+      const again = element?.isConnected ? element : [...look.current!.querySelectorAll("button")].find((each) => each.textContent === words);
+      (again as HTMLElement | undefined)?.focus();
+    }
     if (focus === "name") document.getElementById("step-id")?.focus();
     setFocus(null);
   }, [focus]);
@@ -44,7 +64,7 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
   const turn = (to: Turn | null) => {
     if (!to) return;
     to.run();
-    if (to.step !== null) setSelected(to.step);
+    setSelected(to.step ?? selected);
   };
   useUndoKeys(() => turn(editing.undo), () => turn(editing.redo));
   const undoing = (["undo", "redo"] as const).map((which) => {
@@ -73,8 +93,15 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
   const locked = editing.opened!.locked.steps;
   const fixed = canNotReceive(steps, editing.opened!.locked);
   const change = (next: EditedStep[]) => editing.set({ steps: changesFrom(base, next) });
-  const add = (previous: string | null, how?: "branch") => {
-    const { steps: next, added } = addStep(steps, { after: previous, branch: how === "branch" }, undefined, fixed);
+  const openAdd = (place: Place) => {
+    const element = document.activeElement;
+    opener.current = { element, words: element?.textContent ?? "" };
+    setAdding(place);
+    fill.bring();
+  };
+  const place = adding && [adding.after, adding.before].every((id) => id == null || steps.some((each) => each.id === id)) ? adding : null;
+  const add = (does?: Does) => {
+    const { steps: next, added } = addStep(steps, place!, does, fixed);
     change(next);
     setSelected(added);
     setFocus("name");
@@ -105,7 +132,7 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
             )}
             <div className="steps">
               <div className="step-list">
-                <button type="button" className="plain" onClick={() => add(null)}>
+                <button type="button" className="plain" onClick={() => openAdd({ after: null })}>
                   {steps.length ? "Add a step before these" : "Add the first step"}
                 </button>
                 <ol ref={list} aria-label="Steps">
@@ -120,20 +147,27 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
                           : agent ?? choices.handlers.find(({ name }) => name === handler)?.label ?? handler}</span>
                         <Marks of={marks(plain, id)} />
                       </button>
-                      <button type="button" className="plain" aria-label={`Add a step after ${id}`} onClick={() => add(id)}>
+                      <button type="button" className="plain" aria-label={`Add a step after ${id}`} onClick={() => openAdd({ after: id })}>
                         Add after
                       </button>
                     </li>
                   ))}
                 </ol>
               </div>
-              {step && (
+              {place && (
+                <AddStep
+                  place={place} handlers={choices.handlers}
+                  agents={choices.agents.map((name) => ({ name, description: agents.find((agent) => agent.name === name)?.description ?? "" }))}
+                  onChoose={add} onClose={() => { setAdding(null); setFocus("opener"); }}
+                />
+              )}
+              {step && !place && (
                 <StepForm
                   key={`${step.was ?? "new"} ${step.was === null ? shownIndex : ""}`} // Not its name, which can be typed here
                   step={step} steps={steps} choices={choices} problems={problems.get(step.id)!}
                   locked={editing.opened!.locked}
                   grouped={base.some(({ id, when }) => id === step.was && when === "group")}
-                  onChange={change} onRenamed={setSelected} onAddAfter={(how) => add(step.id, how)}
+                  onChange={change} onRenamed={setSelected} onAddAfter={(how) => openAdd({ after: step.id, branch: how === "branch" })}
                   onDelete={() => {
                     change(removeStep(steps, step.id, fixed));
                     setSelected((steps[shownIndex - 1] ?? steps[shownIndex + 1])?.id);
