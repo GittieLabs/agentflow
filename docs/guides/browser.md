@@ -124,7 +124,7 @@ workflow and press **Edit**, or choose **New workflow**. Make the agents first, 
   Shift with it to redo. What you can undo is forgotten when you save or reload the page.
 
 The dots and **+** buttons are hidden when the diagram is too small to press them. Press **Zoom in** to see them. The
-steps are always arranged for you, and a message under the diagram says what each change did.
+steps are always arranged for you, and a message under the diagram says what happened when you add, delete or connect steps.
 
 ### Connecting steps
 
@@ -152,7 +152,7 @@ Everything in the diagram can be done without it:
   step's form, starts a branch.
 - **Then** in a step's form connects it to the steps that you tick.
 - **Connections** in a step's form opens each of its lines.
-- **Delete** removes the chosen step or line, when the diagram has the focus.
+- **Delete** removes the step or line that you chose, when the diagram has the focus.
 
 ### What a step does
 

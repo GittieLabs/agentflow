@@ -57,8 +57,21 @@ export function whatChanged(before: Values, after: Values): Change {
   return key === "steps" ? inSteps((before.steps ?? []) as EditedStep[], (after.steps ?? []) as EditedStep[]) : SOMETHING;
 }
 
+/** Inputs in the file beside one called "message", which is then the only one that runs use. They stay while it does. */
+const unused = ({ inputs, others }: EditedStep): string[] =>
+  (inputs.length === 1 && inputs[0]!.name === "message" && inputs[0]!.value ? Object.keys((others["inputs that aren't used"] ?? {}) as object) : []);
+
 /** What to say after a change, if it isn't plain from what was pressed. */
 export function whatHappened(before: EditedStep[], after: EditedStep[]): string {
+  const going = after.flatMap((step) => {
+    const was = before.find((each) => each.was !== null && each.was === step.was);
+    const names = was && !unused(step).length ? unused(was) : [];
+    return names.length ? [`Runs never used ${inWords(names)} in ${step.id}, and saving removes ${names.length > 1 ? "them" : "it"} from the file.`] : [];
+  });
+  return [inLines(before, after), ...going].filter(Boolean).join(" ");
+}
+
+function inLines(before: EditedStep[], after: EditedStep[]): string {
   const [added, deleted] = [[after, before], [before, after]].map(([some, others]) => (
     some!.length === others!.length + 1 ? whatChanged({ steps: others }, { steps: some }).step : null));
   if (added) return `${added} was added.`;

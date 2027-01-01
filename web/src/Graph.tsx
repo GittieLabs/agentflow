@@ -85,7 +85,7 @@ function StepBox({ data: { step, shown, marks: said, selected, onSelect, pulling
           title={`Drag to the step that comes after ${step.id}, or press this and then that step`}
         />
       ) : <Handle type="source" position={Position.Right} isConnectable={false} />}
-      {canStart && from === null && <Plus title={`Add a step after ${step.id}`} className="after" onAdd={onAdd!} />}
+      {canStart && from === null && <Plus title={`Add ${step.next.length ? "another" : "a"} step after ${step.id}`} className="after" onAdd={onAdd!} />}
     </>
   );
 }
@@ -169,9 +169,15 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
   const { boxes, lines, width, height } = useMemo(() => layout(JSON.parse(shape), adding), [shape, adding]);
   const moved = useRef(() => {});
   const pulling = useDrawing(drawing, steps, frame, () => moved.current());
+  const stop = () => {
+    if (pulling.from === null) return;
+    pulling.cancel();
+    drawing!.onSay("");
+  };
   const nodes: StepNode[] = steps.map((step, index) => ({
     id: step.id, type: "step", position: boxes[index]!, ...SIZED,
-    data: { step, shown: shown?.[step.id], marks: marks(steps, step.id), selected: selected === step.id, onSelect,
+    data: { step, shown: shown?.[step.id], marks: marks(steps, step.id), selected: selected === step.id,
+      onSelect: onSelect && ((id) => { stop(); onSelect(id); }),
       pulling: drawing && pulling, canStart: !!drawing?.canStart(step.id),
       onAdd: () => drawing!.onAdd({ after: step.id, branch: step.next.length > 0 }),
       faded: pulling.from !== null && pulling.from !== step.id && !!drawing?.whyNot(pulling.from, step.id),
@@ -194,8 +200,9 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
     const [start, end] = [place(from), place(to)];
     const points = [{ x: start.x + BOX.width, y: start.y + BOX.height / 2 }, { x: end.x, y: end.y + BOX.height / 2 }];
     edges.unshift({
-      id: JSON.stringify([from, to, "farther"]), source: from, target: to, type: "line", className: `farther ${chosen(from, to)}`,
-      data: { points, label: "", at: points[0]!, pressable },
+      id: JSON.stringify([from, to, "farther"]), source: from, target: to, type: "line", // While editing, what it passes is changed in the step's form
+      className: `farther ${drawing ? "still" : ""} ${chosen(from, to)}`,
+      data: { points, label: "", at: points[0]!, pressable: pressable && !drawing },
     });
   }
   const fitting = Math.min(height + 4 * EDGE, 420);
@@ -228,7 +235,7 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
         className={`graph ${connecting ? "connecting" : ""} ${look.scale < SHOWN_FROM ? "small" : ""}`}
         ref={frame} role="group" aria-label="Diagram. The arrow keys move it." tabIndex={0}
         onKeyDown={(event) => {
-          if (drawing && (event.key === "Delete" || event.key === "Backspace")) {
+          if (drawing && !event.repeat && (event.key === "Delete" || event.key === "Backspace")) {
             event.preventDefault();
             drawing.onDelete();
           }
@@ -241,9 +248,9 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
         {look.start && <ReactFlow
           nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES} defaultViewport={look.start}
           onEdgeClick={(_, { source, target }) => (connecting ? pulling.cancel() : (onSelectLine?.(source, target), drawing && frame.current!.focus({ preventScroll: true })))}
-          onPaneClick={() => { if (connecting) { pulling.cancel(); drawing!.onSay(""); } }}
+          onPaneClick={stop}
           onConnectStart={pulling.onConnectStart} onConnectEnd={pulling.onConnectEnd} isValidConnection={pulling.isValidConnection}
-          connectOnClick={false} connectionRadius={0}
+          connectOnClick={false} connectionRadius={0} connectionDragThreshold={8} // A hand is never quite still
           onMove={(event) => event && look.moved()} translateExtent={look.extent} minZoom={ZOOM.least} maxZoom={ZOOM.most}
           nodesDraggable={false} nodesConnectable={!!drawing} nodesFocusable={false} edgesFocusable={false} disableKeyboardA11y
           elementsSelectable={false} zoomOnScroll={false} preventScrolling={false} zoomOnDoubleClick={false}

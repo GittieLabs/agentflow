@@ -57,7 +57,11 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
     setLine(null);
     setAsking(false);
   };
-  const [focus, setFocus] = useState<"heading" | "name" | "list" | "opener" | null>(null);
+  const chooseStep = (id: string) => {
+    setSelected(id);
+    wasChosen.current = true;
+  };
+  const [focus, setFocus] = useState<"heading" | "name" | "list" | "opener" | "diagram" | "kept" | null>(null);
   const list = useRef<HTMLOListElement>(null);
   const look = useRef<HTMLDivElement>(null);
   const missing = gone(base, changes);
@@ -65,8 +69,14 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
   const shownIndex = Math.max(0, steps.findIndex(({ id }) => id === selected));
   const step = steps[shownIndex];
 
+  // Whether someone chose the step or line that is shown. If not, the Delete key leaves it alone
+  const wasChosen = useRef(true);
   useEffect(() => {
-    if (focus === "list") list.current?.querySelector<HTMLElement>("[aria-pressed=true]")?.focus();
+    // "kept" is for a button that may have been made again elsewhere
+    if (focus === "list" || (focus === "kept" && document.activeElement === document.body)) {
+      (list.current?.querySelector<HTMLElement>("[aria-pressed=true]") ?? look.current?.querySelector<HTMLElement>(".step-list button"))?.focus();
+    }
+    if (focus === "diagram") look.current?.querySelector<HTMLElement>(".graph")?.focus({ preventScroll: true });
     if (focus === "heading") document.getElementById("step-heading")?.focus();
     if (focus === "opener") {
       // A button of the form that the list replaced has been made again
@@ -85,6 +95,8 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
     const { line } = whatChanged({ steps }, { steps: to.steps });
     setLast((last) => ({ said: `${word}: ${to.did}.`, fresh: line, held: to.step ?? step?.id, again: last.again + 1 }));
     setSelected(to.step ?? selected);
+    wasChosen.current = false;
+    if (document.activeElement !== document.body) setFocus("kept");
   };
   useUndoKeys(() => turn(editing.undo, "Undone"), () => turn(editing.redo, "Redone"));
   const undoing = (["undo", "redo"] as const).map((which) => {
@@ -124,17 +136,23 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
   };
   const openAdd = (place: Place) => {
     opener.current = opened();
-    setAdding(place);
+    setAdding({ ...place, branch: place.branch && !!steps.find(({ id }) => id === place.after)?.next.length });
     fill.bring();
   };
   const drawing: Drawing = {
     whyNot: (from, to) => whyNot(steps, from, to),
     canStart: (id) => !lockedIn(id, "next"),
-    onConnect: (from, to) => change(connect(steps, from, to, !fixed.includes(to)), to),
+    onConnect: (from, to) => {
+      wasChosen.current = false; // Not the line that it looks like
+      change(connect(steps, from, to, !fixed.includes(to)), to);
+    },
     onAdd: openAdd,
     onDelete: () => {
       if (place) return;
-      if (shownLine) removeLine();
+      const why = shownLine && lockedIn(shownLine.from, "next");
+      if (!wasChosen.current) drawing.onSay("To delete something else, choose its step or line first.");
+      else if (why) drawing.onSay(`This connection can't be removed here. ${why}`);
+      else if (shownLine) removeLine();
       else if (step && isUsed(steps, step.id)) setAsking(true);
       else if (step) remove();
     },
@@ -146,6 +164,7 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
     lineOpener.current = opened();
     setAdding(null);
     setAsking(false);
+    wasChosen.current = true;
     setLine({ from, to, inDiagram });
     if (inDiagram) fill.bring();
   };
@@ -153,12 +172,14 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
     const { from, to, inDiagram } = shownLine!;
     change(disconnect(steps, from, to, !fixed.includes(to)), to);
     setSelected(to);
-    if (!inDiagram) setFocus("heading");
+    wasChosen.current = false;
+    setFocus(inDiagram ? "diagram" : "heading");
   };
   const remove = () => {
     const near = (steps[shownIndex - 1] ?? steps[shownIndex + 1])?.id;
     change(removeStep(steps, step!.id, fixed), near);
     setSelected(near);
+    wasChosen.current = false;
     setFocus("list");
   };
   const add = (does?: Does) => {
@@ -189,7 +210,7 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
                 steps={plain}
                 shown={shown} selected={shownLine ? undefined : step?.id}
                 selectedLine={shownLine && [shownLine.from, shownLine.to]} onSelectLine={(from, to) => openLine(from, to, true)} chosenStep={step?.id} fill={fill} buttons={undoing} {...last} drawing={drawing}
-                onSelect={(id) => { setSelected(id); fill.bring(); }}
+                onSelect={(id) => { chooseStep(id); fill.bring(); }}
               />
             )}
             <div className="steps">
@@ -202,7 +223,7 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
                     <li key={id}>
                       <button
                         type="button" aria-pressed={id === step?.id && !shownLine}
-                        onClick={() => { setSelected(id); setFocus("heading"); }}
+                        onClick={() => { chooseStep(id); setFocus("heading"); }}
                       >
                         {id} <span className="state">{mark(id)
                           ? <span className="state failed">{mark(id)}</span>
@@ -228,7 +249,7 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
                   from={shownLine.from} to={shownLine.to} {...{ steps, choices }} back={step?.id} takesFocus={!shownLine.inDiagram}
                   lockedInputs={lockedIn(shownLine.to, "inputs")} lockedLine={lockedIn(shownLine.from, "next")}
                   onChange={(next) => change(next, shownLine.to)} onAdd={() => openAdd({ after: shownLine.from, before: shownLine.to })}
-                  onRemove={removeLine} onOpen={(id) => { setSelected(id); setFocus("heading"); }}
+                  onRemove={removeLine} onOpen={(id) => { chooseStep(id); setFocus("heading"); }}
                   onClose={() => { opener.current = lineOpener.current; setLine(null); setFocus("opener"); }}
                 />
               )}

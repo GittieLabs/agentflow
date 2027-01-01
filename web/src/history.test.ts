@@ -45,6 +45,15 @@ describe("what is said after a change", () => {
     expect(said((steps) => disconnect(steps, "draft", "edit"))).toBe("edit no longer receives anything from draft. It receives the run's message.");
     expect(said((steps) => disconnect(steps, "draft", "save"), connect(OPEN, "draft", "save", false))).toBe("save no longer waits for draft.");
   });
+  it("says when text in the file that runs never used will go", () => {
+    const has = updateStep(OPEN, "edit", { others: { "inputs that aren't used": { tone: "Be kind", "length": "Short" } } });
+    const sides = connect(has, "save", "edit");
+    expect(whatHappened(has, sides)).toBe("edit now receives the output of draft and save. Runs never used tone and length in edit, and saving removes them from the file.");
+    expect(whatHappened(has, disconnect(has, "draft", "edit"))).toMatch(/ Runs never used tone and length in edit, /);
+    expect(whatHappened(has, updateStep(has, "edit", { inputs: [] }))).toMatch(/^Runs never used tone and length in edit, /);
+    expect(whatHappened(has, updateStep(has, "edit", { inputs: [result("draft", "title")] }))).toBe("");
+    expect(whatHappened(sides, disconnect(sides, "save", "edit"))).toBe("edit no longer receives anything from save.");
+  });
   it("names steps that come and go, and says nothing about the rest", () => {
     expect(said((steps) => addStep(steps, { after: "draft" }, { agent: "writer" }).steps)).toBe("writer was added.");
     expect(said((steps) => removeStep(steps, "edit"))).toBe("edit was deleted.");

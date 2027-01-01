@@ -51,26 +51,38 @@ export function useDrawing(drawing: Drawing | undefined, steps: { id: string }[]
     else drawing!.onConnect(from, to);
   };
 
+  const say = useRef(drawing?.onSay);
+  say.current = drawing?.onSay;
+  const canDraw = !!drawing;
+  // All the time, as a key can be pressed before the page has shown that a line was started
   useEffect(() => {
-    if (from === null) return;
+    if (!canDraw) return;
     const key = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || now.current.from === null) return;
       event.preventDefault(); // So that it doesn't leave the full window too
       cancel();
-      drawing?.onSay("");
+      say.current!("");
     };
     const second = (event: TouchEvent) => event.touches.length > 1 && cancel();
     document.addEventListener("keydown", key, true);
     document.addEventListener("touchstart", second, true);
     document.addEventListener("touchcancel", cancel, true);
+    // Something else on the page was pressed, with the keyboard too
+    const elsewhere = (event: MouseEvent) => {
+      if (now.current.from === null || (event.target instanceof Element && event.target.closest(".diagram"))) return;
+      cancel();
+      say.current!("");
+    };
+    document.addEventListener("click", elsewhere, true);
     addEventListener("blur", cancel);
     return () => {
       document.removeEventListener("keydown", key, true);
       document.removeEventListener("touchstart", second, true);
       document.removeEventListener("touchcancel", cancel, true);
+      document.removeEventListener("click", elsewhere, true);
       removeEventListener("blur", cancel);
     };
-  }, [from, cancel, drawing]);
+  }, [canDraw, cancel]);
 
   return {
     from, cancel,

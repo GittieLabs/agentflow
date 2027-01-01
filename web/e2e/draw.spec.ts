@@ -100,7 +100,7 @@ for (const kind of ["mouse", "touch"] as const) {
     test("letting go in an empty place adds a step there", async ({ page }) => {
       await open(page, `empty-${kind}`);
       await drag(page, await middle(dot(page, "draft")), await empty(page));
-      await expect(page.getByRole("region", { name: "Add a step after draft" })).toBeVisible();
+      await expect(page.getByRole("region", { name: "Add another step after draft" })).toBeVisible();
       await page.getByRole("list", { name: "What it can do" }).getByRole("button", { name: /^spare/ }).click();
       await expect(line(page, "draft", "spare")).toHaveCount(1);
       await expect(line(page, "draft", "facts")).toHaveCount(1); // Beside what followed it
@@ -207,7 +207,8 @@ for (const kind of ["mouse", "touch"] as const) {
       await press(page, await middle(graph(page).getByTitle("Add a step between draft and facts")));
       await expect(page.getByRole("region", { name: "Add a step between draft and facts" })).toBeVisible();
       await page.keyboard.press("Escape");
-      await press(page, await middle(graph(page).getByTitle("Add a step after draft")));
+      await press(page, await middle(graph(page).getByTitle("Add another step after draft")));
+      await expect(page.getByRole("region", { name: "Add another step after draft" })).toBeVisible();
       await page.getByRole("list", { name: "What it can do" }).getByRole("button", { name: /^spare/ }).click();
       await expect(line(page, "draft", "facts")).toHaveCount(1); // Beside it, not before it
       await expect(line(page, "draft", "spare")).toHaveCount(1);
@@ -217,6 +218,7 @@ for (const kind of ["mouse", "touch"] as const) {
       await expect(line(page, "draft", "facts")).toHaveClass(/chosen/);
       await button(page, "Remove this connection").click();
       await expect(line(page, "draft", "facts")).toHaveCount(0);
+      await expect(graph(page)).toBeFocused();
     });
   });
 }
@@ -251,6 +253,41 @@ test("the Delete key removes what is chosen, and asks if something uses it", asy
   await expect(graph(page).getByRole("button")).toHaveCount(2);
 });
 
+test("a thin line can't be pressed while editing", async ({ page }) => {
+  await open(page, "thin", ["{id: a, agent: writer, next: [b, d]}", "{id: b, agent: writer, inputs: {message: a.text}, next: c}",
+    "{id: d, agent: writer, inputs: {message: a.text}, next: c}", "{id: c, agent: writer, inputs: {x: a.text, y: b.text}}"]);
+  await box(page, "c").click();
+  const thin = page.locator(".react-flow__edge.farther");
+  await expect(thin).toHaveCount(1);
+  await expect(thin.locator(".react-flow__edge-interaction")).toHaveCount(0);
+  await expect(thin).toHaveCSS("pointer-events", "none");
+});
+
+for (const moved of [2, 6]) {
+  test(`a press on a dot that moves by ${moved} pixels is still a press`, async ({ page }) => {
+    await open(page, `shaky${moved}`);
+    const { x, y } = await middle(dot(page, "draft"));
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + moved, y);
+    await page.mouse.up();
+    await expect(said(page)).toContainText("Press the step that comes after draft.");
+  });
+}
+
+test("doing something else gives up a connection that was started", async ({ page }) => {
+  await open(page, "elsewhere");
+  const listed = page.getByRole("list", { name: "Steps" }).getByRole("button", { name: /^join / });
+  for (const other of [listed, box(page, "draft"), page.getByLabel("Description")]) {
+    await dot(page, "draft").click();
+    await expect(graph(page)).toHaveClass(/connecting/);
+    await other.click();
+    await expect(graph(page)).not.toHaveClass(/connecting/);
+  }
+  await box(page, "join").click();
+  await expect(line(page, "draft", "join")).toHaveCount(0);
+});
+
 /** Tab until something has the focus, as someone without a mouse would. */
 async function tabTo(page: Page, target: ReturnType<typeof button>) {
   await expect(target).toBeVisible();
@@ -267,14 +304,16 @@ test.describe.serial("the same workflow, built three ways", () => {
   for (const way of ["mouse", "touch", "keyboard"] as const) {
     test.describe(way, () => {
       test.use({ hasTouch: way === "touch" });
-      test(`with ${way}`, async ({ page }) => {
+      test(`with ${way}`, async ({ page }, { repeatEachIndex }) => {
         test.setTimeout(60_000);
+        const called = `Built by ${way}${repeatEachIndex ? ` ${repeatEachIndex}` : ""}`;
         await page.goto("/#token=browser-test-token");
         await expect(page.getByRole("heading", { name: "Choose what to run" })).toBeVisible();
         await page.goto("/#/new/workflow");
         const keys = way === "keyboard";
         const at = async (target: ReturnType<typeof box>) => {
-          await target.evaluate((element) => element.scrollIntoView({ block: "center" }));
+          // Only the page: the diagram puts itself back if it's scrolled inside
+          await target.evaluate((element) => (element.closest(".graph") ?? element).scrollIntoView({ block: "center" }));
           return middle(target);
         };
         const press = async (target: ReturnType<typeof box>) => {
@@ -302,9 +341,9 @@ test.describe.serial("the same workflow, built three ways", () => {
           await write("Step name", name);
         };
         const listed = (name: string) => page.getByRole("list", { name: "Steps" }).getByRole("button", { name: new RegExp(`^${name} `) });
-        const plus = (name: string) => graph(page).getByTitle(`Add a step after ${name}`, { exact: true });
+        const plus = (name: string) => graph(page).getByTitle(new RegExp(`^Add (a|another) step after ${name}$`));
 
-        await write("Name", `Built by ${way}`);
+        await write("Name", called);
         await write("Step name", "draft");
         if (keys) {
           await tabTo(page, page.getByLabel("What it does"));
@@ -349,8 +388,8 @@ test.describe.serial("the same workflow, built three ways", () => {
 
         await press(button(page, "Review and save"));
         await press(page.getByRole("region", { name: "What will change" }).getByRole("button", { name: "Save" }));
-        await expect(page).toHaveURL(new RegExp(`#/workflow/Built%20by%20${way}$`));
-        const text = readFileSync(fileOf(`built-by-${way}`), "utf8").replace(`Built by ${way}`, "Built");
+        await expect(page).toHaveURL(new RegExp(`#/workflow/${encodeURIComponent(called)}$`));
+        const text = readFileSync(fileOf(called.toLowerCase().replaceAll(" ", "-")), "utf8").replace(called, "Built");
         for (const part of ["facts: facts.text", "style: style.text", "message: draft.text"]) expect(text).toContain(part);
         built.set(way, text);
         expect(text).toBe(built.get("mouse"));

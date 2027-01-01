@@ -572,3 +572,38 @@ test("what can't be changed here in a line says why", async () => {
   expect(button("Remove this connection").disabled).toBe(true);
   expect(button("Add a step here").disabled).toBe(true);
 });
+
+const key = (name: string, more = {}) => fireEvent.keyDown(screen.getByRole("group", { name: /^Diagram/ }), { key: name, ...more });
+
+test("the Delete key never removes what wasn't chosen", async () => {
+  open();
+  await field("Step name");
+  await userEvent.click(button("To cut: passes its output"));
+  key("Delete");
+  const names = async () => (await list()).getAllByRole("button", { name: /^Add a step after/ }).length;
+  const before = await names();
+  key("Delete", { repeat: true }); // Held down
+  key("Delete"); // Pressed twice
+  expect(await names()).toBe(before);
+  expect(screen.queryByRole("region", { name: /^Delete/ })).toBeNull();
+  expect(document.querySelector(".said")!.textContent).toBe("To delete something else, choose its step or line first.");
+});
+
+test("the Delete key says why a line can't be removed here", async () => {
+  const made = open(withSteps(STEPS, { locked: { "steps.draft.next": "It is shared." } }));
+  await field("Step name");
+  await userEvent.click(button("To cut: passes its output"));
+  key("Delete");
+  expect(document.querySelector(".said")!.textContent).toBe("This connection can't be removed here. It is shared.");
+  expect(panel("draft", "cut")).toBeTruthy();
+  expect(last(made) ?? {}).toEqual({});
+});
+
+test("the keyboard focus stays when the only step is deleted, and when that is undone", async () => {
+  open(withSteps([step("only", [], null)]));
+  await field("Step name");
+  await userEvent.click(button("Delete step"));
+  await waitFor(() => expect(document.activeElement).toBe(button("Add the first step")));
+  await userEvent.click(button("Undo: delete only"));
+  await waitFor(() => expect(document.activeElement?.textContent).toMatch(/^only/));
+});

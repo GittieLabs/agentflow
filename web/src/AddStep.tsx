@@ -19,8 +19,8 @@ interface Option {
   does: Does;
 }
 
-const titleFor = ({ after, before }: Place) =>
-  (after === null ? "Add a step at the start" : before !== undefined ? `Add a step between ${after} and ${before}` : `Add a step after ${after}`);
+const titleFor = ({ after, before, branch }: Place) =>
+  (after === null ? "Add a step at the start" : before !== undefined ? `Add a step between ${after} and ${before}` : `Add ${branch ? "another" : "a"} step after ${after}`);
 
 export function AddStep({ place, agents, handlers, onChoose, onClose }: Props) {
   const [search, setSearch] = useState("");
