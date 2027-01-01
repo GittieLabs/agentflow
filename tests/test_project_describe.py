@@ -27,7 +27,7 @@ def split(message, prior_outputs):
 ''',
     "tools/_shared.py": "WORD = 1\n",
     "context/agents/writer.prompt.md":
-        "---\nname: writer\ndescription: Writes things\ncontext_files: [shared/style.context.md]\n"
+        "---\nname: writer\nreturns: {items: list}\ndescription: Writes things\ncontext_files: [shared/style.context.md]\n"
         "---\nWrite about {{topic}} on {{date}}.",
     "context/agents/checker.prompt.md":
         "---\nname: checker\ncontext_files: [shared/when.context.md]\n---\nCheck {{loop_item}}.",
@@ -87,7 +87,7 @@ def test_what_can_be_run(make):
 
 def test_loop_names_outside_repeated_steps_are_still_reported(make):
     found = make({
-        "context/agents/writer.prompt.md": "---\nname: writer\n---\n{{loop_item}} {{topic}}",
+        "context/agents/writer.prompt.md": "---\nname: writer\nreturns: {items: list}\n---\n{{loop_item}} {{topic}}",
     }).describe()
     [problem] = found.problems
     assert problem.severity == "warning" and "loop_item" in problem.message

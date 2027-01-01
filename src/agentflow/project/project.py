@@ -318,7 +318,7 @@ class Project:
             self.folder, settings, self._python, self._env,
             running=running,
             extra_tools=opened.tool_names if opened else None,
-            extra_handlers=set(opened.handlers) if opened else None,
+            extra_handlers=opened.handlers if opened else None,
             variables=variables, settings_problems=problems, files=files,
         )
         return settings, self._hide(found.problems), found
