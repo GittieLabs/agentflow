@@ -24,6 +24,8 @@ from agentflow.events import (
     HANDLER_RESULT,
     ERROR,
 )
+from agentflow.results import ResultError
+from agentflow.tools.decorators import HANDLER_ATTRIBUTE, results_of
 from agentflow.types import NodeOutput
 from agentflow.workflow.dag import WorkflowDAG
 from agentflow.workflow.node import NodeRunner
@@ -93,7 +95,13 @@ class WorkflowExecutor:
         self._dag = WorkflowDAG(config)
         self._factory = runner_factory
         self._events = event_bus
-        self._handlers = handlers or {}
+        self._handlers = {
+            # A decorated function checks what it promised only when called this way
+            name: getattr(fn, HANDLER_ATTRIBUTE).call
+            if hasattr(fn, HANDLER_ATTRIBUTE) and results_of(fn) else fn
+            for name, fn in (handlers or {}).items()
+        }
+        self._returns: dict[str, tuple[str, ...] | None] = {}  # Promised by each step's agent
 
     @property
     def dag(self) -> WorkflowDAG:
@@ -205,12 +213,7 @@ class WorkflowExecutor:
                         logger.error("Node %s failed: %s", nid, result)
                         if self._dag.nodes[nid].on_error == "abort":
                             raise WorkflowNodeError(nid, result) from result
-                        outputs[nid] = NodeOutput(
-                            node_id=nid,
-                            agent_id="",
-                            text=f"Error: {result}",
-                            metadata={"error": True},
-                        )
+                        outputs[nid] = await self._failed(nid, result)
                     else:
                         outputs[nid] = result
                     completed.add(nid)
@@ -226,12 +229,7 @@ class WorkflowExecutor:
                     logger.error("Node %s failed: %s", nid, exc)
                     if self._dag.nodes[nid].on_error == "abort":
                         raise WorkflowNodeError(nid, exc) from exc
-                    outputs[nid] = NodeOutput(
-                        node_id=nid,
-                        agent_id="",
-                        text=f"Error: {exc}",
-                        metadata={"error": True},
-                    )
+                    outputs[nid] = await self._failed(nid, exc)
                 completed.add(nid)
 
             # Opportunistically harvest any background tasks that finished
@@ -272,14 +270,35 @@ class WorkflowExecutor:
                 logger.error("Node %s failed: %s", nid, exc)
                 if self._dag.nodes[nid].on_error == "abort":
                     raise WorkflowNodeError(nid, exc) from exc
-                result = NodeOutput(
-                    node_id=nid,
-                    agent_id="",
-                    text=f"Error: {exc}",
-                    metadata={"error": True},
-                )
+                result = await self._failed(nid, exc)
             outputs[nid] = result
             completed.add(nid)
+
+    async def _failed(self, node_id: str, exc: BaseException) -> NodeOutput:
+        """Return the output of a step that failed, with what it had promised."""
+        node = self._dag.nodes[node_id]
+        if node.foreach:
+            # It makes one list, whatever it repeats
+            returns = ("results",) if isinstance(exc, ResultError) else None
+        elif node.handler:
+            returns = tuple(results_of(self._handlers.get(node.handler)) or ()) or None
+        else:
+            returns = await self._promised(node_id)
+        return NodeOutput(
+            node_id=node_id, agent_id="", text=f"Error: {exc}", metadata={"error": True},
+            returns=returns,
+        )
+
+    async def _promised(self, node_id: str) -> tuple[str, ...] | None:
+        if node_id in self._returns:
+            return self._returns[node_id]
+        try:  # It failed before its agent was needed
+            runner = self._factory(node_id)
+            if asyncio.iscoroutine(runner):
+                runner = await runner
+            return getattr(runner, "returns", None)
+        except Exception:
+            return None
 
     async def _run_node(self, node_id: str, *args: Any) -> NodeOutput:
         """Execute a single node, and report a failure as soon as it happens."""
@@ -314,6 +333,7 @@ class WorkflowExecutor:
                 text=initial_message,
             )
 
+        NodeRunner.check_promised(node, effective_outputs)
         if self._events:
             started: dict[str, Any] = {"node": node_id}
             if node.foreach:
@@ -362,6 +382,7 @@ class WorkflowExecutor:
         runner = self._factory(node_id)
         if asyncio.iscoroutine(runner):
             runner = await runner
+        self._returns[node_id] = getattr(runner, "returns", None)
 
         return await runner.run(
             prior_outputs=prior_outputs,
@@ -400,6 +421,7 @@ class WorkflowExecutor:
                 metadata=result.metadata,
                 messages=result.messages,
                 iterations=result.iterations,
+                returns=result.returns,
             )
 
         # Emit handler result so observers can react to handler outputs

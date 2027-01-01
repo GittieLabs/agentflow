@@ -22,6 +22,7 @@ from agentflow.tools.decorators import (
     HandlerInfo,
     ToolInfo,
     handler,
+    results_of,
 )
 from agentflow.tools.registry import ToolRegistry
 from agentflow.types import NodeOutput
@@ -76,7 +77,8 @@ class ProjectSetup:
             return fn(message, prior_outputs)
 
         call.__name__ = name
-        self.handlers[name] = getattr(handler(call), HANDLER_ATTRIBUTE).call
+        described = handler(call, returns=results_of(fn))
+        self.handlers[name] = getattr(described, HANDLER_ATTRIBUTE).call
 
 
 def _names(dispatcher: ToolDispatcher) -> set[str]:

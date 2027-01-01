@@ -209,12 +209,12 @@ def _read_part(
     return Part(**found.model_dump(exclude={"each"})) if found else None
 
 
-def _did_you_mean(name: str, known: tuple[str, ...], joined: str = "and") -> str:
+def _did_you_mean(name: str, known: tuple[str, ...], word: str = "and") -> str:
     match = difflib.get_close_matches(name.lower(), known, n=1, cutoff=0.6)
-    return f"Did you mean '{match[0]}'?" if match else f"Use {_joined(known, joined)}."
+    return f"Did you mean '{match[0]}'?" if match else f"Use {joined(known, word)}."
 
 
-def _joined(names: Any, word: str) -> str:
+def joined(names: Any, word: str = "and") -> str:
     *most, last = names
     return f"{', '.join(most)} {word} {last}" if most else last
 
@@ -331,7 +331,7 @@ def _checked(result: Part, value: Any, what: str, exact: bool, wrong: list[str])
             return _checked_items(result, value, what, exact, wrong)
         found, needed = None, "a list"
     elif result.kind == "choice":
-        found, needed = _choice(result.choices, value, exact), _joined(result.choices, "or")
+        found, needed = _choice(result.choices, value, exact), joined(result.choices, "or")
     else:
         read, needed = _READ[result.kind]
         found = read(value, exact)
@@ -350,7 +350,7 @@ def _checked_items(
         if each is None:
             checked.append(_checked(Part(kind="text"), item, f"{here},", exact, wrong))
         elif not isinstance(item, Mapping):
-            wrong.append(f"{here}, was {_shown(item)}. It has to have {_joined(each, 'and')}.")
+            wrong.append(f"{here}, was {_shown(item)}. It has to have {joined(each, 'and')}.")
         else:
             if exact:
                 wrong += [f"{here}: `{name}` isn't one of its parts." for name in item
