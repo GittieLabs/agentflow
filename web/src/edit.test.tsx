@@ -16,7 +16,7 @@ const VALUES = {
 };
 const OPENED = {
   kind: "agent", name: "writer", file: "context/agents/writer.prompt.md", hash: "h1", values: VALUES,
-  others: { temperature: 0.2 }, problems: [], locked: {}, unreadable: null,
+  same_name: [], others: { temperature: 0.2 }, problems: [], locked: {}, unreadable: null,
   used_by: [{ kind: "workflow", name: "report", file: "w.md" }],
 };
 const text = (name: string) => ({ name: `shared/${name}.context.md`, label: name, used_by: [], editable: true, file: `context/shared/${name}.context.md` });
@@ -232,7 +232,7 @@ test("a file whose settings can't be read shows its text and earlier versions", 
 
 test("a new agent", async () => {
   const made = open("#/new/agent", {
-    "POST /api/edit/open": { body: { ...OPENED, name: "", file: null, hash: null, values: { body: "" }, others: {}, used_by: [] } },
+    "POST /api/edit/open": { body: { ...OPENED, name: "", file: null, hash: null, values: { body: "" }, same_name: [], others: {}, used_by: [] } },
     "POST /api/edit/save": { body: { name: "Poet" } },
   });
   expect(await screen.findByRole("heading", { name: "New agent" })).toBeTruthy();
@@ -292,7 +292,7 @@ test("edits to a file that was deleted can be discarded", async () => {
 
 test("an earlier version that the form can't show can still be restored", async () => {
   const made = open("#/restore/agent/v%2F1.md", {
-    "POST /api/edit/open": { body: { ...OPENED, name: "", hash: null, values: {}, others: {}, used_by: [], locked: { body: "x" }, unreadable: "name: [" } },
+    "POST /api/edit/open": { body: { ...OPENED, name: "", hash: null, values: {}, same_name: [], others: {}, used_by: [], locked: { body: "x" }, unreadable: "name: [" } },
     "POST /api/edit/preview": { body: PREVIEW },
   });
   expect(await screen.findByText("name: [")).toBeTruthy();

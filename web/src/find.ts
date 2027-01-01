@@ -36,3 +36,7 @@ export function usedBy(agents: string[]): string {
   if (!agents.length) return "Not used";
   return `Used by ${inWords(agents.length > 3 ? [...agents.slice(0, 2), `${agents.length - 2} more`] : agents)}`;
 }
+
+/** What an address leads to: a name, or a file if others have the same name. */
+export const findAt = <T extends { name: string; file: string; address?: string }>(items: T[], address: string): T | undefined =>
+  items.find((item) => item.address === address) ?? items.find(({ name }) => name === address) ?? items.find(({ file }) => file === address);

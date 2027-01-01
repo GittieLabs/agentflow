@@ -13,7 +13,7 @@ const PROJECT = {
   agents: [agent("writer"), agent("editor")], texts: [STYLE], deleted: [] as object[],
 };
 const OPENED = {
-  kind: "text", name: STYLE.name, file: "context/shared/style.context.md", hash: "h1", others: {}, problems: [], locked: {},
+  kind: "text", name: STYLE.name, file: "context/shared/style.context.md", hash: "h1", same_name: [], others: {}, problems: [], locked: {},
   unreadable: null, values: { name: "style", body: "Be **brief**." }, used_by: [{ kind: "agent", name: "writer", file: "w.md" }],
 };
 const VERSION = { id: "a/1.md", kind: "text", name: STYLE.name, saved_at: "2026-12-31T10:00:00Z", why: "deleted" };

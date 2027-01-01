@@ -125,7 +125,8 @@ function useSections(project: string, query: string, place: string): (section: s
   const first = useRef(true);
   const page = /^#\/(?:edit\/|new\/)?(workflow|agent|text|run)\b/.exec(place)?.[1];
   useEffect(() => {
-    if (!first.current && page) setChosen((now) => ({ ...now, [page]: true }));
+    // On a narrow screen the list is above, and would push down what was opened
+    if (!first.current && page && !isNarrow()) setChosen((now) => ({ ...now, [page]: true }));
     first.current = false;
   }, [page, place]);
   const closedNow = closed.query === query ? closed.sections : [];

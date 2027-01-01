@@ -93,6 +93,15 @@ test("on a narrow screen everything starts closed, unless a run waits", async ()
   expect((await section("Agents")).open).toBe(false);
 });
 
+test("on a narrow screen, opening something doesn't push it down", async () => {
+  narrow(true);
+  open();
+  await section("Agents");
+  act(() => { location.hash = "#/agent/writer"; });
+  await screen.findByRole("heading", { name: "writer" });
+  expect((await section("Agents")).open).toBe(false);
+});
+
 test("names have what they are for under them, and links are called by their names", async () => {
   open();
   const writer = await screen.findByRole("link", { name: "writer" });

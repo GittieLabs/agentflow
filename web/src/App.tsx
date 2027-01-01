@@ -103,7 +103,7 @@ export function App() {
     setDraft(null);
     go(`#/run/${id}`);
   };
-  const deleted = () => go("#/");
+  const deleted = (to = "#/") => go(to);
   return (
     <div className="page">
       <Sidebar project={project} runs={runs} place={location.hash} />

@@ -148,6 +148,7 @@ main > .notice { margin-bottom: 1rem; }
 nav li a.create { color: var(--run); font-weight: 650; }
 .actions, .versions, .used-by { display: grid; gap: 0.75rem; }
 .actions section.notice { display: grid; gap: 0.75rem; justify-items: start; }
+.same-name { display: grid; gap: 0.75rem; justify-items: start; max-width: 52rem; }
 .versions ul { display: grid; gap: 0.5rem; max-width: 42rem; }
 .versions li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.6rem 1rem; background: var(--plate); border-radius: 4px; }
 .editor .notice { display: grid; gap: 0.75rem; }

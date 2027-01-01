@@ -3,7 +3,8 @@ import { asApiError, call, type Choices, type EditKind, type EditStart, type Pro
 import { AgentFields, Body } from "./AgentFields";
 import { ProblemList } from "./App";
 import { useEdit, type Editing } from "./edit";
-import { mistakesIn, TextField } from "./Field";
+import { fieldId, mistakesIn, TextField } from "./Field";
+import { findAt } from "./find";
 import { Versions } from "./Manage";
 import { Review } from "./Review";
 import { WorkflowFields } from "./WorkflowFields";
@@ -36,11 +37,22 @@ export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
     }
   }, [kind]);
 
-  const called = (name: string) => project.texts.find((text) => text.name === name)?.label ?? name;
+  const shared = start.source === "file" && !!opened?.same_name.length;
+  const ready = opened !== null && (kind === "text" || choices !== null);
+  useEffect(() => {
+    if (!shared || !ready) return; // Its name is what has to change
+    const name = document.getElementById(fieldId("name"));
+    if (!(name instanceof HTMLInputElement)) return;
+    name.focus();
+    name.select();
+  }, [shared, ready]);
+
+  const called = (address: string) => (kind === "text" ? project.texts.find(({ name }) => name === address)?.label
+    : findAt(kind === "agent" ? project.agents : project.workflows, address)?.name) ?? address;
   const title = start.source === "new" ? `New ${WORDS[kind]}`
     : start.source === "copy" ? `Copy of ${called(start.name)}`
       : start.source === "file" ? `Edit ${called(start.name)}` : `Restore ${opened?.values.name ?? ""}`;
-  if (!opened || (kind !== "text" && !choices)) {
+  if (!ready) {
     const wrong = problem?.message || failed;
     return <section><h2>{title}</h2><p role={wrong ? "alert" : undefined}>{wrong || "Loading…"}</p></section>;
   }
@@ -48,7 +60,8 @@ export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
     <Review
       editing={editing} whole={start.source === "version"}
       noTry={kind === "text" && preview?.tries.length === 0 ? "No agent uses this yet, so there's nothing to try it with." : ""}
-      onSaved={(name) => onSaved(kind, name)} onStarted={onStarted}
+      // Without a new name, it is still where it was
+      onSaved={(name) => onSaved(kind, start.source === "file" && name === opened.name ? start.name : name)} onStarted={onStarted}
     />
   );
   if (opened.unreadable !== null) {
@@ -61,7 +74,7 @@ export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
             : "Restore an earlier version, or correct the file by hand."}
         </p>
         <ProblemList problems={opened.problems} />
-        {start.source === "file" && <Versions kind={kind} name={opened.name} />}
+        {start.source === "file" && <Versions kind={kind} name={start.name} />}
         {opened.file && <h3>{opened.file}</h3>}
         <pre className="notice">{opened.unreadable}</pre>
         {earlier && problem && <p className="notice bad" role="alert">{problem.message}</p>}

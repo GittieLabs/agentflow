@@ -86,3 +86,30 @@ test("the whole of a row can be pressed, and says what isn't committed", async (
   await expect(page).toHaveURL(/#\/agent\/new$/);
   await expect(page.getByRole("link", { name: "new", exact: true })).toHaveAttribute("aria-current", "page");
 });
+
+test("two agents with the same name: each opens, and renaming one lets the workflow run", async ({ page }) => {
+  const link = (name: string) => sidebar(page).getByRole("link", { name, exact: true });
+  const writers = sidebar(page).getByRole("listitem").filter({ has: page.getByRole("link", { name: /^Writer/ }) });
+  await expect(writers).toHaveCount(2);
+  await expect(writers.first()).toContainText("first-writer.prompt.md. Writes the news");
+  await page.getByRole("link", { name: /^Uses Writer/ }).click();
+  await expect(page.getByText("Correct the errors below to run this.")).toBeVisible();
+  await writers.last().getByRole("link").click();
+  await expect(page.getByRole("region", { name: "Two files use this name" })).toContainText("The other is context/agents/first-writer.prompt.md.");
+  await expect(page.getByText("This comes from context/agents/second-writer.prompt.md.")).toBeVisible();
+  await shot(page, "same-name");
+  await page.getByRole("link", { name: "Rename this one" }).click();
+  await expect(page.getByLabel("Name", { exact: true })).toBeFocused();
+  await page.keyboard.type("Poet");
+  await expect(page.getByText("Uses Writer uses 'Writer', which will now be the one in context/agents/first-writer.prompt.md.")).toBeVisible();
+  await page.getByRole("button", { name: "Review and save" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/#\/agent\/Poet$/);
+  await link("Writer").click();
+  await expect(page.getByRole("region", { name: "Two files use this name" })).toHaveCount(0);
+  await link("Uses Writer").click();
+  await expect(page.getByRole("heading", { name: "Uses Writer" })).toBeVisible();
+  await page.getByLabel("Message").fill("tea");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Answer" })).toBeVisible();
+});

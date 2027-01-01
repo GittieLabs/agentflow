@@ -22,7 +22,7 @@ const STEPS = [
 ];
 const FILE = "context/workflows/report.workflow.md";
 const OPENED = {
-  kind: "workflow", name: "report", file: FILE, hash: "h1", others: { trigger: "api" }, problems: [] as Problem[],
+  kind: "workflow", name: "report", file: FILE, hash: "h1", same_name: [], others: { trigger: "api" }, problems: [] as Problem[],
   values: { name: "report", description: "", steps: STEPS, body: "For developers" }, locked: {}, unreadable: null, used_by: [],
 };
 const CHOICES = {
@@ -244,7 +244,7 @@ test("a step of mine and one of theirs with the same name stay apart, even after
 
 test("a new workflow starts with one step, and nothing is unsaved yet", async () => {
   const made = open({
-    "POST /api/edit/open": { body: { ...OPENED, name: "", file: null, hash: null, others: {}, values: { steps: [] } } },
+    "POST /api/edit/open": { body: { ...OPENED, name: "", file: null, hash: null, same_name: [], others: {}, values: { steps: [] } } },
   }, "#/new/workflow");
   await screen.findByRole("heading", { name: "New workflow" });
   expect((await field("Step name")).value).toBe("step-1");
