@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { asApiError, call, type Draft, type EditKind, type EditStart, type Kind, type Project, type RunSummary } from "./api";
+import { asApiError, call, type Draft, type EditKind, type EditStart, type GitFile, type Kind, type Project, type RunSummary } from "./api";
+import { CommitPage } from "./Commit";
 import { Editor } from "./Editor";
+import { findAt } from "./find";
 import { usePolling } from "./live";
 import { addressOf, EditingOff, TextPage } from "./Manage";
 import { RunView } from "./RunView";
@@ -11,9 +13,11 @@ import { StartForm } from "./StartForm";
 type Place =
   | { page: Kind | "run" | "text"; name: string }
   | { page: "edit"; kind: EditKind; start: EditStart }
+  | { page: "commit" }
   | null;
 
 function readPlace(): Place {
+  if (location.hash === "#/commit") return { page: "commit" };
   const made = /^#\/new\/(agent|text|workflow)$/.exec(location.hash);
   if (made) return { page: "edit", kind: made[1] as EditKind, start: { source: "new" } };
   const [, page, rest] = /^#\/(workflow|agent|run|text|edit|copy|restore)\/(.+)$/.exec(location.hash) ?? [];
@@ -38,6 +42,7 @@ export function App() {
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [offline, setOffline] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [saved, setSaved] = useState(""); // The address of what was just saved
   const main = useRef<HTMLElement>(null);
   const signOut = useCallback(() => setSignedIn(false), []);
 
@@ -72,6 +77,8 @@ export function App() {
     }
   }, [signOut]);
   usePolling(refresh, signedIn === true);
+
+  useEffect(() => setSaved((now) => (now === location.hash ? now : "")), [place]);
 
   const waiting = runs.reduce((total, run) => total + run.waiting, 0);
   const name = project?.name ?? "AgentFlow";
@@ -114,6 +121,10 @@ export function App() {
             Restart the server to use your changes to {project.restart_needed.join(", ")}.
           </p>
         )}
+        {saved !== "" && isUncommitted(project, place) && (
+          <p className="notice" role="status">Saved. It isn't committed yet. <a href="#/commit">See what to commit</a></p>
+        )}
+        {place?.page === "commit" && <CommitPage project={project} />}
         {place === null && <Welcome project={project} />}
         {place?.page === "run" && (
           <RunView
@@ -127,7 +138,11 @@ export function App() {
           : (
             <Editor
               key={location.hash} project={project} kind={place.kind} start={place.start}
-              onSaved={(kind, name) => go(addressOf(kind, name))} onStarted={started}
+              onSaved={(kind, name) => {
+                go(addressOf(kind, name));
+                setSaved(location.hash);
+              }}
+              onStarted={started}
             />
           ))}
         {(place?.page === "workflow" || place?.page === "agent") && (
@@ -140,6 +155,14 @@ export function App() {
       </main>
     </div>
   );
+}
+
+/** Whether what a page shows has a version that Git doesn't have yet. */
+function isUncommitted(project: Project, place: Place): boolean {
+  if (place?.page !== "agent" && place?.page !== "workflow" && place?.page !== "text") return false;
+  const all = { agent: project.agents, workflow: project.workflows, text: project.texts }[place.page];
+  const state = findAt<{ name: string; file: string; git?: GitFile | null }>(all, place.name)?.git?.state;
+  return state === "changed" || state === "new";
 }
 
 function Welcome({ project }: { project: Project }) {

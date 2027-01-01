@@ -1,9 +1,9 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test } from "vitest";
 import { App } from "./App";
 import { GitState } from "./GitState";
-import { named, serve } from "./testing";
+import { FakeEventSource, named, serve } from "./testing";
 
 const AT = "2026-12-14T12:00:00+00:00";
 const git = (state: string, commit: string | null = "a1b2c3d") => ({ state, commit, committed_at: commit && AT }) as never;
@@ -136,4 +136,118 @@ test("a file's link works once its name is its own", async () => {
   open(at("agent", TWO), { agents: [agent("writer", { file: TWO })] }, { "POST /api/runs": { body: { id: "r1" } } });
   expect(await screen.findByRole("heading", { name: "writer", level: 2 })).toBeTruthy();
   expect(main().getByRole("link", { name: "Edit" }).getAttribute("href")).toBe("#/edit/agent/writer");
+});
+
+// ── What to commit ───────────────────────────────────────────────────────────
+
+const WRITER = agent("writer", { file: ONE, git: git("changed") });
+const COMMANDS = [`git add -- ${ONE} tools/new.py`, `git commit -m 'Update 3 files' -- ${ONE} context/agents/old.prompt.md tools/new.py`];
+const WAITING = { files: [[ONE, "changed"], ["context/agents/old.prompt.md", "deleted"], ["tools/new.py", "new"]], commands: COMMANDS, merging: false };
+const NOTHING = { files: [], commands: [], merging: false };
+const sidebar = () => within(screen.getByRole("navigation"));
+
+test("the sidebar says how many files there are to commit", async () => {
+  open("", { to_commit: WAITING });
+  expect((await screen.findByRole("link", { name: "3 files to commit" })).getAttribute("href")).toBe("#/commit");
+});
+
+test.each([[{ to_commit: NOTHING }], [{ to_commit: null }], [{}]])("nothing to say about committing: %j", async (project) => {
+  open("", project);
+  await screen.findByRole("heading", { name: "Choose what to run" });
+  expect(sidebar().queryByText(/commit/)).toBeNull();
+});
+
+test("what to commit, with the command to copy", async () => {
+  const user = userEvent.setup(); // Also stands in for the clipboard
+  open("#/commit", { agents: [WRITER], to_commit: WAITING });
+  const files = within(await screen.findByRole("list", { name: "Files" })).getAllByRole("listitem");
+  expect(files.map(({ textContent }) => textContent)).toEqual([`${ONE} Changed`, "context/agents/old.prompt.md Deleted", "tools/new.py New"]);
+  expect(within(files[0]!).getByRole("link").getAttribute("href")).toBe("#/agent/writer");
+  expect(within(files[1]!).queryByRole("link")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Copy" }));
+  expect(await screen.findByText("Copied")).toBeTruthy();
+  expect(await navigator.clipboard.readText()).toBe(COMMANDS.join("\n"));
+});
+
+test("if the browser won't copy, the command is chosen instead", async () => {
+  const user = userEvent.setup();
+  open("#/commit", { to_commit: WAITING });
+  await screen.findByRole("list", { name: "Files" });
+  Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+  await user.click(screen.getByRole("button", { name: "Copy" }));
+  expect(await screen.findByText(/^It's selected\./)).toBeTruthy();
+  expect(String(getSelection())).toBe(COMMANDS.join("\n"));
+});
+
+test.each([
+  [{ to_commit: { ...WAITING, commands: [], merging: true } }, /Finish the merge in Git first/],
+  [{ to_commit: NOTHING }, /Everything is committed/],
+  [{ to_commit: null }, /Git has nothing to say/],
+  [{ git_missing: "here" }, /Git isn't installed on this computer/],
+])("when there is no command: %j", async (project, said) => {
+  open("#/commit", project);
+  expect(await screen.findByText(said)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
+});
+
+test("without Git in the container, the page says which line to add", async () => {
+  open("#/commit", { git_missing: "docker" });
+  expect((await screen.findByRole("link", { name: "Git isn't installed here" })).getAttribute("href")).toBe("#/commit");
+  expect(main().getByText(/^RUN apt-get update/)).toBeTruthy();
+});
+
+test.each([["changed", true], ["new", true], ["committed", false], ["ignored", false], [null, false]])(
+  "after saving, with a file that is %s", async (state, said) => {
+    open("#/edit/agent/writer", { agents: [{ ...WRITER, git: state && git(state) }] }, {
+      "POST /api/edit/open": { body: { ...OPENED, file: ONE, same_name: [] } }, "POST /api/edit/save": { body: { name: "writer" } },
+      "POST /api/edit/preview": { body: { name: "writer", files: [{ file: ONE, was: null, lines: [] }], problems: [], blocked: false, tries: [] } },
+    });
+    await userEvent.type(await screen.findByRole("textbox", { name: "Description" }), "x");
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Review and save" }).disabled).toBe(false));
+    await userEvent.click(screen.getByRole("button", { name: "Review and save" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/This comes from/);
+    expect(!!screen.queryByText(/Saved\. It isn't committed yet\./)).toBe(said);
+    if (!said) return;
+    expect(screen.getByRole("link", { name: "See what to commit" }).getAttribute("href")).toBe("#/commit");
+    await userEvent.click(sidebar().getByRole("link", { name: "article" }));
+    await waitFor(() => expect(screen.queryByText(/isn't committed yet/)).toBeNull());
+    await userEvent.click(sidebar().getByRole("link", { name: "writer" }));
+    await screen.findByText(/This comes from/);
+    expect(screen.queryByText(/isn't committed yet/)).toBeNull();
+  });
+
+// ── Versions used ────────────────────────────────────────────────────────────
+
+const used = (file: string, state: string | null, changes: object = {}) => ({
+  file, kind: "agent", name: file, maybe: false, state, commit: "a1b2c3d", committed_at: AT, ...changes });
+const RUN = {
+  id: "1", kind: "agent", target: "writer", message: "tea", variables: {}, status: "completed", started_at: AT, updated_at: AT, finished_at: AT,
+  tokens: {}, answer: "", error: null, steps: {}, graph: [{ id: "writer", agent: "writer", handler: null, repeats: false, next: [] }],
+};
+const showRun = async (files?: object[]) => {
+  open("#/run/1");
+  await waitFor(() => expect(FakeEventSource.open).toHaveLength(1));
+  act(() => FakeEventSource.open[0]!.send("state", { run: { ...RUN, ...(files && { files }) }, approvals: [], mine: false }));
+  await screen.findByRole("heading", { name: "writer", level: 2 });
+};
+
+test("a run says which versions it used", async () => {
+  await showRun([
+    used("a", "committed"), used("b", "changed"), used("c", "new", { commit: null }), used("d", "unsaved"), used("e", "ignored", { commit: null }),
+    used("f", "committed", { maybe: true }), used("g", null, { commit: null }), used("h", "committed", { commit: null }),
+  ]);
+  const section = screen.getByRole("heading", { name: "Versions used" }).closest("details")!;
+  expect(section.open).toBe(false);
+  expect([...section.querySelectorAll("li")].map(({ textContent }) => textContent)).toEqual([
+    "a Committed in a1b2c3d, Dec 14, 2026.",
+    "b Changed since a1b2c3d, Dec 14, 2026, so that commit isn't exactly what ran.",
+    "c Wasn't in Git.", "d Not saved.", "e Git ignored this file.",
+    "f Could use. Committed in a1b2c3d, Dec 14, 2026.", "g ", "h Committed.",
+  ]);
+});
+
+test.each([[undefined], [[]]])("a run from before, or without Git, says nothing: %j", async (files) => {
+  await showRun(files);
+  expect(screen.queryByText("Versions used")).toBeNull();
 });

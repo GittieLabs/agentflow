@@ -20,6 +20,8 @@ export function Sidebar({ project, runs, place }: Props) {
   const sections = useSections(project.name, query, place);
   const waiting = runs.reduce((total, run) => total + run.waiting, 0);
 
+  const waitingFiles = project.to_commit?.files.length ?? 0;
+
   const about = subtitles([...workflows, ...agents]);
   const listed: Record<"workflow" | "agent" | "text", Listed[]> = {
     workflow: workflows.map((target, index) => ({ ...target, label: target.name, about: about[index]! })),
@@ -52,6 +54,13 @@ export function Sidebar({ project, runs, place }: Props) {
   return (
     <nav aria-label="Project">
       <h1><a href="#/">{project.name}</a></h1>
+      {(waitingFiles > 0 || project.git_missing) && (
+        <p className="committing">
+          <a href="#/commit" aria-current={place === "#/commit" ? "page" : undefined}>
+            {project.git_missing ? "Git isn't installed here" : `${waitingFiles} ${waitingFiles === 1 ? "file" : "files"} to commit`}
+          </a>
+        </p>
+      )}
       {many && <Find typed={typed} onType={setTyped} query={query} total={total} />}
       {targets("Workflows", "workflow", "New workflow")}
       {targets("Agents", "agent", "New agent")}

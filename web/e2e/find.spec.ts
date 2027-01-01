@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { expect, test as base, type Page } from "@playwright/test";
 
 /** The large project, signed in. Fails if anything breaks, or is asked of another website. */
@@ -77,39 +78,85 @@ for (const width of [1280, 390]) {
   });
 }
 
-test("the whole of a row can be pressed, and says what isn't committed", async ({ page }) => {
-  const row = (name: string) => sidebar(page).getByRole("listitem").filter({ has: page.getByRole("link", { name, exact: true }) });
-  await expect(row("plain").first()).toContainText(/Changed since [0-9a-f]{7}/);
-  await expect(row("new")).toContainText("Not in Git yet");
-  await expect(row("other")).not.toContainText(/Git|Changed/);
-  await row("new").click({ position: { x: 20, y: 45 } }); // On its description
-  await expect(page).toHaveURL(/#\/agent\/new$/);
-  await expect(page.getByRole("link", { name: "new", exact: true })).toHaveAttribute("aria-current", "page");
-});
+// These change the project, so they take turns
+test.describe.serial("changing it", () => {
+  test("the whole of a row can be pressed, and says what isn't committed", async ({ page }) => {
+    const row = (name: string) => sidebar(page).getByRole("listitem").filter({ has: page.getByRole("link", { name, exact: true }) });
+    await expect(row("plain").first()).toContainText(/Changed since [0-9a-f]{7}/);
+    await expect(row("new")).toContainText("Not in Git yet");
+    await expect(row("other")).not.toContainText(/Git|Changed/);
+    await row("new").click({ position: { x: 20, y: 45 } }); // On its description
+    await expect(page).toHaveURL(/#\/agent\/new$/);
+    await expect(page.getByRole("link", { name: "new", exact: true })).toHaveAttribute("aria-current", "page");
+  });
 
-test("two agents with the same name: each opens, and renaming one lets the workflow run", async ({ page }) => {
-  const link = (name: string) => sidebar(page).getByRole("link", { name, exact: true });
-  const writers = sidebar(page).getByRole("listitem").filter({ has: page.getByRole("link", { name: /^Writer/ }) });
-  await expect(writers).toHaveCount(2);
-  await expect(writers.first()).toContainText("first-writer.prompt.md. Writes the news");
-  await page.getByRole("link", { name: /^Uses Writer/ }).click();
-  await expect(page.getByText("Correct the errors below to run this.")).toBeVisible();
-  await writers.last().getByRole("link").click();
-  await expect(page.getByRole("region", { name: "Two files use this name" })).toContainText("The other is context/agents/first-writer.prompt.md.");
-  await expect(page.getByText("This comes from context/agents/second-writer.prompt.md.")).toBeVisible();
-  await shot(page, "same-name");
-  await page.getByRole("link", { name: "Rename this one" }).click();
-  await expect(page.getByLabel("Name", { exact: true })).toBeFocused();
-  await page.keyboard.type("Poet");
-  await expect(page.getByText("Uses Writer uses 'Writer', which will now be the one in context/agents/first-writer.prompt.md.")).toBeVisible();
-  await page.getByRole("button", { name: "Review and save" }).click();
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page).toHaveURL(/#\/agent\/Poet$/);
-  await link("Writer").click();
-  await expect(page.getByRole("region", { name: "Two files use this name" })).toHaveCount(0);
-  await link("Uses Writer").click();
-  await expect(page.getByRole("heading", { name: "Uses Writer" })).toBeVisible();
-  await page.getByLabel("Message").fill("tea");
-  await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByRole("region", { name: "Answer" })).toBeVisible();
+  test("two agents with the same name: each opens, and renaming one lets the workflow run", async ({ page }) => {
+    const link = (name: string) => sidebar(page).getByRole("link", { name, exact: true });
+    const writers = sidebar(page).getByRole("listitem").filter({ has: page.getByRole("link", { name: /^Writer/ }) });
+    await expect(writers).toHaveCount(2);
+    await expect(writers.first()).toContainText("first-writer.prompt.md. Writes the news");
+    await page.getByRole("link", { name: /^Uses Writer/ }).click();
+    await expect(page.getByText("Correct the errors below to run this.")).toBeVisible();
+    await writers.last().getByRole("link").click();
+    await expect(page.getByRole("region", { name: "Two files use this name" })).toContainText("The other is context/agents/first-writer.prompt.md.");
+    await expect(page.getByText("This comes from context/agents/second-writer.prompt.md.")).toBeVisible();
+    await shot(page, "same-name");
+    await page.getByRole("link", { name: "Rename this one" }).click();
+    await expect(page.getByLabel("Name", { exact: true })).toBeFocused();
+    await page.keyboard.type("Poet");
+    await expect(page.getByText("Uses Writer uses 'Writer', which will now be the one in context/agents/first-writer.prompt.md.")).toBeVisible();
+    await page.getByRole("button", { name: "Review and save" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page).toHaveURL(/#\/agent\/Poet$/);
+    await link("Writer").click();
+    await expect(page.getByRole("region", { name: "Two files use this name" })).toHaveCount(0);
+    await link("Uses Writer").click();
+    await expect(page.getByRole("heading", { name: "Uses Writer" })).toBeVisible();
+    await page.getByLabel("Message").fill("tea");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Answer" })).toBeVisible();
+  });
+
+  for (const [width, name] of [[1280, "saved"], [390, "copied"]] as const) {
+    test(`save, and commit what the page says, with the keyboard, at ${width}`, async ({ page, context }) => {
+      test.setTimeout(60_000);
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto(`/#/edit/agent/${name}`);
+      await page.reload();
+      await expect(page.getByLabel("Description", { exact: true })).toBeVisible();
+      await reach(page, "Description");
+      await page.keyboard.type("Keeps things");
+      await expect(page.getByRole("button", { name: "Review and save" })).toBeEnabled();
+      await reach(page, "Review and save");
+      await page.keyboard.press("Enter");
+      await reach(page, "Save");
+      await page.keyboard.press("Enter");
+      await expect(page.getByText("Saved. It isn't committed yet.")).toBeVisible();
+      await noSideways(page);
+      await reach(page, "See what to commit");
+      await page.keyboard.press("Enter");
+      const files = page.getByRole("list", { name: "Files" });
+      await expect(files).toContainText(`context/agents/${name}.prompt.md Changed`);
+      await noSideways(page);
+      await shot(page, `commit-${width}`);
+      await reach(page, "Copy");
+      await page.keyboard.press("Enter");
+      await expect(page.getByText("Copied", { exact: true })).toBeVisible();
+      const commands = await page.evaluate(() => navigator.clipboard.readText());
+      execFileSync("bash", ["-ec", commands], { cwd: process.env.E2E_LARGE, stdio: "pipe" });
+      await expect(page.getByText("Everything is committed.")).toBeVisible(); // Without loading the page again
+      await expect(page.getByRole("link", { name: /to commit$/ })).toHaveCount(0);
+    });
+  }
+
+  test("a run says which versions it used", async ({ page }) => {
+    await page.getByRole("link", { name: "saved", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "saved", level: 2 })).toBeVisible();
+    await page.getByLabel("Message").fill("tea");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await page.getByText("Versions used").click();
+    await expect(page.getByText(/^context\/agents\/saved\.prompt\.md Committed in [0-9a-f]{7}, /)).toBeVisible();
+    await shot(page, "versions-used");
+  });
 });

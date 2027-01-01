@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { asApiError, call, runPath, type Draft, type Project, type Step } from "./api";
 import { Approvals } from "./Approvals";
+import { VersionsUsed } from "./Commit";
 import { useFill } from "./fill";
 import { marks } from "./flow";
 import { Graph, Marks, stepState } from "./Graph";
@@ -155,6 +156,7 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
           </div>
         </div>
       </div>
+      {run.files && run.files.length > 0 && <VersionsUsed files={run.files} />}
     </section>
   );
 }

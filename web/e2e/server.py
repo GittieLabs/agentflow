@@ -118,7 +118,11 @@ def large() -> dict[str, str]:
     }
     agents |= {
         f"context/agents/{name}.prompt.md": f"---\nname: {name}\n---\n{name}"
-        for name in ("saved", "copied", "plain", "other", "spare", "last")
+        for name in ("saved", "copied", "plain", "other")
+    }
+    agents |= {
+        f"context/agents/{name}.prompt.md": f"---\nname: {name}\ntools: [nothing]\n---\n{name}"
+        for name in ("mistaken", "wrong")
     }
     agents["context/agents/first-writer.prompt.md"] = "---\nname: Writer\ndescription: Writes the news\n---\nnews"
     agents["context/agents/second-writer.prompt.md"] = "---\nname: Writer\ndescription: Writes poems\n---\npoems"
