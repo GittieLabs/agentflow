@@ -5,6 +5,7 @@ import type { Choices, Problem, StepChanges, StepValues, Target } from "./api";
 import { OtherSettings } from "./AgentFields";
 import type { Editing, Turn } from "./edit";
 import { mistakesIn, ownProblems, Notes, TextField } from "./Field";
+import { whatChanged, whatHappened } from "./history";
 import { useFill } from "./fill";
 import { asStep, marks } from "./flow";
 import { Graph, Marks, type Shown } from "./Graph";
@@ -22,6 +23,14 @@ function byStep(problems: Problem[], steps: EditedStep[]): Map<string, Problem[]
   return found;
 }
 
+/** What the last change did, for the diagram. */
+interface Last {
+  said: string;
+  again: number;
+  fresh?: readonly [string, string];
+  held?: string;
+}
+
 interface Props {
   editing: Editing;
   choices: Choices;
@@ -35,6 +44,7 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
   const steps = applyChanges(base, changes);
   const [selected, choose] = useState(steps[0]?.id);
   const [adding, setAdding] = useState<Place | null>(null);
+  const [last, setLast] = useState<Last>({ said: "", again: 0 });
   const opener = useRef<{ element: Element | null; words: string }>({ element: null, words: "" });
   const setSelected = (id: string | undefined) => {
     choose(id);
@@ -61,18 +71,20 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
     setFocus(null);
   }, [focus]);
 
-  const turn = (to: Turn | null) => {
+  const turn = (to: Turn | null, word: "Undone" | "Redone") => {
     if (!to) return;
     to.run();
+    const { line } = whatChanged({ steps }, { steps: to.steps });
+    setLast((last) => ({ said: `${word}: ${to.did}.`, fresh: line, held: to.step ?? step?.id, again: last.again + 1 }));
     setSelected(to.step ?? selected);
   };
-  useUndoKeys(() => turn(editing.undo), () => turn(editing.redo));
+  useUndoKeys(() => turn(editing.undo, "Undone"), () => turn(editing.redo, "Redone"));
   const undoing = (["undo", "redo"] as const).map((which) => {
     const [to, word] = [editing[which], which === "undo" ? "Undo" : "Redo"];
     const does = to ? `${word}: ${to.did}` : `Nothing to ${which}`;
     // Not disabled, as the last press would take the keyboard focus away
     return (
-      <button key={which} type="button" aria-disabled={!to} aria-label={to ? does : word} title={does} onClick={() => turn(to)}>
+      <button key={which} type="button" aria-disabled={!to} aria-label={to ? does : word} title={does} onClick={() => turn(to, which === "undo" ? "Undone" : "Redone")}>
         {word}
       </button>
     );
@@ -92,7 +104,11 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
   const plain = steps.map(asStep);
   const locked = editing.opened!.locked.steps;
   const fixed = canNotReceive(steps, editing.opened!.locked);
-  const change = (next: EditedStep[]) => editing.set({ steps: changesFrom(base, next) });
+  /** `held` is the step to keep where it is, if it isn't the chosen one. */
+  const change = (next: EditedStep[], held = step?.id) => {
+    setLast((last) => ({ ...last, said: whatHappened(steps, next), fresh: whatChanged({ steps }, { steps: next }).line, held }));
+    editing.set({ steps: changesFrom(base, next) });
+  };
   const openAdd = (place: Place) => {
     const element = document.activeElement;
     opener.current = { element, words: element?.textContent ?? "" };
@@ -102,7 +118,7 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
   const place = adding && [adding.after, adding.before].every((id) => id == null || steps.some((each) => each.id === id)) ? adding : null;
   const add = (does?: Does) => {
     const { steps: next, added } = addStep(steps, place!, does, fixed);
-    change(next);
+    change(next, place!.after ?? undefined);
     setSelected(added);
     setFocus("name");
   };
@@ -119,14 +135,14 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
             <button type="button" onClick={() => change(steps)}>Continue without them</button>
           </div>
         )}
-        {(locked || !steps.length) && <div className="buttons small">{undoing}</div>}
+        {(locked || !steps.length) && <div className="buttons small">{undoing}<p className="said" role="status">{last.said}</p></div>}
         <Notes id="notes-steps" locked={locked} problems={missing.length || locked ? [] : overall} />
         {!locked && (
           <div ref={look} className="look">
             {steps.length > 0 && (
               <Graph
                 steps={plain}
-                shown={shown} selected={step?.id} chosenStep={step?.id} fill={fill} buttons={undoing}
+                shown={shown} selected={step?.id} chosenStep={step?.id} fill={fill} buttons={undoing} {...last}
                 onSelect={(id) => { setSelected(id); fill.bring(); }}
               />
             )}
@@ -167,10 +183,11 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
                   step={step} steps={steps} choices={choices} problems={problems.get(step.id)!}
                   locked={editing.opened!.locked}
                   grouped={base.some(({ id, when }) => id === step.was && when === "group")}
-                  onChange={change} onRenamed={setSelected} onAddAfter={(how) => openAdd({ after: step.id, branch: how === "branch" })}
+                  onChange={(next) => change(next)} onRenamed={setSelected} onAddAfter={(how) => openAdd({ after: step.id, branch: how === "branch" })}
                   onDelete={() => {
-                    change(removeStep(steps, step.id, fixed));
-                    setSelected((steps[shownIndex - 1] ?? steps[shownIndex + 1])?.id);
+                    const near = (steps[shownIndex - 1] ?? steps[shownIndex + 1])?.id;
+                    change(removeStep(steps, step.id, fixed), near);
+                    setSelected(near);
                     setFocus("list");
                   }}
                 />

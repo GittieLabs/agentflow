@@ -5,7 +5,7 @@ import {
 } from "./api";
 
 import { goBack, goForward, isEqual, NONE, record, whatChanged, type History } from "./history";
-import { applyChanges, converted, FIRST_STEP, rebase } from "./steps";
+import { applyChanges, converted, FIRST_STEP, rebase, type EditedStep } from "./steps";
 
 const PREFIX = "edit:";
 const CHECK_AFTER = 400; // Milliseconds since the last key press
@@ -41,6 +41,8 @@ export interface Turn {
   did: string;
   /** The step that changes. */
   step: string | null;
+  /** What there is after it. */
+  steps: EditedStep[];
   run: () => void;
 }
 
@@ -180,6 +182,7 @@ export function useEdit(kind: EditKind, start: EditStart, address: string): Edit
     const [there, here] = [full(to), full(changes)];
     return {
       did: (back ? whatChanged(there, here) : whatChanged(here, there)).did, step: whatChanged(here, there).step,
+      steps: there.steps as EditedStep[],
       run: () => setKept((now) => {
         if (!now.history[back ? "past" : "future"].length) return now; // Pressed twice
         return { ...now, ...go(now.history, now.changes) };

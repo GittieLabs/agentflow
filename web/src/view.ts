@@ -6,6 +6,11 @@ export interface View {
   zoom: number;
 }
 
+interface Point {
+  x: number;
+  y: number;
+}
+
 interface Size {
   width: number;
   height: number;
@@ -38,7 +43,7 @@ export const move = ({ x, y, zoom }: View, right: number, down: number, size: Si
   inside({ x: x + right, y: y + down, zoom }, size, frame);
 
 /** Move as little as is needed to see all of one step. */
-export function bringIn(view: View, step: { x: number; y: number } & Size, size: Size, frame: Size): View {
+export function bringIn(view: View, step: Point & Size, size: Size, frame: Size): View {
   const into = (at: number, start: number, length: number, room: number) => {
     const [from, to] = [at + start * view.zoom, at + (start + length) * view.zoom];
     return from < EDGE ? at + EDGE - from : to > room - EDGE ? at - Math.min(to - room + EDGE, from - EDGE) : at;
@@ -47,6 +52,10 @@ export function bringIn(view: View, step: { x: number; y: number } & Size, size:
     x: into(view.x, step.x, step.width, frame.width), y: into(view.y, step.y, step.height, frame.height), zoom: view.zoom,
   }, size, frame);
 }
+
+/** Keep a step where it is on the screen when it gets another place in the diagram. */
+export const hold = ({ x, y, zoom }: View, was: Point, now: Point, size: Size, frame: Size): View =>
+  inside({ x: x + (was.x - now.x) * zoom, y: y + (was.y - now.y) * zoom, zoom }, size, frame);
 
 /** Zoom around the middle of the frame. */
 export function zoomBy(view: View, times: number, size: Size, frame: Size): View {

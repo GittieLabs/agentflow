@@ -6,7 +6,7 @@ import { Notes } from "./Field";
 import { addressOf } from "./Manage";
 import { asStep, beside, heldUpBy } from "./flow";
 import { Receives, Repeats } from "./Sources";
-import { allReady, canFollow, connect, disconnect, handlersAfter, isFirst, lostSources, NAME, removeStep, renameStep, setNext, updateStep, usersOf, type EditedStep } from "./steps";
+import { allReady, canFollow, connect, disconnect, handlersAfter, inWords, isFirst, lostSources, NAME, removeStep, renameStep, setNext, updateStep, usersOf, type EditedStep } from "./steps";
 
 export interface StepProps {
   step: EditedStep;
@@ -35,8 +35,6 @@ export const problemsWith = (step: StepValues, problems: Problem[], ...settings:
 /** Steps whose inputs can't be changed here. */
 export const canNotReceive = (steps: EditedStep[], locked: Record<string, string>) =>
   steps.filter(({ was }) => was !== null && locked[`steps.${was}.inputs`]).map(({ id }) => id);
-
-export const inWords = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
 export function StepForm(props: Props) {
   const { step, steps, choices, problems, locked, onChange, onAddAfter } = props;

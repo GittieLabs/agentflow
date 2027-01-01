@@ -240,7 +240,9 @@ figcaption { margin-bottom: 0.4rem; overflow-wrap: anywhere; }
 .graph .react-flow__edge.order .react-flow__edge-path { stroke-width: 4; stroke-dasharray: 3 9; stroke-linecap: round; }
 .graph .react-flow__edge.farther .react-flow__edge-path { stroke: var(--soft); stroke-width: 2; }
 .graph .react-flow__edge.chosen .react-flow__edge-path { stroke: var(--ink); }
+.graph .react-flow__edge.new .react-flow__edge-path { stroke: var(--ink); stroke-width: 9; }
 .graph .react-flow__edge-interaction { cursor: pointer; }
+.said { min-height: 1.5em; }
 .line-label {
   position: absolute; max-width: 120px; padding: 0 0.3rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   background: var(--panel); font-size: 0.875rem; font-weight: 600; line-height: 1.4;
@@ -349,6 +351,7 @@ button.step { pointer-events: all; } /* React Flow turns this off for steps that
   .timeline .track, .timeline .scale .track { grid-column: 1 / -1; order: 3; }
   .look.filled { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) auto minmax(0, 2fr); }
   .look.filled > .diagram { grid-row: 1; }
+  .look.filled .said:empty { position: absolute; } /* Every line counts here */
   .look.filled > :not(.diagram) { grid-column: 1; }
   .look.filled > .first { grid-row: 2; max-height: 40vh; }
   .look.filled > :not(.diagram):not(.first) { grid-row: 3; }

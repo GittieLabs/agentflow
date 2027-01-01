@@ -489,3 +489,21 @@ test("without agents, it says to make one first", async () => {
   expect(region.getByRole("link", { name: "New agent" }).getAttribute("href")).toBe("#/new/agent");
   expect(region.queryByRole("searchbox")).toBeNull();
 });
+
+test("what a change did is said under the diagram, until the next", async () => {
+  open();
+  await pick("draft");
+  const said = () => document.querySelector(".said")!.textContent;
+  const then = () => within(screen.getByRole("group", { name: "Then" }));
+  await userEvent.click(then().getByLabelText("save"));
+  expect(said()).toBe("save now receives the output of cut and draft.");
+  expect(document.querySelector(".said")!.getAttribute("role")).toBe("status");
+  expect(document.querySelector(".react-flow__edge.new")?.getAttribute("data-id")).toBe('["draft","save"]');
+  await userEvent.click(button("Undo: connect draft to save"));
+  expect(said()).toBe("Undone: connect draft to save.");
+  expect(document.querySelector(".react-flow__edge.new")).toBeNull();
+  await userEvent.click(button("Redo: connect draft to save"));
+  expect(said()).toBe("Redone: connect draft to save.");
+  await userEvent.click(await field("Carry on"));
+  expect(said()).toBe("");
+});

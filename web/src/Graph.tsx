@@ -7,8 +7,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, 
 import type { Approval, Run, Step } from "./api";
 import { fartherBack, marks } from "./flow";
 import type { Fill } from "./fill";
-import { BOX, layout, pathOf, type Point } from "./layout";
-import { bringIn, fit, inside, inView, move, reach, zoomBy, ZOOM, type View } from "./view";
+import { BOX, layout, pathOf, type Layout, type Point } from "./layout";
+import { bringIn, fit, hold, inside, inView, move, reach, zoomBy, ZOOM, type View } from "./view";
 
 const EDGE = 6; // Room for the outline of a selected step
 const NEAR = 24; // How wide a line is to press
@@ -112,13 +112,21 @@ interface Props {
   fill?: Fill;
   /** The step that a person chose, which is brought into view. */
   chosenStep?: string;
+  /** Changes each time that step has to be brought into view again. */
+  again?: number;
+  /** While editing: the step to keep where it is when others move. */
+  held?: string;
+  /** The line that was just added. */
+  fresh?: readonly [string, string];
+  /** What the last change did. */
+  said?: string;
   /** More buttons, beside those for looking around. */
   buttons?: ReactNode;
 }
 
 export const Graph = (props: Props) => <ReactFlowProvider><Diagram {...props} /></ReactFlowProvider>;
 
-function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine, fill, chosenStep, buttons }: Props) {
+function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine, fill, chosenStep, again = 0, held, fresh, said, buttons }: Props) {
   const frame = useRef<HTMLDivElement>(null);
   // Polling brings an equal graph each time, and arranging it is the slow part
   const shape = JSON.stringify(steps);
@@ -133,7 +141,7 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
     const reached = shown?.[to]?.state ?? "waiting";
     return {
       id: JSON.stringify([from, to]), source: from, target: to, type: "line", data: { ...data, pressable },
-      className: `${chosen(from, to)} ${reached === "skipped" ? "waiting" : reached} ${carries?.length === 0 ? "order" : ""}`,
+      className: `${chosen(from, to)} ${fresh?.[0] === from && fresh[1] === to ? "new" : ""} ${reached === "skipped" ? "waiting" : reached} ${carries?.length === 0 ? "order" : ""}`,
     };
   });
   const place = (id: string) => boxes.find((box) => box.id === id)!;
@@ -156,8 +164,9 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
   }, [fitting]);
   const chosenIndex = steps.findIndex(({ id }) => id === chosenStep);
   const look = useLooking(frame, { width, height }, {
+    boxes, held,
     filled: !!fill?.filled, step: boxes[chosenIndex],
-    which: chosenIndex < 0 ? "" : `${chosenIndex} of ${steps.length}`, // Not its name, which can be typed
+    which: chosenIndex < 0 ? "" : `${chosenIndex} of ${steps.length}, ${again}`, // Not its name, which can be typed
   });
   return (
     <div className="diagram">
@@ -185,6 +194,7 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
           elementsSelectable={false} zoomOnScroll={false} preventScrolling={false} zoomOnDoubleClick={false}
         />}
       </div>
+      {said !== undefined && <p className="said" role="status">{said}</p>}
       <div className="below">
         <Key
           passes={lines.some(({ carries }) => carries?.length)} order={lines.some(({ carries }) => carries?.length === 0)}
@@ -216,7 +226,9 @@ const NO_SPACE = { width: 0, height: 0 };
 /** Looking around a diagram: buttons above it, and a map when some of it is out of view. */
 function useLooking(
   element: RefObject<HTMLElement | null>, size: { width: number; height: number },
-  { filled, step, which }: { filled: boolean; step?: { x: number; y: number }; which: string },
+  { boxes, held, filled, step, which }: {
+    boxes: Layout["boxes"]; held?: string; filled: boolean; step?: Point; which: string;
+  },
 ) {
   const { setViewport, getViewport } = useReactFlow();
   const [measured, setFrame] = useState<{ width: number; height: number }>();
@@ -235,22 +247,25 @@ function useLooking(
   const { width: wide, height: high } = size;
   /** The smallest zoom at which to show all of it, or null once a person has chosen what to look at. */
   const least = useRef<number | null>(ZOOM.readable); // Smaller than that is only for those who ask to see all of it
-  const before = useRef({ filled, which });
-  const latest = useRef(step);
-  latest.current = step;
+  const before = useRef({ filled, which, boxes });
+  const latest = useRef({ step, held });
+  latest.current = { step, held };
   useEffect(() => {
     if (!frame.width) return;
     const all = { width: wide, height: high };
     if (before.current.filled !== filled) least.current = ZOOM.readable;
-    let next = least.current === null ? inside(getViewport(), all, frame) : fit(all, frame, least.current);
-    if (before.current.which !== which && latest.current) {
-      const seen = bringIn(next, { ...latest.current, ...BOX }, all, frame);
+    const [was, now] = [before.current.boxes, boxes].map((some) => some.find(({ id }) => id === latest.current.held));
+    const changed = before.current.boxes !== boxes && latest.current.held !== undefined;
+    if (changed) least.current = null; // What someone is working on shouldn't change its size
+    let next = changed && was && now ? hold(getViewport(), was, now, all, frame) : least.current === null ? inside(getViewport(), all, frame) : fit(all, frame, least.current);
+    if (before.current.which !== which && latest.current.step) {
+      const seen = bringIn(next, { ...latest.current.step, ...BOX }, all, frame);
       if (seen.x !== next.x || seen.y !== next.y) least.current = null;
       next = seen;
     }
-    before.current = { filled, which };
+    before.current = { filled, which, boxes };
     void setViewport(next);
-  }, [setViewport, getViewport, frame, wide, high, filled, which]);
+  }, [setViewport, getViewport, frame, wide, high, filled, which, boxes]);
   const theirs = (next: View) => {
     least.current = null;
     void setViewport(next);

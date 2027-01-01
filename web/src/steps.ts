@@ -142,6 +142,8 @@ export const updateStep = (steps: EditedStep[], id: string, values: Partial<Step
 
 export const setNext = (steps: EditedStep[], id: string, next: string[]) => settle(updateStep(steps, id, { next }));
 
+export const inWords = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+
 /** What a step can be called. */
 export const NAME = /^[\p{L}\p{N}][\p{L}\p{M}\p{N}_-]{0,59}$/u;
 

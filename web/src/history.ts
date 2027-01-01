@@ -1,6 +1,6 @@
 /** Earlier states of an edit, and words for what changed between two of them. */
 import type { Source, Values } from "./api";
-import type { EditedStep } from "./steps";
+import { inWords, RUN, type EditedStep } from "./steps";
 
 const MOST = 100;
 
@@ -10,6 +10,8 @@ export interface Change {
   step: string | null;
   /** The field that was typed in, if that is all that happened. */
   typing: string | null;
+  /** The line that was added. */
+  line?: readonly [string, string];
 }
 
 interface Entry {
@@ -55,6 +57,29 @@ export function whatChanged(before: Values, after: Values): Change {
   return key === "steps" ? inSteps((before.steps ?? []) as EditedStep[], (after.steps ?? []) as EditedStep[]) : SOMETHING;
 }
 
+/** What to say after a change, if it isn't plain from what was pressed. */
+export function whatHappened(before: EditedStep[], after: EditedStep[]): string {
+  const [added, deleted] = [[after, before], [before, after]].map(([some, others]) => (
+    some!.length === others!.length + 1 ? whatChanged({ steps: others }, { steps: some }).step : null));
+  if (added) return `${added} was added.`;
+  if (deleted) return `${deleted} was deleted.`;
+  const { line } = whatChanged({ steps: before }, { steps: after });
+  const gone = line ? undefined : whatChanged({ steps: after }, { steps: before }).line;
+  const [from, to] = line ?? gone ?? [];
+  if (!from) return "";
+  const [was, is] = [before, after].map((steps) => steps.find(({ id }) => id === to)!);
+  const receives = ({ inputs, repeats }: EditedStep) => [...inputs, repeats].some((source) => source?.step === from);
+  if (line) {
+    if (!receives(is!)) return `${to} now starts after ${from}, but doesn't receive its output.`;
+    if (receives(was!)) return `${to} now starts after ${from}, and still receives from it.`;
+    const all = is!.inputs.filter(({ step, value }) => value === `${step}.text` && after.some(({ id }) => id === step)).map(({ step }) => step!);
+    return `${to} now receives the output of ${inWords(all)}.`;
+  }
+  if (!receives(was!) || receives(is!)) return `${to} no longer waits for ${from}.`;
+  const starts = is!.inputs.some(({ step }) => step === RUN) && !was!.inputs.some(({ step }) => step === RUN);
+  return `${to} no longer receives anything from ${from}.${starts ? " It receives the run's message." : ""}`;
+}
+
 function inSteps(before: EditedStep[], after: EditedStep[]): Change {
   const without = (steps: EditedStep[], others: EditedStep[]) =>
     steps.filter((step) => !others.some(({ was, id }) => (step.was === null ? was === null && id === step.id : was === step.was)));
@@ -79,7 +104,7 @@ function inSteps(before: EditedStep[], after: EditedStep[]): Change {
   const [was, now] = [lines(before), lines(after)];
   const [drawn, gone] = [only(now, was), only(was, now)];
   if (drawn.length + gone.length > 1) return SOMETHING;
-  if (drawn[0]) return { did: `connect ${drawn[0][0]} to ${drawn[0][1]}`, step: drawn[0][1], typing: null };
+  if (drawn[0]) return { did: `connect ${drawn[0][0]} to ${drawn[0][1]}`, step: drawn[0][1], typing: null, line: drawn[0] };
   if (gone[0]) return { did: `remove the connection from ${gone[0][0]} to ${gone[0][1]}`, step: gone[0][1], typing: null };
 
   const changed = after.flatMap((step, index) => (isEqual(step, before[index]) ? [] : [index]));

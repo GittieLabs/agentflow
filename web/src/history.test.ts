@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StepValues, Values } from "./api";
-import { NONE, record, whatChanged, type History } from "./history";
+import { NONE, record, whatChanged, whatHappened, type History } from "./history";
 import { addStep, applyChanges, connect, disconnect, output, removeStep, renameStep, result, updateStep, type EditedStep } from "./steps";
 
 const step = (id: string, next: string[], from: string | null, more: Partial<StepValues> = {}): StepValues => ({
@@ -30,6 +30,26 @@ describe("words for a change", () => {
     expect(whatChanged({ description: "a" }, { description: "b" }).did).toBe("change the description");
     expect(whatChanged({ body: "a" }, { body: "b" }).did).toBe("change the workflow");
     expect(whatChanged({ steps: OPEN }, { steps: disconnect(connect(OPEN, "draft", "save"), "draft", "edit") }).did).toBe("change the workflow");
+  });
+});
+
+describe("what is said after a change", () => {
+  const said = (change: (steps: EditedStep[]) => EditedStep[], steps = OPEN) => whatHappened(steps, change(steps));
+  it("is about what the step receives now", () => {
+    expect(said((steps) => connect(steps, "draft", "save"))).toBe("save now receives the output of draft.");
+    const both = connect(OPEN, "draft", "save");
+    expect(said((steps) => connect(steps, "edit", "save"), both)).toBe("save now receives the output of draft and edit.");
+    expect(said((steps) => connect(steps, "draft", "save", false))).toBe("save now starts after draft, but doesn't receive its output.");
+    const has = updateStep(OPEN, "save", { inputs: [result("draft", "title")] });
+    expect(said((steps) => connect(steps, "draft", "save"), has)).toBe("save now starts after draft, and still receives from it.");
+    expect(said((steps) => disconnect(steps, "draft", "edit"))).toBe("edit no longer receives anything from draft. It receives the run's message.");
+    expect(said((steps) => disconnect(steps, "draft", "save"), connect(OPEN, "draft", "save", false))).toBe("save no longer waits for draft.");
+  });
+  it("names steps that come and go, and says nothing about the rest", () => {
+    expect(said((steps) => addStep(steps, { after: "draft" }, { agent: "writer" }).steps)).toBe("writer was added.");
+    expect(said((steps) => removeStep(steps, "edit"))).toBe("edit was deleted.");
+    expect(said(edit({ when: "ready" }))).toBe("");
+    expect(said((steps) => renameStep(steps, "draft", "outline"))).toBe("");
   });
 });
 
