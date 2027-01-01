@@ -4,6 +4,7 @@ import type { Choices, Problem, StepChanges, StepValues } from "./api";
 import { OtherSettings } from "./AgentFields";
 import type { Editing } from "./edit";
 import { mistakesIn, ownProblems, Notes, TextField } from "./Field";
+import { useFill } from "./fill";
 import { asStep, marks } from "./flow";
 import { Graph, Marks, type Shown } from "./Graph";
 import { StepForm } from "./StepForm";
@@ -27,6 +28,8 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
   const [selected, setSelected] = useState(steps[0]?.id);
   const [focus, setFocus] = useState<"heading" | "name" | "list" | null>(null);
   const list = useRef<HTMLOListElement>(null);
+  const look = useRef<HTMLDivElement>(null);
+  const fill = useFill(look);
   const shownIndex = Math.max(0, steps.findIndex(({ id }) => id === selected));
   const step = steps[shownIndex];
 
@@ -73,11 +76,11 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
         )}
         <Notes id="notes-steps" locked={locked} problems={missing.length || locked ? [] : overall} />
         {!locked && (
-          <>
+          <div ref={look} className="look">
             {steps.length > 0 && (
               <Graph
                 steps={plain}
-                shown={shown} selected={step?.id} onSelect={setSelected}
+                shown={shown} selected={step?.id} onSelect={setSelected} fill={fill}
               />
             )}
             <div className="steps">
@@ -118,7 +121,7 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
                 />
               )}
             </div>
-          </>
+          </div>
         )}
       </section>
       <OtherSettings values={editing.opened!.others} />

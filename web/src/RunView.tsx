@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { asApiError, call, runPath, type Draft, type Project, type Step } from "./api";
 import { Approvals } from "./Approvals";
+import { useFill } from "./fill";
 import { marks } from "./flow";
 import { Graph, Marks, stepState } from "./Graph";
 import { useNow, useRun } from "./live";
@@ -19,6 +20,8 @@ interface Props {
 export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Props) {
   const { state, activity, totals, connection } = useRun(id, onSignedOut);
   const [picked, setPicked] = useState<string | null>(null);
+  const look = useRef<HTMLDivElement>(null);
+  const fill = useFill(look);
   const [stopping, setStopping] = useState(false);
   const [problem, setProblem] = useState("");
   const running = state?.run.status === "running";
@@ -92,29 +95,33 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
       {Object.entries(run.variables).length > 0 && (
         <p className="quiet">{Object.entries(run.variables).map(([key, value]) => `${key}: ${value}`).join(", ")}</p>
       )}
-      {steps.length > 1 && (
-        <Graph steps={steps} shown={shown} selected={step?.id} onSelect={setPicked} />
-      )}
-      {run.answer && (
-        <section aria-label="Answer" className="answer"><h3>Answer</h3><Markdown text={run.answer} original /></section>
-      )}
-      <div className="steps">
-        <ol aria-label="Steps">
-          {steps.map(({ id: name }) => (
-            <li key={name}>
-              <button aria-pressed={name === step?.id} onClick={() => setPicked(name)}>
-                {name} <span className={`state ${shown[name]!.state}`}>{shown[name]!.words}</span>
-                <Marks of={marks(steps, name)} />
-              </button>
-            </li>
-          ))}
-        </ol>
-        {step && (
-          <StepDetail
-            key={step.id} step={step} record={run.steps[step.id]} rounds={activity[step.id] ?? []}
-            words={shown[step.id]!.words} project={project}
-          />
+      <div ref={look} className="look">
+        {steps.length > 1 && (
+          <Graph steps={steps} shown={shown} selected={step?.id} onSelect={setPicked} fill={fill} />
         )}
+        <div className="beside">
+          {run.answer && (
+            <section aria-label="Answer" className="answer"><h3>Answer</h3><Markdown text={run.answer} original /></section>
+          )}
+          <div className="steps">
+            <ol aria-label="Steps">
+              {steps.map(({ id: name }) => (
+                <li key={name}>
+                  <button aria-pressed={name === step?.id} onClick={() => setPicked(name)}>
+                    {name} <span className={`state ${shown[name]!.state}`}>{shown[name]!.words}</span>
+                    <Marks of={marks(steps, name)} />
+                  </button>
+                </li>
+              ))}
+            </ol>
+            {step && (
+              <StepDetail
+                key={step.id} step={step} record={run.steps[step.id]} rounds={activity[step.id] ?? []}
+                words={shown[step.id]!.words} project={project}
+              />
+            )}
+          </div>
+        </div>
       </div>
     </section>
   );

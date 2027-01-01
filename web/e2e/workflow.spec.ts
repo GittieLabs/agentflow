@@ -182,3 +182,52 @@ test("the diagram can't be dragged out of sight, and can be made taller", async 
   await expect(graph.getByRole("button")).toHaveCount(await steps(page).getByRole("listitem").count());
   expect((await graph.boundingBox())!.height).toBe(tall); // Their size is kept
 });
+
+for (const width of [1280, 390]) {
+  test(`look around a large workflow with the keyboard, ${width} wide`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const many = Array.from({ length: 12 }, (_, n) => (
+      `  - {id: s${n + 1}, agent: writer, next: [${[2 * n + 2, 2 * n + 3].filter((k) => k <= 12).map((k) => `s${k}`).join(", ")}]}`));
+    writeFileSync(fileOf(`many${width}`), `---\nname: Many ${width}\nnodes:\n${many.join("\n")}\n---\n`);
+    await page.goto(`/#/edit/workflow/Many%20${width}`);
+    const graph = page.getByRole("group", { name: /^Diagram/ });
+    const boxes = graph.getByRole("button");
+    await expect(boxes).toHaveCount(12);
+    const first = async () => (await boxes.first().boundingBox())!;
+    const visible = async () => {
+      const frame = (await graph.boundingBox())!;
+      const all = await Promise.all((await boxes.all()).map(async (box) => (await box.boundingBox())!));
+      return all.filter((box) => box.x >= frame.x && box.x + box.width <= frame.x + frame.width + 1
+        && box.y >= frame.y && box.y + box.height <= frame.y + frame.height + 1).length;
+    };
+    const press = async (name: string) => {
+      await tabTo(page, button(page, name));
+      await page.keyboard.press("Enter");
+    };
+    const start = await first();
+    await press("Zoom in");
+    await expect.poll(async () => (await first()).width).toBeGreaterThan(start.width * 1.2);
+    await expect(page.locator(".map svg")).toBeVisible();
+    await press("Show all");
+    await expect.poll(visible).toBe(12);
+    await expect(page.locator(".map")).toHaveCount(0);
+
+    for (let n = 0; n < 4; n++) await press("Zoom in");
+    await tabTo(page, graph);
+    const before = await first();
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(async () => Math.round(before.x - (await first()).x)).toBe(40);
+    for (let n = 0; n < 60; n++) await page.keyboard.press("ArrowRight");
+    const last = (await boxes.last().boundingBox())!;
+    const frame = (await graph.boundingBox())!;
+    expect(Math.abs(last.x + last.width - frame.x - frame.width)).toBeLessThan(frame.width);
+
+    const size = await graph.boundingBox();
+    await press("Fill the window");
+    await expect.poll(async () => (await graph.boundingBox())!.height).toBeGreaterThan(844 * (width > 760 ? 0.75 : 0.35));
+    await expect(page.getByLabel("Step name")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(button(page, "Fill the window")).toBeFocused();
+    await expect.poll(async () => (await graph.boundingBox())!.height).toBe(size!.height);
+  });
+}

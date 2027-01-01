@@ -199,6 +199,24 @@ figcaption { margin-bottom: 0.4rem; overflow-wrap: anywhere; }
 .tick input { width: 1.15rem; height: 1.15rem; margin: 0.2rem 0 0; flex: none; accent-color: var(--run); }
 
 /* The line */
+.look, .beside { display: grid; gap: 1.25rem; grid-template-columns: minmax(0, 1fr); }
+.look.filled {
+  position: fixed; inset: 0; z-index: 10; padding: 1rem 1.25rem; background: var(--panel);
+  grid-template-columns: minmax(0, 1fr) minmax(20rem, 34rem); grid-template-rows: minmax(0, 1fr);
+}
+.look.filled > :not(.diagram) { overflow-y: auto; overscroll-behavior: contain; padding-right: 0.5rem; }
+.look.filled .steps { grid-template-columns: minmax(0, 1fr); align-content: start; }
+.look.filled .diagram { grid-template-rows: auto minmax(0, 1fr) auto; }
+.look.filled .graph { height: 100% !important; max-height: none; resize: none; } /* Instead of the height it was given */
+.buttons.small { gap: 0.5rem; }
+.buttons.small button { min-height: 2rem; padding: 0.15rem 0.7rem; font-size: 0.875rem; }
+.below { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
+.map { position: relative; flex: none; width: 140px; height: 76px; border: 1px solid var(--edge); }
+.map .react-flow__minimap { margin: 0; background: var(--panel); }
+.map .react-flow__minimap-svg { width: 138px; height: 74px; }
+.map .react-flow__minimap-node { fill: var(--soft); stroke: none; }
+.map .react-flow__minimap-mask { fill: var(--edge); fill-opacity: 0.6; }
+.graph:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 .graph { min-height: 5.5rem; max-height: 85vh; overflow: hidden; resize: vertical; }
 .graph .react-flow { background: none; }
 .graph .react-flow__attribution { background: none; color: var(--soft); }
@@ -292,6 +310,7 @@ button.step { pointer-events: all; } /* React Flow turns this off for steps that
 .tool pre { max-height: 24rem; overflow: auto; }
 
 @media (max-width: 760px) {
+  .look.filled { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); }
   .page { grid-template-columns: minmax(0, 1fr); align-content: start; }
   .page > nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--edge); padding: 1rem; }
   .page > main { padding: 1rem 1rem 3rem; min-height: 100vh; } /* Room to scroll to it while it loads */

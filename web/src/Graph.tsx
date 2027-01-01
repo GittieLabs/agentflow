@@ -1,14 +1,17 @@
 import {
-  BaseEdge, EdgeLabelRenderer, Handle, Position, ReactFlow, useReactFlow,
-  type CoordinateExtent, type Edge, type EdgeProps, type Node, type NodeProps,
+  BaseEdge, EdgeLabelRenderer, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useViewport,
+  type Edge, type EdgeProps, type Node, type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/base.css";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { Approval, Run, Step } from "./api";
 import { fartherBack, marks } from "./flow";
+import type { Fill } from "./fill";
 import { BOX, layout, pathOf, type Point } from "./layout";
+import { fit, inView, move, reach, zoomBy, ZOOM } from "./view";
 
 const EDGE = 6; // Room for the outline of a selected step
+const STEP = 40; // How far an arrow key moves the diagram
 
 export type State = "waiting" | "running" | "held" | "completed" | "failed" | "cancelled" | "skipped";
 
@@ -96,9 +99,13 @@ interface Props {
   shown?: Record<string, Shown>;
   selected?: string;
   onSelect?: (id: string) => void;
+  /** Whether it can fill the window, and does. */
+  fill?: Fill;
 }
 
-export function Graph({ steps, shown, selected, onSelect }: Props) {
+export const Graph = (props: Props) => <ReactFlowProvider><Diagram {...props} /></ReactFlowProvider>;
+
+function Diagram({ steps, shown, selected, onSelect, fill }: Props) {
   const frame = useRef<HTMLDivElement>(null);
   // Polling brings an equal graph each time, and arranging it is the slow part
   const shape = JSON.stringify(steps);
@@ -125,7 +132,7 @@ export function Graph({ steps, shown, selected, onSelect }: Props) {
       data: { points, label: "", at: points[0]! },
     });
   }
-  const [reach, setReach] = useState<CoordinateExtent>();
+  const look = useLooking(frame, { width, height });
   const fitting = Math.min(height + 4 * EDGE, 420);
   const set = useRef("");
   useLayoutEffect(() => {
@@ -135,19 +142,35 @@ export function Graph({ steps, shown, selected, onSelect }: Props) {
   }, [fitting]);
   return (
     <div className="diagram">
-      <div className="graph" ref={frame}>
+      <div className="buttons small">
+        <button type="button" onClick={() => look.zoom(1.25)}>Zoom in</button>
+        <button type="button" onClick={() => look.zoom(0.8)}>Zoom out</button>
+        <button type="button" onClick={look.showAll}>Show all</button>
+        {fill && <button type="button" onClick={fill.toggle}>{fill.filled ? "Leave the full window" : "Fill the window"}</button>}
+      </div>
+      <div
+        className="graph" ref={frame} role="group" aria-label="Diagram. The arrow keys move it." tabIndex={0}
+        onKeyDown={(event) => {
+          const by = ARROWS[event.key];
+          if (!by || event.target !== event.currentTarget) return;
+          event.preventDefault();
+          look.move(...by);
+        }}
+      >
         <ReactFlow
           nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES}
-          translateExtent={reach} minZoom={0.6} nodesDraggable={false} nodesConnectable={false} nodesFocusable={false} edgesFocusable={false}
+          translateExtent={look.extent} minZoom={ZOOM.least} maxZoom={ZOOM.most}
+          nodesDraggable={false} nodesConnectable={false} nodesFocusable={false} edgesFocusable={false} disableKeyboardA11y
           elementsSelectable={false} zoomOnScroll={false} preventScrolling={false} zoomOnDoubleClick={false}
-        >
-          <KeepInView frame={frame} width={width} height={height} onReach={setReach} />
-        </ReactFlow>
+        />
       </div>
-      <Key
-        passes={lines.some(({ carries }) => carries?.length)} order={lines.some(({ carries }) => carries?.length === 0)}
-        farther={farther.length > 0}
-      />
+      <div className="below">
+        <Key
+          passes={lines.some(({ carries }) => carries?.length)} order={lines.some(({ carries }) => carries?.length === 0)}
+          farther={farther.length > 0}
+        />
+        {look.partly && <div className="map" aria-hidden="true"><MiniMap pannable position="bottom-right" /></div>}
+      </div>
     </div>
   );
 }
@@ -167,27 +190,34 @@ function Key({ passes, order, farther }: { passes: boolean; order: boolean; fart
   );
 }
 
-/**
- * Keep the graph on the left, smaller if it is wide, but never too small to read.
- * It can be dragged only as far as there is more of it to see.
- */
-function KeepInView({ frame, width, height, onReach }: {
-  frame: RefObject<HTMLDivElement | null>; width: number; height: number; onReach: (reach: CoordinateExtent) => void;
-}) {
-  const { setViewport } = useReactFlow();
+/** Looking around a diagram: buttons above it, and a map when some of it is out of view. */
+function useLooking(element: RefObject<HTMLElement | null>, size: { width: number; height: number }) {
+  const { setViewport, getViewport } = useReactFlow();
+  const [frame, setFrame] = useState({ width: 0, height: 0 }); // Until it has been measured
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => {
-      const space = entry!.contentRect;
-      const zoom = Math.max(0.6, Math.min(1, (space.width - 2 * EDGE) / width, (space.height - 2 * EDGE) / height));
-      const y = Math.max(EDGE, (space.height - height * zoom) / 2);
-      const [left, top, margin] = [-EDGE / zoom, -y / zoom, EDGE / zoom];
-      onReach([[left, top], [
-        Math.max(left + space.width / zoom, width + margin), Math.max(top + space.height / zoom, height + margin),
-      ]]);
-      void setViewport({ x: EDGE, y, zoom });
+      const { width, height } = entry!.contentRect;
+      setFrame({ width, height });
     });
-    observer.observe(frame.current!);
+    observer.observe(element.current!);
     return () => observer.disconnect();
-  }, [setViewport, frame, width, height, onReach]);
-  return null;
+  }, [element]);
+  const view = useViewport();
+  const { width: wide, height: high } = size;
+  const show = useCallback((least: number) => {
+    if (frame.width) void setViewport(fit({ width: wide, height: high }, frame, least));
+  }, [setViewport, frame, wide, high]);
+  // Too small to read is only for those who ask to see all of it
+  useEffect(() => show(ZOOM.readable), [show]);
+  return {
+    extent: frame.width ? reach(view.zoom, size, frame) : undefined,
+    partly: frame.width > 0 && !inView(view, size, frame),
+    showAll: () => show(ZOOM.least),
+    zoom: (times: number) => void setViewport(zoomBy(getViewport(), times, size, frame)),
+    move: (right: number, down: number) => void setViewport(move(getViewport(), right, down, size, frame)),
+  };
 }
+
+const ARROWS: Record<string, [number, number]> = {
+  ArrowLeft: [STEP, 0], ArrowRight: [-STEP, 0], ArrowUp: [0, STEP], ArrowDown: [0, -STEP],
+};
