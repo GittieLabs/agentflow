@@ -1,6 +1,6 @@
 # AgentFlow: visual editor (stage C)
 
-Status: waiting for approval. Builds on
+Status: approved. Builds on
 [the project and browser runner](2026-12-31-project-runner-and-browser-design.md).
 
 ## Intent
@@ -152,7 +152,7 @@ being copied. It reads the starting text itself. The browser never sends a path 
    of the settings block. Remove a setting with its own line. Replace the text below the settings as a whole.
 4. Read the result back. Every setting that wasn't edited must be equal to the starting text, and every edited one must
    have the value asked for. If not, nothing is saved and the page says to edit the file by hand.
-5. Check the whole project with the new text in place, in memory or in a temporary copy.
+5. Check the whole project with the new text in place, in memory.
 6. Keep the earlier version, then write to a temporary file in the same folder and move it into place, with
    the original's permissions.
 
@@ -160,8 +160,7 @@ Files that use YAML anchors or aliases, or aren't UTF-8, are refused at step 3 w
 endings are kept. A change to several files is checked as a whole first; if a write then fails, those already
 written are put back.
 
-Trying uses a temporary copy of the context folder with the edits applied, inside `.agentflow/`, deleted once
-the run has loaded it.
+Trying gives the run the edited text from memory. Nothing is written but the run's own history.
 
 ## Safeguards
 
