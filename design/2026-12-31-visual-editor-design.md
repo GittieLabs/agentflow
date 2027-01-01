@@ -58,7 +58,7 @@ Each gets its own plan, and is useful alone.
 | Name | Text. Letters, numbers, spaces, `-` and `_`, up to 60 characters |
 | Description | Text |
 | Instructions | Large text box, with a formatted preview |
-| Model | Project default, or a provider from the project's list and a model name. Models already used in the project are suggested |
+| Model | Project default, or a provider and a model name. Models already used in the project are suggested. Providers without a key or package are listed but can't be chosen, and say why |
 | Tools | Checkboxes with labels and descriptions |
 | Needs approval | A switch for each chosen tool. On and locked, with the reason, if the tool's code requires it |
 | Shared text | Checklist, with up and down buttons for the order |
@@ -66,8 +66,13 @@ Each gets its own plan, and is useful alone.
 
 Settings without a field (`temperature`, `parallel_tool_calls`, `params`) are shown, read-only, and kept.
 
-**Shared text** has a name and a text box, and lists the agents that use it. Files that choose other files by
-condition (`type: profile`) can be picked but not edited.
+**Shared text** has a name and a text box, and lists the agents that use it. Its name is its file name, so it
+can't contain spaces. New ones go in `context/shared/`; a folder is shown only for text kept elsewhere. Files
+that choose other files by condition (`type: profile`) can be picked but not edited.
+
+**Files with mistakes can be opened.** The checker leaves them out today, so the editor reads settings more
+leniently: a bad value appears in its field with the error beside it. If the settings can't be read at all, the
+page shows the error and the text, and offers earlier versions.
 
 ## Editing a workflow (0.18.0)
 
@@ -86,16 +91,22 @@ condition (`type: profile`) can be picked but not edited.
 - The diagram arranges itself. Selecting a step opens its form. Everything in the diagram can also be done
   from the list of steps, with a keyboard.
 - **Does:** an agent, or a handler chosen by its label.
-- **Receives:** the run's message (first steps only), the output of an earlier step, or fixed text. More than
-  one source makes named parts. Only steps that always finish earlier are offered.
+- **Receives:** the run's message (first steps only), the output of an earlier step, a named result of one, or
+  fixed text. Repeated steps can also use the current item and the results so far. More than one source makes
+  named parts. Only steps that always finish earlier are offered. A source the form doesn't recognise is shown
+  as written, and kept.
+- **Fixed text that looks like a reference**, such as `example.com`, can't be saved, because a run would look for
+  a step called `example`. The page suggests putting it in a sentence. The file format doesn't change.
 - **Then:** any steps that wouldn't create a loop. A step can lead to several.
 - **Repeat for each item:** an earlier step and the name of the list it makes. The name is typed, because a
-  handler's code decides it. Names seen in past runs are suggested.
+  handler's code decides it. Names seen in past runs are suggested. Turning this on sets **Receives** to the
+  current item.
 - **Run at the same time as other steps** is a switch for `mode: parallel`. An existing `async` is kept.
 - Adding a step after another connects them and uses the earlier output. Inserting between two reconnects both.
 - Deleting a step connects its neighbours. Steps that used its output are marked as needing a new source, and
   the workflow can't be saved until they have one.
-- Renaming a step updates every reference to it in the workflow.
+- Renaming a step updates every reference to it in the workflow. If a later step is a handler, renaming or
+  deleting warns first, because its Python may look the step up by name.
 
 ## Trying and saving
 
@@ -107,27 +118,39 @@ page with unsaved edits asks first.
   work as usual. "Run again" on such a run uses the saved version, and says so.
 - **Save** first shows what will change in the file, as added and removed lines. The next run uses it. Runs
   already going are not affected.
-- A change that adds an error can't be saved. Errors that were there already, or are in other files, don't
-  stop someone saving an improvement.
+- A change can't be saved if it leaves an error in a field that was edited, or causes one in another file.
+  Other errors are shown but don't stop it, including ones that could only be found once the first was fixed.
+  A missing API key is a warning when saving.
+- **A mistake in one agent no longer stops the others.** Today any error in the project stops every run. Runs
+  will be stopped only by errors in what they use, or in `agentflow.yaml`, `tools/` or `project.py`. This also
+  applies to `agentflow run`. `agentflow check` still reports everything.
 - If the file changed since editing began, saving stops. The page shows the other version and offers to
   discard the edits, or to apply the edited fields to the newer file and check again.
 - **Earlier versions:** each save, rename and delete first copies the old file to `.agentflow/versions/`. The
-  page lists the last 20 for each file. Restoring one opens it as an unsaved edit. Deleted ones are listed
-  under the sidebar.
+  page lists the last 20 for each file. Restoring one opens the whole old file, comments and all, as an unsaved
+  edit. Deleted ones are listed under the sidebar.
+- **Copy** starts from the whole file in the same way, with a new name.
 
-**Renaming** an agent or shared text updates the workflows and agents that use it, and the preview lists every
-file. **Deleting** something still in use isn't allowed; the page lists what uses it.
+**Renaming** an agent or workflow changes its name setting, and its file stays where it is. Renaming shared text
+moves its file, in the same folder, and its earlier versions follow. Both update everything that refers to the
+old name, including `type: profile` files, and the preview lists every file. **Deleting** something still in use
+isn't allowed; the page lists what uses it.
+
+Files that AgentFlow projects don't use, but other applications may (`router.prompt.md`, `*.domain.md` and
+`*.memory.md`), are never changed. If one mentions the name, renaming and deleting are refused, and the page names
+the file.
 
 ## How saving works
 
-The server receives changed fields, never a file path or a whole file.
+The server receives changed fields and what to start from: the current file, an earlier version, or the file
+being copied. It reads the starting text itself. The browser never sends a path or a whole file.
 
-1. Find the file from the kind and name, using the same checker that finds problems. New files are named
+1. Find the file from the kind and name, including files with mistakes. New files are named
    after the agent, such as `context/agents/news-writer.prompt.md`. An existing file is never replaced.
 2. Compare the file's hash with the one sent when editing began.
 3. Replace the text of each changed setting, using the positions PyYAML reports. Add new settings at the end
    of the settings block. Remove a setting with its own line. Replace the text below the settings as a whole.
-4. Read the result back. Every setting that wasn't edited must be equal to before, and every edited one must
+4. Read the result back. Every setting that wasn't edited must be equal to the starting text, and every edited one must
    have the value asked for. If not, nothing is saved and the page says to edit the file by hand.
 5. Check the whole project with the new text in place, in memory or in a temporary copy.
 6. Keep the earlier version, then write to a temporary file in the same folder and move it into place, with
@@ -148,9 +171,9 @@ the run has loaded it.
   placeholder would destroy the real text, so that field can't be edited, and the page says why. Values that
   contain a known key are refused.
 - Approvals required in a tool's code are applied when running, whatever the config says. This is already so.
-- **Step names:** `/`, `\` and `..` in step and workflow names become errors in `agentflow check`, and the code that
-  writes a run's files refuses to leave its folder whatever the name. Applications that use the library
-  directly keep working unless a name would escape.
+- **Names that could leave a run's folder**, such as `../x`, become errors in `agentflow check`, for agents,
+  workflows and steps. The code that writes a run's files refuses them too. Other existing names, such as
+  `team/writer`, keep working. Only names typed on the page follow the stricter rule above.
 - Requests need the existing sign-in and same-site checks. `agentflow serve --read-only` turns editing off.
 
 ## Docker
@@ -172,6 +195,9 @@ the Docker advice, appears whenever the folder can't be written.
 - Every kind of edit on files with comments, quotes, block text, both list styles and both line endings,
   comparing every other byte.
 - The trial across real config files is repeated before each release, read-only.
+- Opening and repairing files with each kind of mistake; restoring and copying files with comments and settings
+  that have no field.
+- One broken agent doesn't stop an unrelated one, from the page or the command line.
 - Refusals: changed files, hidden keys, anchors, links, names, missing permissions, and a failure halfway
   through a rename.
 - In Chrome: create an agent, try it, approve a tool, save it, rename it, restore it; and in 0.18.0 build a
