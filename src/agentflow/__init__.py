@@ -64,6 +64,7 @@ from agentflow.memory import FileMemory, MemoryManager, VectorMemory
 from agentflow.router import DomainRouter, RouterEngine, RoutingResult, RuleConditionError, RuleEvaluator
 from agentflow.workflow import NodeRunner, WorkflowDAG, WorkflowExecutor, WorkflowNodeError
 from agentflow.parsing import JSONResponseError, parse_json_response
+from agentflow.results import ResultError
 from agentflow.transcript import messages_from_json, messages_to_json
 from agentflow.project import Project, ProjectError
 
@@ -158,6 +159,8 @@ __all__ = [
     # Parsing
     "JSONResponseError",
     "parse_json_response",
+    # Named results
+    "ResultError",
     # Projects
     "Project",
     "ProjectError",

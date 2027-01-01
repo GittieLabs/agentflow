@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import AliasChoices, BaseModel, Field, model_validator
+from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
+
+from agentflow.results import Results, read_results
 
 
 # ── Agent config (*.prompt.md) ────────────────────────────────────────────────
@@ -53,6 +55,13 @@ class AgentConfig(BaseModel):
     # that is the level at which a model is chosen, so the parameter and the
     # model it applies to stay together. See providers/_params.py.
     params: dict[str, Any] = Field(default_factory=dict)
+    # What the agent gives back, by name. Without any, it gives back its text.
+    returns: Results = Field(default_factory=dict)
+
+    @field_validator("returns", mode="before")
+    @classmethod
+    def _read_returns(cls, value: Any) -> Results:
+        return read_results(value)
 
 
 # ── Router config (router.prompt.md) ──────────────────────────────────────────
