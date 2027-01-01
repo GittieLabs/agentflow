@@ -2,6 +2,34 @@
 
 All notable changes to AgentFlow are documented here.
 
+## 0.22.0
+
+See [What an agent gives back](guides/browser.md#what-an-agent-gives-back) and
+[Plan, then write each section](guides/browser.md#plan-then-write-each-section).
+
+The new checks in `examples/live_check.py` haven't been run with a real model from any provider yet.
+
+### Added
+
+- **Agents can give back named results:** text, one of a list of choices, yes or no, a number, or a list, whose items can have
+  parts of their own. Set them in the page under **Gives back**, or with `returns` in the agent's file.
+- **Every answer is checked.** AgentFlow asks the provider to hold the answer to that form where it can. If the
+  answer doesn't fit, the model is told why and asked once more. If it is wrong again, the step fails and says why.
+- **Later steps choose from those names** instead of typing them. A name that doesn't exist is a mistake, in the page and in `agentflow check`.
+- **Repeat a step for a list that an agent made.** Before, only a Python function or another repeated step could make one.
+- **Runs keep named results.** Each step shows them by name, and a line shows the values that it passed.
+- **Python functions can say what they give back** too, with `@handler(returns={...})`.
+- From Python, `NodeOutput.returns` has the names that were promised, and their values are in `artifacts`. A provider of your own can take the form
+  as [`answer_form`](guides/custom-provider.md#named-results).
+
+### Changed
+
+- Renaming a result changes the steps that use it. One that is in use can't be removed in the page until they use something else.
+- `agentflow check` warns about a step that takes a named result from an agent that only gives back text. That has always been empty.
+- On a phone, **Past runs** no longer opens by itself while you are looking at something else. Its heading still says when a run is waiting.
+
+0.21.0 and earlier ignore `returns`, so everyone who runs a project that uses it needs 0.22.0.
+
 ## 0.21.0
 
 See [Finding things](guides/browser.md#finding-things) and [What to commit](guides/browser.md#what-to-commit).

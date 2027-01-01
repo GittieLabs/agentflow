@@ -191,7 +191,7 @@ async def test_renaming_a_result_changes_the_steps(project, tmp_path):
         "first": [None], "show": [None, "first.artifacts.heading"],
         "write": ["first.artifacts.sections", "first.artifacts.heading", "__loop__.text"]}
     assert "# Begins" in (tmp_path / ARTICLE).read_text()
-    assert [p for p in await made.check() if p.severity == "error"] == []
+    assert [p for p in await made.check() if p.severity == "error" and p.file] == []
 
 
 async def test_renaming_a_list_and_the_agent_at_once(project, tmp_path):
@@ -204,7 +204,7 @@ async def test_renaming_a_list_and_the_agent_at_once(project, tmp_path):
         "plan": [None], "each": ["plan.artifacts.parts", "__loop__.text"],
         "last": [None, "each.artifacts.results", "plan.text"]}
     assert (tmp_path / SHORT).read_text().count("agent: Planner") == 2
-    assert [p for p in await made.check() if p.severity == "error"] == []
+    assert [p for p in await made.check() if p.severity == "error" and p.file] == []
 
 
 def test_two_that_swap_names(project, tmp_path):

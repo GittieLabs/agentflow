@@ -257,3 +257,16 @@ async def test_provider():
 
 asyncio.run(test_provider())
 ```
+
+## Named results
+
+An agent with a [`returns`](../api/config.md#returns) setting works with any provider. The form is described in the system prompt, and
+AgentFlow checks the answer. If your service can hold an answer to a form, accept it as `answer_form`:
+
+```python
+    async def chat(self, messages, system="", tools=None, max_tokens=4096, temperature=0.7,
+                   answer_form: dict[str, Any] | None = None) -> AgentResponse:
+```
+
+It is JSON Schema, or `None` for an agent that gives back text. Send it with the request, and return the answer's JSON as `text`. It is only passed
+to a provider whose `chat` names the argument.

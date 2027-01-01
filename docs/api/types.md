@@ -58,3 +58,4 @@ Output produced directly from a single workflow node execution.
 - **artifacts** (`dict[str, Any]`): Structured extracted components or binary data identifiers passed into the `ArtifactStore`.
 - **metadata** (`dict[str, Any]`): Node-level trace metrics.
 - **messages** (`list[Message]`): The conversation behind an agent's answer. Empty for handler nodes.
+- **returns** (`tuple[str, ...] | None`): The named results that were promised. Their values are in `artifacts`. `None` if there were none.

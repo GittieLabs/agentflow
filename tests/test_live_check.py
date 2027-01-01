@@ -1,0 +1,83 @@
+"""The checks that people run with their own keys, here with a stand-in for the model."""
+import importlib.util
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from agentflow.types import AgentResponse, ToolCall
+
+PATH = Path(__file__).parent.parent / "examples" / "live_check.py"
+spec = importlib.util.spec_from_file_location("live_check", PATH)
+live_check = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(live_check)
+
+LAMP = {"title": "Blue lamp", "verdict": "sell", "in-stock": True, "price": 24, "warranty": None,
+        "colours": [{"name": "blue", "count": 3}, {"name": "white", "count": 5}]}
+
+
+class Model:
+    """Reads the shelf if it has tools, then answers. The first answers can be wrong."""
+
+    def __init__(self, *first, code=None, **changes):
+        self.first, self.code, self.changes = list(first), code, changes
+
+    async def chat(self, messages, system="", tools=None, max_tokens=0, temperature=0,
+                   params=None, answer_form=None):
+        results = [r.content for m in messages for r in m.tool_results]
+        used = {"input_tokens": 1}
+        if tools and not results:
+            return AgentResponse(text="", stop_reason="tool_use", tool_calls=[ToolCall("1", "find_shelf", {"item": "blue lamp"})], usage=used)
+        if tools and len(results) == 1:
+            shelf = results[0].split()[-1]
+            return AgentResponse(text="", stop_reason="tool_use", tool_calls=[ToolCall("2", "read_shelf", {"shelf_id": shelf})], usage=used)
+        if self.first:
+            return AgentResponse(text=self.first.pop(0), usage=used)
+        found = {"shelf": results[0].split()[-1], "code": self.code or results[1].split()[-1]} if tools else LAMP
+        return AgentResponse(text=json.dumps({**found, **self.changes}), usage=used)
+
+
+def checks(model):
+    return live_check.Checks(model, {}, 0.7)
+
+
+async def test_named_results():
+    assert await checks(Model()).named_results() == "1 try, and the provider didn't refuse the form"
+    assert (await checks(Model("Sure!")).named_results()).startswith("2 tries")
+
+
+async def test_named_results_after_a_tool():
+    assert (await checks(Model()).named_results_after_a_tool()).startswith("1 try")
+    assert (await checks(Model("Sure!")).named_results_after_a_tool()).startswith("2 tries")
+
+
+@pytest.mark.parametrize("changes", [{"warranty": "Two years"}, {"price": 42}, {"in-stock": False}])
+async def test_a_wrong_value_is_a_failure(changes):
+    with pytest.raises(AssertionError):
+        await checks(Model(**changes)).named_results()
+
+
+async def test_a_made_up_code_is_a_failure():
+    with pytest.raises(AssertionError, match="code"):
+        await checks(Model(code="12345678")).named_results_after_a_tool()
+
+
+async def test_it_says_when_the_provider_refused_the_form():
+    from agentflow.providers._form import RefusedForms
+
+    model = Model()
+    model._refused_forms = RefusedForms()
+    model._refused_forms.add({}, None)
+    assert "went on without it" in await checks(model).named_results()
+
+
+def test_the_text_says_how_many_calls_it_makes():
+    assert re.search(r"about 20 short\s+model calls", live_check.__doc__)
+
+
+async def test_it_says_when_the_form_was_not_sent():
+    model = Model()
+    model._is_openai = False  # A server that only copies OpenAI's interface
+    assert "wasn't sent the form" in await checks(model).named_results_after_a_tool()
+    assert "didn't refuse the form" in await checks(model).named_results()
