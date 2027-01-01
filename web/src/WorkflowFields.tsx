@@ -4,7 +4,8 @@ import type { Choices, Problem, StepChanges, StepValues } from "./api";
 import { OtherSettings } from "./AgentFields";
 import type { Editing } from "./edit";
 import { mistakesIn, ownProblems, Notes, TextField } from "./Field";
-import { Graph, type Shown } from "./Graph";
+import { asStep, marks } from "./flow";
+import { Graph, Marks, type Shown } from "./Graph";
 import { StepForm } from "./StepForm";
 import { addStep, applyChanges, changesFrom, gone, lostSources, removeStep, type EditedStep } from "./steps";
 
@@ -47,6 +48,7 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
   const shown: Record<string, Shown> = Object.fromEntries(
     steps.filter(({ id }) => mark(id)).map(({ id }) => [id, { state: "failed", words: mark(id) }]));
 
+  const plain = steps.map(asStep);
   const change = (next: EditedStep[]) => editing.set({ steps: changesFrom(base, next) });
   const add = (previous: string | null, how?: "branch") => {
     const { steps: next, added } = addStep(steps, previous, how);
@@ -74,7 +76,7 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
           <>
             {steps.length > 0 && (
               <Graph
-                steps={steps.map(({ repeats, ...each }) => ({ ...each, repeats: repeats !== null }))}
+                steps={plain}
                 shown={shown} selected={step?.id} onSelect={setSelected}
               />
             )}
@@ -93,6 +95,7 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
                         {id} <span className="state">{mark(id)
                           ? <span className="state failed">{mark(id)}</span>
                           : agent ?? choices.handlers.find(({ name }) => name === handler)?.label ?? handler}</span>
+                        <Marks of={marks(plain, id)} />
                       </button>
                       <button type="button" className="plain" aria-label={`Add a step after ${id}`} onClick={() => add(id)}>
                         Add after

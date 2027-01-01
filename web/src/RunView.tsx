@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { asApiError, call, runPath, type Draft, type Project, type Step } from "./api";
 import { Approvals } from "./Approvals";
-import { Graph, stepState } from "./Graph";
+import { marks } from "./flow";
+import { Graph, Marks, stepState } from "./Graph";
 import { useNow, useRun } from "./live";
 import { Markdown } from "./Markdown";
 import { StepDetail } from "./StepDetail";
@@ -103,6 +104,7 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
             <li key={name}>
               <button aria-pressed={name === step?.id} onClick={() => setPicked(name)}>
                 {name} <span className={`state ${shown[name]!.state}`}>{shown[name]!.words}</span>
+                <Marks of={marks(steps, name)} />
               </button>
             </li>
           ))}

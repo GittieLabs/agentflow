@@ -2,7 +2,8 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test } from "vitest";
 import { App } from "./App";
-import { arrange, stepState } from "./Graph";
+import { Graph, stepState } from "./Graph";
+import { layout } from "./layout";
 import { FakeEventSource, serve } from "./testing";
 import { visible } from "./text";
 
@@ -190,7 +191,7 @@ test("a run that doesn't exist", async () => {
 
 test("steps are arranged left to right, in words as well as colour", () => {
   const graph = [step("a", ["b", "c"]), step("b", ["d"]), step("c", ["d"]), step("d")];
-  const at = Object.fromEntries(arrange(graph).map(({ id, x, y }) => [id, { x, y }]));
+  const at = Object.fromEntries(layout(graph).boxes.map(({ id, x, y }) => [id, { x, y }]));
   expect(at.a!.x).toBeLessThan(at.b!.x);
   expect(at.b!.x).toBeLessThan(at.d!.x);
   expect(at.b!.y).not.toBe(at.c!.y);
@@ -220,4 +221,38 @@ test("there is nothing to run again if it was never saved", async () => {
   await watch({ ...ended, unsaved: true, target: "never saved" });
   expect(await screen.findByText("Tried, not saved")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Run (again|the saved)/ })).toBeNull();
+});
+
+const PASSES = [
+  { ...step("cut", ["each", "last"]), agent: null, handler: "split", when: "turn", inputs: [], repeats_for: null },
+  { ...step("each", ["last"], true), when: "ready", inputs: [{ name: "message", step: "__loop__", artifact: null }], repeats_for: { step: "cut", artifact: "items" } },
+  { ...step("last", ["end"]), when: "ready", inputs: [{ name: "message", step: "each", artifact: null }], repeats_for: null },
+  { ...step("end"), when: "ready", inputs: [{ name: "message", step: "cut", artifact: null }], repeats_for: null },
+] as any;
+
+test("a diagram says what each step is, and what it waits for and repeats", () => {
+  render(<Graph steps={PASSES} selected="end" onSelect={() => {}} />);
+  const words = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}`) }).textContent;
+  expect(words("cut")).toBe("cutPython: split");
+  expect(words("each")).toBe("eachAgent: eachFor each of items");
+  expect(words("last")).toBe("lastAgent: lastWaits for 2");
+  expect(words("end")).toBe("endAgent: end+1 more source");
+  const key = within(screen.getByRole("list", { name: "What the lines mean" }));
+  expect(key.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+    "Passes its output, or the result named on it", "then: Only sets the order", "Also receives from further back"]);
+});
+
+test("the key has only what is in the diagram, and nothing for older runs", () => {
+  const { unmount } = render(<Graph steps={PASSES.slice(2)} />);
+  expect(screen.getByText("then:")).toBeTruthy();
+  expect(screen.queryByText(/further back/)).toBeNull(); // Nothing is selected
+  unmount();
+  render(<Graph steps={RUN.graph} />);
+  expect(screen.queryByRole("list", { name: "What the lines mean" })).toBeNull();
+});
+
+test("the list of steps says what the diagram does", async () => {
+  await watch({ ...ended, graph: PASSES, steps: {} });
+  const list = within(await screen.findByRole("list", { name: "Steps" }));
+  expect(list.getByRole("button", { name: "last Not run Waits for 2" })).toBeTruthy();
 });

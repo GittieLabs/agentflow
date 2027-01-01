@@ -1,31 +1,16 @@
-import dagre from "@dagrejs/dagre";
-import { Handle, Position, ReactFlow, useReactFlow, type CoordinateExtent, type Edge, type Node, type NodeProps } from "@xyflow/react";
+import {
+  BaseEdge, EdgeLabelRenderer, Handle, Position, ReactFlow, useReactFlow,
+  type CoordinateExtent, type Edge, type EdgeProps, type Node, type NodeProps,
+} from "@xyflow/react";
 import "@xyflow/react/dist/base.css";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { Approval, Run, Step } from "./api";
+import { fartherBack, marks } from "./flow";
+import { BOX, layout, pathOf, type Point } from "./layout";
 
-const WIDTH = 180;
-const HEIGHT = 64;
 const EDGE = 6; // Room for the outline of a selected step
 
 export type State = "waiting" | "running" | "held" | "completed" | "failed" | "cancelled" | "skipped";
-
-/** Place steps in columns, left to right. */
-export function arrange(steps: Step[]): { id: string; x: number; y: number }[] {
-  const graph = new dagre.graphlib.Graph()
-    .setGraph({ rankdir: "LR", nodesep: 24, ranksep: 64 })
-    .setDefaultEdgeLabel(() => ({}));
-  const known = new Set(steps.map((step) => step.id));
-  for (const { id } of steps) graph.setNode(id, { width: WIDTH, height: HEIGHT });
-  for (const { id, next } of steps) {
-    for (const following of next) if (known.has(following)) graph.setEdge(id, following);
-  }
-  dagre.layout(graph);
-  return steps.map(({ id }) => {
-    const { x, y } = graph.node(id);
-    return { id, x: x - WIDTH / 2, y: y - HEIGHT / 2 };
-  });
-}
 
 const WORDS: Record<State, string> = {
   waiting: "Waiting",
@@ -54,29 +39,57 @@ export interface Shown {
   words: string;
 }
 
-type StepNode = Node<{ step: Step; shown?: Shown; selected: boolean; onSelect?: (id: string) => void }, "step">;
+type StepNode = Node<{
+  step: Step; shown?: Shown; marks: string[]; selected: boolean; onSelect?: (id: string) => void;
+}, "step">;
 
-function StepBox({ data: { step, shown, selected, onSelect } }: NodeProps<StepNode>) {
+const whatItDoes = ({ agent, handler }: Step) =>
+  (agent ? `Agent: ${agent}` : handler ? `Python: ${handler}` : "Nothing chosen");
+
+function StepBox({ data: { step, shown, marks: said, selected, onSelect } }: NodeProps<StepNode>) {
+  const words = [step.id, shown?.words ?? whatItDoes(step), said.join(", ")];
+  const look = `step ${shown?.state ?? ""} ${step.repeats ? "repeats" : ""}`;
   const content = (
     <>
-      <span className="step-name">{step.id}</span>
-      <span className="step-words">{shown?.words ?? (step.repeats ? "Repeats" : step.agent ?? step.handler ?? "Nothing chosen")}</span>
+      <span className="step-name">{words[0]}</span>
+      <span className="step-words">{words[1]}</span>
+      {words[2] && <span className="step-words">{words[2]}</span>}
     </>
   );
+  const title = words.filter(Boolean).join("\n"); // Long names are cut short
   return (
     <>
       <Handle type="target" position={Position.Left} isConnectable={false} />
       {onSelect ? (
-        <button className={`step ${shown?.state ?? ""} nodrag nopan`} aria-pressed={selected} onClick={() => onSelect(step.id)}>
+        <button type="button" className={`${look} nodrag nopan`} title={title} aria-pressed={selected} onClick={() => onSelect(step.id)}>
           {content}
         </button>
-      ) : <div className="step">{content}</div>}
+      ) : <div className={look} title={title}>{content}</div>}
       <Handle type="source" position={Position.Right} isConnectable={false} />
     </>
   );
 }
 
+type LineEdge = Edge<{ points: Point[]; label: string; at: Point }, "line">;
+
+function LineDrawing({ data }: EdgeProps<LineEdge>) {
+  const { points, label, at } = data!;
+  return (
+    <>
+      <BaseEdge path={pathOf(points)} />
+      {label && (
+        <EdgeLabelRenderer>
+          <span className="line-label" title={label} style={{ transform: `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)` }}>
+            {label}
+          </span>
+        </EdgeLabelRenderer>
+      )}
+    </>
+  );
+}
+
 const NODE_TYPES = { step: StepBox };
+const EDGE_TYPES = { line: LineDrawing };
 
 interface Props {
   steps: Step[];
@@ -89,20 +102,29 @@ export function Graph({ steps, shown, selected, onSelect }: Props) {
   const frame = useRef<HTMLDivElement>(null);
   // Polling brings an equal graph each time, and arranging it is the slow part
   const shape = JSON.stringify(steps);
-  const places = useMemo(() => arrange(JSON.parse(shape)), [shape]);
+  const { boxes, lines, width, height } = useMemo(() => layout(JSON.parse(shape)), [shape]);
   const nodes: StepNode[] = steps.map((step, index) => ({
-    id: step.id, type: "step", position: places[index]!, width: WIDTH, height: HEIGHT,
-    data: { step, shown: shown?.[step.id], selected: selected === step.id, onSelect },
+    id: step.id, type: "step", position: boxes[index]!, ...BOX,
+    data: { step, shown: shown?.[step.id], marks: marks(steps, step.id), selected: selected === step.id, onSelect },
   }));
-  const edges: Edge[] = steps.flatMap((step) => step.next.map((following) => {
-    const reached = shown?.[following]?.state ?? "waiting";
+  const edges: LineEdge[] = lines.map(({ from, to, carries, ...data }) => {
+    const reached = shown?.[to]?.state ?? "waiting";
     return {
-      id: `${step.id} ${following}`, source: step.id, target: following, type: "smoothstep",
-      className: reached === "skipped" ? "waiting" : reached,
+      id: JSON.stringify([from, to]), source: from, target: to, type: "line", data,
+      className: `${reached === "skipped" ? "waiting" : reached} ${carries?.length === 0 ? "order" : ""}`,
     };
-  }));
-  const width = Math.max(...places.map(({ x }) => x)) + WIDTH;
-  const height = Math.max(...places.map(({ y }) => y)) + HEIGHT;
+  });
+  const place = (id: string) => boxes.find((box) => box.id === id)!;
+  const farther = steps.flatMap(({ id }) => fartherBack(steps, id).map((from) => ({ from, to: id })))
+    .filter(({ from, to }) => selected === from || selected === to);
+  for (const { from, to } of farther) {
+    const [start, end] = [place(from), place(to)];
+    const points = [{ x: start.x + BOX.width, y: start.y + BOX.height / 2 }, { x: end.x, y: end.y + BOX.height / 2 }];
+    edges.unshift({
+      id: JSON.stringify([from, to, "farther"]), source: from, target: to, type: "line", className: "farther",
+      data: { points, label: "", at: points[0]! },
+    });
+  }
   const [reach, setReach] = useState<CoordinateExtent>();
   const fitting = Math.min(height + 4 * EDGE, 420);
   const set = useRef("");
@@ -112,15 +134,36 @@ export function Graph({ steps, shown, selected, onSelect }: Props) {
     style.height = set.current = `${fitting}px`;
   }, [fitting]);
   return (
-    <div className="graph" ref={frame}>
-      <ReactFlow
-        nodes={nodes} edges={edges} nodeTypes={NODE_TYPES}
-        translateExtent={reach} minZoom={0.6} nodesDraggable={false} nodesConnectable={false} nodesFocusable={false} edgesFocusable={false}
-        elementsSelectable={false} zoomOnScroll={false} preventScrolling={false} zoomOnDoubleClick={false}
-      >
-        <KeepInView frame={frame} width={width} height={height} onReach={setReach} />
-      </ReactFlow>
+    <div className="diagram">
+      <div className="graph" ref={frame}>
+        <ReactFlow
+          nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES}
+          translateExtent={reach} minZoom={0.6} nodesDraggable={false} nodesConnectable={false} nodesFocusable={false} edgesFocusable={false}
+          elementsSelectable={false} zoomOnScroll={false} preventScrolling={false} zoomOnDoubleClick={false}
+        >
+          <KeepInView frame={frame} width={width} height={height} onReach={setReach} />
+        </ReactFlow>
+      </div>
+      <Key
+        passes={lines.some(({ carries }) => carries?.length)} order={lines.some(({ carries }) => carries?.length === 0)}
+        farther={farther.length > 0}
+      />
     </div>
+  );
+}
+
+/** The same words as in the diagram, for a step in the list. */
+export const Marks = ({ of }: { of: string[] }) => (of.length ? <> <span className="marks">{of.join(", ")}</span></> : null);
+
+/** What the lines mean, for those that are there. */
+function Key({ passes, order, farther }: { passes: boolean; order: boolean; farther: boolean }) {
+  if (!passes && !order && !farther) return null;
+  return (
+    <ul className="key" aria-label="What the lines mean">
+      {passes && <li className="passes">Passes its output, or the result named on it</li>}
+      {order && <li className="order"><strong>then:</strong> Only sets the order</li>}
+      {farther && <li className="farther">Also receives from further back</li>}
+    </ul>
   );
 }
 
