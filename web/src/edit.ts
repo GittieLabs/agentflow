@@ -4,7 +4,8 @@ import {
   asApiError, call, type ApiError, type Edit, type Editable, type EditKind, type EditStart, type Preview, type StepChanges, type StepValues, type Values,
 } from "./api";
 
-import { converted, FIRST_STEP, rebase } from "./steps";
+import { goBack, goForward, isEqual, NONE, record, whatChanged, type History } from "./history";
+import { applyChanges, converted, FIRST_STEP, rebase, type EditedStep } from "./steps";
 
 const PREFIX = "edit:";
 const CHECK_AFTER = 400; // Milliseconds since the last key press
@@ -35,6 +36,16 @@ const isUnset = (value: unknown) => value == null || value === "" || (Array.isAr
 const isSame = (one: unknown, other: unknown) =>
   JSON.stringify(one) === JSON.stringify(other) || (isUnset(one) && isUnset(other));
 
+/** One change back, or forward again. */
+export interface Turn {
+  did: string;
+  /** The step that changes. */
+  step: string | null;
+  /** What there is after it. */
+  steps: EditedStep[];
+  run: () => void;
+}
+
 export interface Editing {
   kind: EditKind;
   opened: Editable | null;
@@ -53,6 +64,9 @@ export interface Editing {
   notes: string[];
   reapply: () => Promise<void>;
   discard: () => Promise<void>;
+  /** Only for workflows. */
+  undo: Turn | null;
+  redo: Turn | null;
   save: () => Promise<string | null>;
 }
 
@@ -65,7 +79,8 @@ const fresh = (kind: EditKind, start: EditStart): Values =>
 /** Start or continue an edit. Give the component a key, so that each one starts afresh. */
 export function useEdit(kind: EditKind, start: EditStart, address: string): Editing {
   const [opened, setOpened] = useState<Editable | null>(null);
-  const [kept, setKept] = useState<Kept>(() => readKept(address) ?? { hash: null, changes: fresh(kind, start) });
+  const [kept, setKept] = useState<Kept & { history: History }>(() => (
+    { ...(readKept(address) ?? { hash: null, changes: fresh(kind, start) }), history: NONE }));
   const [result, setResult] = useState<{ of: string; preview: Preview } | null>(null);
   const [conflict, setConflict] = useState(false);
   const [problem, setProblem] = useState<ApiError | null>(null);
@@ -90,8 +105,8 @@ export function useEdit(kind: EditKind, start: EditStart, address: string): Edit
       setNotes(moved?.notes ?? []);
       // Changes continue from the file they were made to, unless told to move to this one
       setKept((now) => (
-        changes ? { hash: found.hash, changes, base }
-          : Object.keys(now.changes).length ? { base, ...now } : { hash: found.hash, changes: {}, base }
+        changes ? { hash: found.hash, changes, base, history: NONE }
+          : Object.keys(now.changes).length ? { base, ...now } : { hash: found.hash, changes: {}, base, history: NONE }
       ));
       setConflict(!!behind);
       setProblem(null);
@@ -102,7 +117,7 @@ export function useEdit(kind: EditKind, start: EditStart, address: string): Edit
   }, []);
   useEffect(() => void open(null), [open]);
 
-  const { changes, hash, base } = kept;
+  const { changes, hash, base, history } = kept;
   const dirty = JSON.stringify(changes) !== JSON.stringify(fresh(first.current.kind, first.current.start));
   useEffect(() => {
     try {
@@ -145,15 +160,38 @@ export function useEdit(kind: EditKind, start: EditStart, address: string): Edit
     };
   }, [key, usable]);
 
+  /** Everything that the form would show with these changes. */
+  const full = (changes: Values): Values => ({
+    ...opened?.values, ...changes,
+    steps: applyChanges((opened && stepsIn(opened)) ?? [], (changes.steps ?? null) as StepChanges | null),
+  });
   const set = (next: Values) => setKept((now) => {
     const merged = { ...now.changes, ...next };
     const different = Object.entries(merged).filter(([name, value]) => (
       name === "steps" ? value !== null : !isSame(value, opened?.values[name]))); // Steps are already only what changed
-    return { ...now, changes: Object.fromEntries(different) };
+    const changes: Values = Object.fromEntries(different);
+    if (kind !== "workflow") return { ...now, changes };
+    const [was, is] = [full(now.changes), full(changes)];
+    return {
+      ...now, changes,
+      history: isEqual(was, is) ? now.history : record(now.history, now.changes, changes, whatChanged(was, is).typing),
+    };
   });
+  const turn = (to: Values | undefined, go: typeof goBack, back: boolean): Turn | null => {
+    if (!to || !opened || conflict) return null;
+    const [there, here] = [full(to), full(changes)];
+    return {
+      did: (back ? whatChanged(there, here) : whatChanged(here, there)).did, step: whatChanged(here, there).step,
+      steps: there.steps as EditedStep[],
+      run: () => setKept((now) => {
+        if (!now.history[back ? "past" : "future"].length) return now; // Pressed twice
+        return { ...now, ...go(now.history, now.changes) };
+      }),
+    };
+  };
   const discard = async () => {
     const nothing = fresh(first.current.kind, first.current.start);
-    setKept({ hash: opened?.hash ?? null, changes: nothing, base: opened ? stepsIn(opened) : undefined }); // Even if the file can't be opened any more
+    setKept({ hash: opened?.hash ?? null, changes: nothing, base: opened ? stepsIn(opened) : undefined, history: NONE }); // Even if the file can't be opened any more
     await open(nothing);
   };
   const save = async () => {
@@ -175,5 +213,6 @@ export function useEdit(kind: EditKind, start: EditStart, address: string): Edit
     kind, opened, values: { ...opened?.values, ...changes }, edit, dirty, set,
     preview: result?.preview ?? null, checked: result?.of === key && !conflict, conflict, problem,
     notes, reapply: () => open(changes, base), discard, save,
+    undo: turn(history.past.at(-1)?.changes, goBack, true), redo: turn(history.future[0]?.changes, goForward, false),
   };
 }

@@ -113,8 +113,50 @@ of those agents.
 A workflow is a list of steps. Each runs an agent or a Python function, and can pass its output on. Choose a
 workflow and press **Edit**, or choose **New workflow**. Make the agents first, as steps choose from them.
 
-Select a step in the diagram or in the list to change it. **Add after** puts a new step between that one and
-what follows it. To start a branch instead, use **Add another step to follow this** in the step's form.
+![Drawing a line from one step to another](../images/browser-drawing.png)
+
+- **Add a step** with a **+** in the diagram. On a line, the step goes between the two. Beside a step, it goes after it, next to
+  anything that already follows. Choose what it does from the list, or **Decide later**.
+- **Connect two steps** by dragging from the dot on the first to anywhere on the second. Or press the dot and then the second
+  step. Steps that can't come next are faded. Let go in an empty place to add a new step there.
+- **Change or remove a connection** by pressing its line.
+- **Undo** and **Redo** say what they will do. Ctrl+Z works too, or Cmd+Z on a Mac, unless you are typing in a field. Press
+  Shift with it to redo. What you can undo is forgotten when you save or reload the page.
+
+The dots and **+** buttons are hidden when the diagram is too small to press them. Press **Zoom in** to see them. The
+steps are always arranged for you, and a message under the diagram says what happened when you add, delete or connect steps.
+
+### Connecting steps
+
+A connection also passes the first step's output to the second, which makes it part of what that step
+receives:
+
+| The second step received | After connecting, it receives |
+|---|---|
+| Nothing, or the run's message | The first step's output |
+| Something else | Both, as parts named after the steps they come from |
+| Something from the first step already | The same as before |
+
+Press the line to choose what it passes: the output, a named result, or nothing, so that it only sets the order. Removing a
+connection also removes what it passed.
+
+When you add a step between two others, the second receives the new step's output in place of the earlier one's. Deleting a
+step works the other way round: those straight after it receive the output of those before it. Any other step that used it, or
+that used a named result or a list from it, says **Needs a new source**, and the workflow can't be saved until you choose one.
+
+### With the keyboard
+
+Everything in the diagram can be done without it:
+
+- **Add after** in the list of steps adds a step between that one and what follows it. **Add another step to follow this**, in a
+  step's form, starts a branch.
+- **Then** in a step's form connects it to the steps that you tick.
+- **Connections** in a step's form opens each of its lines.
+- **Delete** removes the step or line that you chose, when the diagram has the focus.
+
+### What a step does
+
+Select a step in the diagram or in the list to change it.
 
 - **What it does** is the agent or Python function that the step runs. Python functions come from the
   project's `tools/` folder.
@@ -125,8 +167,7 @@ what follows it. To start a branch instead, use **Add another step to follow thi
 - **When it runs** matters if other steps could run at the same time. See [When steps run](#when-steps-run).
 
 Renaming a step also changes the steps that use it. Python functions can look up steps by name, so the page warns
-you if one runs later. Deleting a step connects the steps on both sides. A step that used its output then says
-**Needs a new source**, and the workflow can't be saved until you choose one.
+you if one runs later.
 
 **Try it**, **Review and save**, copying and deleting work as they do for agents.
 

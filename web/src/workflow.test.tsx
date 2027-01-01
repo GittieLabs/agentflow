@@ -102,43 +102,69 @@ test("what comes next can't make a loop", async () => {
   const then = within(screen.getByRole("group", { name: "Then" }));
   expect(then.getAllByRole("checkbox").map((box) => (box as HTMLInputElement).labels![0]!.textContent)).toEqual(["save"]);
   await userEvent.click(then.getByLabelText("save"));
-  await waitFor(() => expect(last(made)).toEqual({ steps: { changed: { cut: { next: [] } } } }));
-  expect((await list()).getByText("Needs a new source")).toBeTruthy();
+  // Nothing leads to it now, so it starts the run
+  await waitFor(() => expect(last(made)).toEqual({ steps: { changed: { cut: { next: [] }, save: { inputs: [RUN] } } } }));
+  await userEvent.click(then.getByLabelText("save"));
+  await waitFor(() => expect(last(made)).toEqual({}));
+});
+
+test("a tick only sets the order if what the step receives can't be changed here", async () => {
+  const two = [step("draft", [], null), step("save", [], null, { inputs: [output("gone")] })];
+  const made = open(withSteps(two, { locked: { "steps.save.inputs": "It uses an anchor." } }));
+  await pick("draft");
+  await userEvent.click(within(screen.getByRole("group", { name: "Then" })).getByLabelText("save"));
+  await waitFor(() => expect(last(made)).toEqual({ steps: { changed: { draft: { next: ["save"] } } } }));
 });
 
 test("adding a step selects it, ready to be named", async () => {
   const made = open();
   await userEvent.click((await list()).getByRole("button", { name: "Add a step after draft" }));
+  await userEvent.click(button("Decide later"));
   const name = await field("Step name");
   expect([name.value, document.activeElement]).toEqual(["step-1", name]);
   type(name, "check");
   await choose("What it does", "checker");
   await waitFor(() => expect(last(made).steps).toEqual({
-    changed: { draft: { next: ["check"] } },
+    changed: { draft: { next: ["check"] }, cut: { inputs: [output("check")] } },
     added: [{
       after: "draft", id: "check", agent: "checker", handler: null, inputs: [output("draft")], repeats: null,
       next: ["cut"], when: "ready", stops_run: true }],
   }));
   await userEvent.click(button("Add another step to follow this"));
+  await userEvent.click(button("Decide later"));
   await waitFor(() => expect(last(made).steps.added.map((each: any) => [each.id, each.after, each.next])).toEqual([
     ["check", "draft", ["cut", "step-1"]], ["step-1", "check", []]]));
 });
 
-test("deleting a step asks when something uses it, and marks what did", async () => {
+test("deleting a step asks when something uses it, and passes on what it received", async () => {
   const made = open();
   await field("Step name");
   await userEvent.click(button("Delete step"));
   const asked = screen.getByRole("region", { name: "Delete draft" });
-  expect(asked.textContent).toContain("cut uses its output");
+  expect(asked.textContent).toContain("cut uses its output, and will receive the run's message instead.");
   expect(asked.textContent).toContain("may look this step up by name");
   await userEvent.click(within(asked).getByRole("button", { name: "Delete draft" }));
   expect((await field("Step name")).value).toBe("cut");
   expect(document.activeElement?.textContent).toContain("cut");
-  expect(screen.getByText(/This used the output of draft, which isn't in this workflow any more/)).toBeTruthy();
-  await waitFor(() => expect(last(made)).toEqual({ steps: { removed: ["draft"] } }));
+  await waitFor(() => expect(last(made)).toEqual({ steps: { changed: { cut: { inputs: [RUN] } }, removed: ["draft"] } }));
   await pick("save"); // Nothing uses it, so there is nothing to ask
   await userEvent.click(button("Delete step"));
   await waitFor(() => expect(last(made).steps.removed).toEqual(["draft", "save"]));
+});
+
+test("a step that used a named result of a deleted one needs a new source", async () => {
+  const title = { ...output("cut"), value: "cut.artifacts.title", artifact: "title" };
+  const steps = [STEPS[0]!, { ...STEPS[1]!, next: ["save", "keep"] }, step("save", [], null, { inputs: [title] }), step("keep", [], "cut")];
+  open(withSteps(steps));
+  await pick("cut");
+  await userEvent.click(button("Delete step"));
+  const asked = screen.getByRole("region", { name: "Delete cut" });
+  expect(asked.textContent).toContain("keep uses its output, and will receive draft's instead.");
+  expect(asked.textContent).toContain("save uses its output, and will need something else.");
+  await userEvent.click(within(asked).getByRole("button", { name: "Delete cut" }));
+  expect((await list()).getByText("Needs a new source")).toBeTruthy();
+  await pick("save");
+  expect(screen.getByText(/which isn't in this workflow any more/)).toBeTruthy();
 });
 
 test("renaming a step changes what refers to it, but never to a name that can't be used", async () => {
@@ -316,4 +342,268 @@ test.each([[true, "group"], [false, "turn"]])("changes that 0.18.0 kept in the t
     hash: "h1", base: before, changes: { steps: { changed: { draft: { parallel } } } } }));
   const made = open(withSteps(STEPS.map((each) => ({ ...each, when: parallel ? "turn" : "group" }))));
   await waitFor(() => expect(last(made)).toEqual({ steps: { changed: { draft: { when } } } }));
+});
+
+test("every change can be undone, and done again", async () => {
+  const made = open();
+  const name = await field("Step name");
+  expect(button("Undo").getAttribute("aria-disabled")).toBe("true");
+  for (const typed of ["d", "dr", "outline"]) type(name, typed);
+  await userEvent.click((await list()).getByRole("button", { name: "Add a step after cut" }));
+  await userEvent.click(button("Decide later"));
+  await userEvent.click(button("Delete step"));
+  await userEvent.click(button("Delete step-1"));
+  type(await field("Description"), "New");
+  const sent = { description: "New", steps: { changed: { draft: { id: "outline" }, cut: { inputs: [output("outline")] } } } };
+  await waitFor(() => expect(last(made)).toEqual(sent));
+  for (const did of ["change the description", "delete step-1", "add step-1", "rename draft to outline"]) await userEvent.click(button(`Undo: ${did}`));
+  await waitFor(() => expect(last(made)).toEqual({}));
+  expect(document.activeElement).toBe(button("Undo"));
+  await pick("draft");
+  expect(screen.getByText("No changes yet.")).toBeTruthy();
+  for (const did of ["rename draft to outline", "add step-1", "delete step-1", "change the description"]) await userEvent.click(button(`Redo: ${did}`));
+  await waitFor(() => expect(last(made)).toEqual(sent));
+});
+
+test("undo shows the step that it changed", async () => {
+  open();
+  await pick("save");
+  await userEvent.click(button("Delete step"));
+  await pick("draft");
+  await userEvent.click(button("Undo: delete save"));
+  expect((await field("Step name")).value).toBe("save");
+  await userEvent.click(button("Redo: delete save"));
+  expect((await field("Step name")).value).toBe("cut");
+});
+
+test("the keys for undo leave text boxes to the browser", async () => {
+  const made = open();
+  const name = await field("Step name");
+  type(name, "outline");
+  await userEvent.keyboard("{Control>}z{/Control}");
+  expect(name.value).toBe("outline");
+  (await field("In turn")).focus();
+  await userEvent.keyboard("{Meta>}z{/Meta}");
+  expect(name.value).toBe("draft");
+  await userEvent.keyboard("{Control>}{Shift>}Z{/Shift}{/Control}");
+  expect(name.value).toBe("outline");
+  await waitFor(() => expect(last(made).steps.changed.draft).toEqual({ id: "outline" }));
+});
+
+test("a deleted last step can still be brought back", async () => {
+  open(withSteps([STEPS[0]!]));
+  await field("Step name");
+  await userEvent.click(button("Delete step"));
+  await userEvent.click(button("Undo: delete draft"));
+  expect((await field("Step name")).value).toBe("draft");
+});
+
+test("nothing can be undone into another version of the file", async () => {
+  let opened: object = OPENED;
+  let status = 200;
+  open({
+    "POST /api/edit/open": () => ({ body: opened }),
+    "POST /api/edit/preview": () => (status === 409 ? { status, body: { code: "changed", message: "It changed." } } : { body: PREVIEW }),
+  });
+  type(await field("Step name"), "outline");
+  opened = { ...OPENED, hash: "h2" };
+  status = 409;
+  type(await field("Description"), "New");
+  const apply = await screen.findByRole("button", { name: "Apply my changes to the new version" });
+  expect(button("Undo").getAttribute("aria-disabled")).toBe("true");
+  status = 200;
+  await userEvent.click(apply);
+  await waitFor(() => expect(screen.queryByText("Apply my changes to the new version")).toBeNull());
+  expect(button("Undo").getAttribute("aria-disabled")).toBe("true");
+  type(await field("Description"), "Newer");
+  await userEvent.click(button("Undo: change the description"));
+  expect((await field("Description")).value).toBe("New");
+});
+
+const CHOICE = { agents: ["checker", "poet", "writer"], handlers: CHOICES.handlers };
+const ABOUT = [
+  { ...PROJECT.agents[0]!, description: "Writes drafts" }, { ...PROJECT.agents[0]!, name: "poet", description: "Rhymes" },
+  { ...PROJECT.agents[0]!, name: "checker", description: "Checks poems and facts" },
+];
+const openWithAgents = (answers: Answers = {}) => open({
+  "GET /api/project": { body: { ...PROJECT, agents: ABOUT } }, "GET /api/edit/choices": { body: { ...CHOICES, ...CHOICE } }, ...answers });
+const offered = () => within(screen.getByRole("list", { name: "What it can do" })).getAllByRole("button").map(({ textContent }) => textContent);
+
+test("a new step is chosen from a list that can be searched", async () => {
+  const made = openWithAgents();
+  await userEvent.click((await list()).getByRole("button", { name: "Add a step after draft" }));
+  expect(screen.getByRole("region", { name: "Add a step after draft" })).toBeTruthy();
+  expect(screen.queryByLabelText("Step name")).toBeNull();
+  const search = screen.getByRole("searchbox", { name: "Find an agent or a Python function" });
+  expect(document.activeElement).toBe(search);
+  expect(offered()).toEqual(["checker Checks poems and facts", "poet Rhymes", "writer Writes drafts", "Split into parts Cuts at commas"]);
+  await userEvent.type(search, "PO");
+  expect(offered()).toEqual(["poet Rhymes", "checker Checks poems and facts"]);
+  await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+  expect(document.activeElement?.textContent).toContain("checker");
+  await userEvent.keyboard("{ArrowUp}{ArrowUp}");
+  expect(document.activeElement).toBe(search);
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  const name = await field("Step name");
+  expect([name.value, document.activeElement]).toEqual(["poet", name]);
+  await waitFor(() => expect(last(made).steps.added).toMatchObject([{ id: "poet", agent: "poet", next: ["cut"] }]));
+});
+
+test("adding can be left, or what the step does can wait", async () => {
+  const made = openWithAgents();
+  await userEvent.click(await screen.findByRole("button", { name: "Fill the window" }));
+  const add = button("Add a step before these");
+  await userEvent.click(add);
+  expect(screen.getByRole("region", { name: "Add a step at the start" })).toBeTruthy();
+  await userEvent.type(screen.getByRole("searchbox"), "xyz");
+  expect(screen.getByText("Nothing matches.")).toBeTruthy();
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByRole("searchbox")).toBeNull();
+  expect(document.activeElement).toBe(add);
+  expect(button("Leave the full window")).toBeTruthy();
+  await waitFor(() => expect(last(made)).toEqual({}));
+  await userEvent.click(button("Add another step to follow this")); // In the form that the list replaces
+  await userEvent.click(button("Don't add a step"));
+  expect(document.activeElement).toBe(button("Add another step to follow this"));
+  await userEvent.click(add);
+  await userEvent.click(button("Decide later"));
+  expect((await field("Step name")).value).toBe("step-1");
+});
+
+test("choosing another step leaves the list, and so does undoing", async () => {
+  openWithAgents();
+  await userEvent.click((await list()).getByRole("button", { name: "Add a step after draft" }));
+  await pick("cut");
+  expect((await field("Step name")).value).toBe("cut");
+  type(await field("Step name"), "parts");
+  await userEvent.click((await list()).getByRole("button", { name: "Add a step after parts" }));
+  await userEvent.click(button("Undo: rename cut to parts"));
+  expect((await field("Step name")).value).toBe("cut");
+});
+
+test("without agents, it says to make one first", async () => {
+  open({ "GET /api/edit/choices": { body: { ...CHOICES, agents: [], handlers: [] } } });
+  await userEvent.click((await list()).getByRole("button", { name: "Add a step after draft" }));
+  const region = within(screen.getByRole("region", { name: "Add a step after draft" }));
+  expect(region.getByText(/Make an agent first, as steps choose from them/)).toBeTruthy();
+  expect(region.getByRole("link", { name: "New agent" }).getAttribute("href")).toBe("#/new/agent");
+  expect(region.queryByRole("searchbox")).toBeNull();
+});
+
+test("what a change did is said under the diagram, until the next", async () => {
+  open();
+  await pick("draft");
+  const said = () => document.querySelector(".said")!.textContent;
+  const then = () => within(screen.getByRole("group", { name: "Then" }));
+  await userEvent.click(then().getByLabelText("save"));
+  expect(said()).toBe("save now receives the output of cut and draft.");
+  expect(document.querySelector(".said")!.getAttribute("role")).toBe("status");
+  expect(document.querySelector(".react-flow__edge.new")?.getAttribute("data-id")).toBe('["draft","save"]');
+  await userEvent.click(button("Undo: connect draft to save"));
+  expect(said()).toBe("Undone: connect draft to save.");
+  expect(document.querySelector(".react-flow__edge.new")).toBeNull();
+  await userEvent.click(button("Redo: connect draft to save"));
+  expect(said()).toBe("Redone: connect draft to save.");
+  await userEvent.click(await field("Carry on"));
+  expect(said()).toBe("");
+});
+
+const panel = (from: string, to: string) => within(screen.getByRole("region", { name: `From ${from} to ${to}` }));
+
+test("a line can be opened from either of its steps, and changed", async () => {
+  const made = open();
+  await field("Step name");
+  await userEvent.click(button("To cut: passes its output"));
+  const heading = screen.getByRole("heading", { name: "From draft to cut" });
+  expect(document.activeElement).toBe(heading);
+  expect(screen.queryByLabelText("Step name")).toBeNull();
+  await userEvent.click(panel("draft", "cut").getByLabelText("A named result"));
+  type(panel("draft", "cut").getByLabelText("Name of the result"), "title");
+  await waitFor(() => expect(last(made).steps.changed.cut.inputs).toMatchObject([{ name: "message", value: "draft.artifacts.title" }]));
+  await userEvent.click(panel("draft", "cut").getByLabelText("Nothing. It only sets the order."));
+  await waitFor(() => expect(last(made).steps.changed.cut.inputs).toEqual([]));
+  await userEvent.click(panel("draft", "cut").getByLabelText("Its output"));
+  await waitFor(() => expect(last(made)).toEqual({}));
+  await userEvent.click(button("Back to draft"));
+  expect(document.activeElement).toBe(button("To cut: passes its output"));
+  await pick("save");
+  await userEvent.click(button("From cut: passes its output"));
+  await userEvent.click(panel("cut", "save").getByLabelText("A named result"));
+  expect(panel("cut", "save").getByText("It has made items before.")).toBeTruthy();
+});
+
+test("a line can be removed, or given a step", async () => {
+  const made = open();
+  await field("Step name");
+  await userEvent.click(button("To cut: passes its output"));
+  await userEvent.click(button("Add a step here"));
+  expect(screen.getByRole("region", { name: "Add a step between draft and cut" })).toBeTruthy();
+  await userEvent.keyboard("{Escape}");
+  expect(document.activeElement).toBe(button("Add a step here"));
+  await userEvent.click(button("Remove this connection"));
+  expect((await field("Step name")).value).toBe("cut");
+  expect(document.querySelector(".said")!.textContent).toBe("cut no longer receives anything from draft. It receives the run's message.");
+  await waitFor(() => expect(last(made).steps.changed).toEqual({ draft: { next: [] }, cut: { inputs: [RUN] } }));
+});
+
+test("a line that passes several things, or a list, says so", async () => {
+  const title = { name: "title", value: "draft.artifacts.title", step: "draft", artifact: "title" };
+  open(withSteps([step("draft", ["cut", "each"], null), step("cut", [], null, { inputs: [output("draft", "draft"), title] }),
+    step("each", [], null, { repeats: { ...title, name: "" }, inputs: [output("__loop__")] })]));
+  await field("Step name");
+  await userEvent.click(button("To each: passes title"));
+  expect(panel("draft", "each").getByText("each repeats for each item in title.")).toBeTruthy();
+  expect(screen.queryByLabelText("Its output")).toBeNull();
+  await userEvent.click(button("Back to draft"));
+  await userEvent.click(button("To cut: passes its output, title"));
+  expect(panel("draft", "cut").getByText("cut receives its output and title.")).toBeTruthy();
+  await userEvent.click(button("Change what cut receives"));
+  expect((await field("Step name")).value).toBe("cut");
+});
+
+test("what can't be changed here in a line says why", async () => {
+  const locked = { "steps.cut.inputs": "It uses an anchor.", "steps.draft.next": "It is shared." };
+  open(withSteps(STEPS, { locked }));
+  await field("Step name");
+  await userEvent.click(button("To cut: passes its output"));
+  expect(panel("draft", "cut").getByText(/It uses an anchor/)).toBeTruthy();
+  expect(panel("draft", "cut").getByText(/It is shared/)).toBeTruthy();
+  expect((panel("draft", "cut").getByLabelText("Its output") as HTMLInputElement).disabled).toBe(true);
+  expect(button("Remove this connection").disabled).toBe(true);
+  expect(button("Add a step here").disabled).toBe(true);
+});
+
+const key = (name: string, more = {}) => fireEvent.keyDown(screen.getByRole("group", { name: /^Diagram/ }), { key: name, ...more });
+
+test("the Delete key never removes what wasn't chosen", async () => {
+  open();
+  await field("Step name");
+  await userEvent.click(button("To cut: passes its output"));
+  key("Delete");
+  const names = async () => (await list()).getAllByRole("button", { name: /^Add a step after/ }).length;
+  const before = await names();
+  key("Delete", { repeat: true }); // Held down
+  key("Delete"); // Pressed twice
+  expect(await names()).toBe(before);
+  expect(screen.queryByRole("region", { name: /^Delete/ })).toBeNull();
+  expect(document.querySelector(".said")!.textContent).toBe("To delete something else, choose its step or line first.");
+});
+
+test("the Delete key says why a line can't be removed here", async () => {
+  const made = open(withSteps(STEPS, { locked: { "steps.draft.next": "It is shared." } }));
+  await field("Step name");
+  await userEvent.click(button("To cut: passes its output"));
+  key("Delete");
+  expect(document.querySelector(".said")!.textContent).toBe("This connection can't be removed here. It is shared.");
+  expect(panel("draft", "cut")).toBeTruthy();
+  expect(last(made) ?? {}).toEqual({});
+});
+
+test("the keyboard focus stays when the only step is deleted, and when that is undone", async () => {
+  open(withSteps([step("only", [], null)]));
+  await field("Step name");
+  await userEvent.click(button("Delete step"));
+  await waitFor(() => expect(document.activeElement).toBe(button("Add the first step")));
+  await userEvent.click(button("Undo: delete only"));
+  await waitFor(() => expect(document.activeElement?.textContent).toMatch(/^only/));
 });

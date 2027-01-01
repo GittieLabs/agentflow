@@ -56,6 +56,7 @@ test("the zoom and position stay when the page or the workflow changes, and a ne
   expect([narrower.x, narrower.width]).toEqual([before.x, before.width]);
 
   await button(page, "Add a step after s6").click();
+  await button(page, "Decide later").click();
   const added = await settled(page, 6);
   const frame = (await graph(page).boundingBox())!;
   expect(added.width).toBeCloseTo(before.width, 0);
@@ -105,3 +106,36 @@ for (const width of [1280, 390]) {
     await expect(page.getByRole("region", { name: "split", exact: true }).getByRole("heading").first()).toBeInViewport();
   });
 }
+
+test("what someone is working on stays where it is when the workflow changes", async ({ page }) => {
+  const chain = (name: string, count: number) => Array.from({ length: count }, (_, n) => (
+    `  - {id: ${name}${n + 1}, agent: writer${n + 1 < count ? `, next: ${name}${n + 2}` : ""}}`));
+  writeFileSync(fileOf("still"), `---\nname: still\nnodes:\n${[...chain("s", 10), ...chain("t", 2)].join("\n")}\n---\n`);
+  await page.goto("/#/edit/workflow/still");
+  await expect(graph(page).getByRole("button")).toHaveCount(12);
+  for (let press = 0; press < 3; press++) await button(page, "Zoom in").click();
+  const list = page.getByRole("list", { name: "Steps" });
+  const at = async (name: string) => {
+    const index = (await graph(page).getByRole("button").allTextContents()).findIndex((text) => text.startsWith(`${name}Agent`));
+    const [step, frame] = [await settled(page, index), (await graph(page).boundingBox())!];
+    return { x: step.x - frame.x, y: step.y - frame.y, width: step.width };
+  };
+  /** The step moves in the diagram, but not on the screen. */
+  const stays = async (name: string, change: () => Promise<void>) => {
+    const [before, first] = [await at(name), await at("s1")];
+    await change();
+    const [after, then] = [await at(name), await at("s1")];
+    expect(Math.abs(after.x - before.x), name).toBeLessThan(2);
+    expect(Math.abs(after.y - before.y), name).toBeLessThan(2);
+    expect(after.width).toBeCloseTo(before.width, 0);
+    return Math.abs(then.x - first.x) + Math.abs(then.y - first.y);
+  };
+  await list.getByRole("button", { name: /^t2 / }).click();
+  const moved = await stays("t2", () => page.getByRole("checkbox", { name: "s8", exact: true }).click());
+  expect(moved).toBeGreaterThan(50); // Otherwise this would pass without doing anything
+  await list.getByRole("button", { name: /^s5 / }).click();
+  await stays("s5", async () => {
+    await button(page, "Add a step after s5").click();
+    await button(page, "Decide later").click();
+  });
+});

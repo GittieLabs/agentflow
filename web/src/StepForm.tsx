@@ -5,8 +5,9 @@ import { OtherSettings } from "./AgentFields";
 import { Notes } from "./Field";
 import { addressOf } from "./Manage";
 import { asStep, beside, heldUpBy } from "./flow";
+import { passes } from "./LinePanel";
 import { Receives, Repeats } from "./Sources";
-import { allReady, canFollow, handlersAfter, renameStep, setNext, updateStep, usersOf, type EditedStep } from "./steps";
+import { allReady, canFollow, connect, disconnect, handlersAfter, inWords, isFirst, lostSources, NAME, removeStep, renameStep, setNext, updateStep, usersOf, type EditedStep } from "./steps";
 
 export interface StepProps {
   step: EditedStep;
@@ -23,17 +24,23 @@ interface Props extends StepProps {
   grouped: boolean;
   onRenamed: (name: string) => void;
   onAddAfter: (how?: "branch") => void;
+  /** Whether it is being asked if this step should be deleted. */
+  asking: boolean;
+  onAsk: (asking: boolean) => void;
   onDelete: () => void;
+  /** Show the line between two steps. */
+  onOpenLine: (from: string, to: string) => void;
 }
 
 const SETTINGS = ["id", "agent", "handler", "inputs", "foreach", "next", "mode", "on_error", "onError"];
-const NAME = /^[\p{L}\p{N}][\p{L}\p{M}\p{N}_-]{0,59}$/u;
 
 /** The problems with some of a step's settings, or with what is inside them. */
 export const problemsWith = (step: StepValues, problems: Problem[], ...settings: string[]) =>
   problems.filter(({ setting }) => settings.some((name) => `${setting}.`.startsWith(`nodes.${step.id}.${name}.`)));
 
-const inWords = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+/** Steps whose inputs can't be changed here. */
+export const canNotReceive = (steps: EditedStep[], locked: Record<string, string>) =>
+  steps.filter(({ was }) => was !== null && locked[`steps.${was}.inputs`]).map(({ id }) => id);
 
 export function StepForm(props: Props) {
   const { step, steps, choices, problems, locked, onChange, onAddAfter } = props;
@@ -57,14 +64,15 @@ export function StepForm(props: Props) {
           <Check
             key={id} label={follow.includes(id) ? id : `${id}, which doesn't exist`} checked={step.next.includes(id)}
             disabled={!!lockedField("next")}
-            onChange={() => onChange(setNext(steps, step.id, step.next.includes(id)
-              ? step.next.filter((each) => each !== id) : [...step.next, id]))}
+            onChange={() => onChange(missing.includes(id) ? setNext(steps, step.id, step.next.filter((each) => each !== id))
+              : (step.next.includes(id) ? disconnect : connect)(steps, step.id, id, !canNotReceive(steps, locked).includes(id)))}
           />
         ))}
         <button type="button" onClick={() => onAddAfter(step.next.length ? "branch" : undefined)}>
           {step.next.length ? "Add another step to follow this" : "Add a step to follow this"}
         </button>
       </Group>
+      <Lines {...props} />
       <Group legend="If it fails" id="fails" problems={problemsWith(step, problems, "on_error", "onError")}>
         <Radio name="fails" label="Stop the run" checked={step.stops_run} onChange={() => set({ stops_run: true })} />
         <Radio
@@ -76,6 +84,19 @@ export function StepForm(props: Props) {
       <OtherSettings values={step.others} />
       <Delete {...props} />
     </section>
+  );
+}
+
+/** Its lines, for those who can't press them in the diagram. */
+function Lines({ step, steps, onOpenLine }: Props) {
+  const before = steps.filter(({ next }) => next.includes(step.id)).map(({ id }) => id);
+  const after = step.next.filter((to) => steps.some(({ id }) => id === to));
+  if (!before.length && !after.length) return null;
+  return (
+    <Group legend="Connections" id="lines">
+      {before.map((id) => <button key={id} type="button" onClick={() => onOpenLine(id, step.id)}>From {id}: {passes(steps, id, step.id)}</button>)}
+      {after.map((id) => <button key={id} type="button" onClick={() => onOpenLine(step.id, id)}>To {id}: {passes(steps, step.id, id)}</button>)}
+    </Group>
   );
 }
 
@@ -207,24 +228,37 @@ function Does({ step, choices, problems, locked, set }: DoesProps) {
   );
 }
 
-function Delete({ step, steps, onDelete }: Props) {
-  const [asking, setAsking] = useState(false);
+/** Whether to ask before deleting a step, as something else uses it. */
+export const isUsed = (steps: EditedStep[], id: string) => usersOf(steps, id).length + handlersAfter(steps, id).length > 0;
+
+function Delete({ step, steps, locked, asking, onAsk, onDelete }: Props) {
   const users = usersOf(steps, step.id);
   const handlers = handlersAfter(steps, step.id);
   if (!asking) {
     return (
-      <button type="button" className="start-aligned" onClick={() => (users.length || handlers.length ? setAsking(true) : onDelete())}>
+      <button type="button" className="start-aligned" onClick={() => (isUsed(steps, step.id) ? onAsk(true) : onDelete())}>
         Delete step
       </button>
     );
   }
+  const left = removeStep(steps, step.id, canNotReceive(steps, locked));
+  const before = steps.filter(({ next }) => next.includes(step.id)).map(({ id }) => id);
+  const lost = users.filter((id) => lostSources(left, id).length);
+  const others = users.filter((id) => !lost.includes(id));
+  const first = others.filter((id) => isFirst(left, id));
+  const groups: [string[], string][] = [
+    [others.filter((id) => !first.includes(id)), before.length ? `will receive ${inWords(before.map((id) => `${id}'s`))} instead` : "won't receive it any more"],
+    [first, "will receive the run's message instead"], [lost, "will need something else"],
+  ];
   return (
     <section className="notice" aria-label={`Delete ${step.id}`}>
-      {users.length > 0 && <p>{inWords(users)} {users.length > 1 ? "use" : "uses"} its output, and will need something else.</p>}
+      {groups.filter(([ids]) => ids.length).map(([ids, then]) => (
+        <p key={then}>{inWords(ids)} {ids.length > 1 ? "use" : "uses"} its output, and {then}.</p>
+      ))}
       {handlers.length > 0 && <p>{inWords(handlers)} {handlers.length > 1 ? "run Python functions" : "runs a Python function"}, which may look this step up by name.</p>}
       <div className="buttons">
         <button type="button" className="danger" autoFocus onClick={onDelete}>Delete {step.id}</button>
-        <button type="button" onClick={() => setAsking(false)}>Keep it</button>
+        <button type="button" onClick={() => onAsk(false)}>Keep it</button>
       </div>
     </section>
   );
@@ -237,11 +271,11 @@ interface GroupProps {
   id: string;
   hint?: ReactNode;
   locked?: string;
-  problems: Pick<Problem, "severity" | "message" | "fix">[];
+  problems?: Pick<Problem, "severity" | "message" | "fix">[];
   children: ReactNode;
 }
 
-export function Group({ legend, id, hint, locked, problems, children }: GroupProps) {
+export function Group({ legend, id, hint, locked, problems = [], children }: GroupProps) {
   return (
     <fieldset aria-describedby={`notes-step-${id}`}>
       {legend && <legend>{legend}</legend>}
@@ -260,7 +294,7 @@ interface TickProps {
 }
 
 export const Check = (props: TickProps) => <Tick type="checkbox" {...props} />;
-const Radio = (props: TickProps & { name: string }) => <Tick type="radio" {...props} />;
+export const Radio = (props: TickProps & { name: string }) => <Tick type="radio" {...props} />;
 
 function Tick({ label, hint, ...control }: TickProps & { type: string; name?: string }) {
   const id = useId();

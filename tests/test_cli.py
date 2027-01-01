@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+import agentflow
 from agentflow import cli
 from agentflow.project import models, project as project_module
 from agentflow.types import AgentResponse, ToolCall
@@ -348,7 +349,7 @@ def test_approving_at_a_real_terminal(folder):
 
 def test_module_can_be_run():
     done = subprocess.run([sys.executable, "-m", "agentflow", "--version"], capture_output=True)
-    assert done.returncode == 0 and b"0.1" in done.stdout
+    assert done.returncode == 0 and agentflow.__version__.encode() in done.stdout
 
 
 # ── Found in review ──────────────────────────────────────────────────────────

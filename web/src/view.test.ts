@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bringIn, fit, inView, move, reach, zoomBy, type View } from "./view";
+import { bringIn, fit, hold, inView, move, reach, zoomBy, type View } from "./view";
 
 const FRAME = { width: 800, height: 400 };
 const SMALL = { width: 400, height: 100 };
@@ -33,6 +33,12 @@ describe("looking at a diagram", () => {
     for (let n = 0; n < 20; n++) view = zoomBy(view, 0.8, WIDE, FRAME);
     expect(view.zoom).toBe(0.2);
     expect(view.x).toBe(6);
+  });
+  it("keeps a step where it is when it moves in the diagram, as far as the edges allow", () => {
+    const view = { x: -300, y: -200, zoom: 2 };
+    const size = { width: 2000, height: 600 };
+    expect(hold(view, { x: 200, y: 150 }, { x: 450, y: 170 }, size, FRAME)).toEqual({ x: -800, y: -240, zoom: 2 });
+    expect(hold(view, { x: 200, y: 150 }, { x: 0, y: 150 }, size, FRAME)).toEqual({ x: 6, y: -200, zoom: 2 });
   });
   it("gives the library the same limits", () => {
     const view = fit(WIDE, FRAME, 0.6);

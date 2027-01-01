@@ -3,14 +3,16 @@ import {
   type Edge, type EdgeProps, type Node, type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/base.css";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import type { Approval, Run, Step } from "./api";
+import { useDrawing, type Drawing, type Pulling } from "./drawing";
 import { fartherBack, marks } from "./flow";
 import type { Fill } from "./fill";
-import { BOX, layout, pathOf, type Point } from "./layout";
-import { bringIn, fit, inside, inView, move, reach, zoomBy, ZOOM, type View } from "./view";
+import { BOX, layout, pathOf, type Layout, type Point } from "./layout";
+import { bringIn, fit, hold, inside, inView, move, reach, zoomBy, ZOOM, type View } from "./view";
 
 const EDGE = 6; // Room for the outline of a selected step
+const SHOWN_FROM = 0.59; // The zoom below which there is no room for what is pressed to add and connect
 const NEAR = 24; // How wide a line is to press
 const STEP = 40; // How far an arrow key moves the diagram
 
@@ -45,14 +47,17 @@ export interface Shown {
 
 type StepNode = Node<{
   step: Step; shown?: Shown; marks: string[]; selected: boolean; onSelect?: (id: string) => void;
+  /** While editing. */
+  pulling?: Pulling; canStart: boolean; faded: boolean; onAdd?: () => void;
 }, "step">;
 
 const whatItDoes = ({ agent, handler }: Step) =>
   (agent ? `Agent: ${agent}` : handler ? `Python: ${handler}` : "Nothing chosen");
 
-function StepBox({ data: { step, shown, marks: said, selected, onSelect } }: NodeProps<StepNode>) {
+function StepBox({ data: { step, shown, marks: said, selected, onSelect, pulling, canStart, faded, onAdd } }: NodeProps<StepNode>) {
   const words = [step.id, shown?.words ?? whatItDoes(step), said.join(", ")];
-  const look = `step ${shown?.state ?? ""} ${step.repeats ? "repeats" : ""}`;
+  const look = `step ${shown?.state ?? ""} ${step.repeats ? "repeats" : ""} ${faded ? "faded" : ""}`;
+  const from = pulling?.from ?? null;
   const content = (
     <>
       <span className="step-name">{words[0]}</span>
@@ -63,21 +68,41 @@ function StepBox({ data: { step, shown, marks: said, selected, onSelect } }: Nod
   const title = words.filter(Boolean).join("\n"); // Long names are cut short
   return (
     <>
-      <Handle type="target" position={Position.Left} isConnectable={false} />
+      <Handle
+        type="target" position={Position.Left} isConnectable={!!pulling} isConnectableStart={false}
+        className={from !== null && from !== step.id ? "goal" : ""} onClick={() => pulling?.pressStep(step.id)}
+      />
       {onSelect ? (
         <button type="button" className={`${look} nodrag nopan`} title={title} aria-pressed={selected} onClick={() => onSelect(step.id)}>
           {content}
         </button>
       ) : <div className={look} title={title}>{content}</div>}
-      <Handle type="source" position={Position.Right} isConnectable={false} />
+      {canStart && (from === null || from === step.id) ? (
+        // Not for the keyboard, which has “Then” in the step's form
+        <Handle
+          type="source" position={Position.Right} className="dot" aria-hidden="true"
+          onPointerDownCapture={pulling!.touchDot} onClick={() => pulling!.pressDot(step.id)}
+          title={`Drag to the step that comes after ${step.id}, or press this and then that step`}
+        />
+      ) : <Handle type="source" position={Position.Right} isConnectable={false} />}
+      {canStart && from === null && <Plus title={`Add ${step.next.length ? "another" : "a"} step after ${step.id}`} className="after" onAdd={onAdd!} />}
     </>
   );
 }
 
-type LineEdge = Edge<{ points: Point[]; label: string; at: Point; pressable: boolean }, "line">;
+/** Not for the keyboard, which has “Add after” in the list. */
+const Plus = ({ title, className = "", style, onAdd }: { title: string; className?: string; style?: CSSProperties; onAdd: () => void }) => (
+  <button type="button" className={`plus nodrag nopan ${className}`} style={style} title={title} aria-hidden="true" tabIndex={-1}
+    onClick={(event) => { event.stopPropagation(); onAdd(); }} // Otherwise the line under it is pressed too
+  >
+    <span>+</span>
+  </button>
+);
 
-function LineDrawing({ data }: EdgeProps<LineEdge>) {
-  const { points, label, at, pressable } = data!;
+type LineEdge = Edge<{ points: Point[]; label: string; at: Point; plus?: Point; pressable: boolean; onAdd?: () => void }, "line">;
+
+function LineDrawing({ data, source, target }: EdgeProps<LineEdge>) {
+  const { points, label, at, plus, pressable, onAdd } = data!;
   return (
     <>
       <BaseEdge path={pathOf(points)} interactionWidth={pressable ? NEAR : 0} />
@@ -86,6 +111,14 @@ function LineDrawing({ data }: EdgeProps<LineEdge>) {
           <span className="line-label" title={label} style={{ transform: `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)` }}>
             {label}
           </span>
+        </EdgeLabelRenderer>
+      )}
+      {plus && onAdd && (
+        <EdgeLabelRenderer>
+          <Plus
+            title={`Add a step between ${source} and ${target}`} onAdd={onAdd}
+            style={{ transform: `translate(-50%, -50%) translate(${plus.x}px, ${plus.y}px)` }}
+          />
         </EdgeLabelRenderer>
       )}
     </>
@@ -112,26 +145,52 @@ interface Props {
   fill?: Fill;
   /** The step that a person chose, which is brought into view. */
   chosenStep?: string;
+  /** Changes each time that step has to be brought into view again. */
+  again?: number;
+  /** While editing: the step to keep where it is when others move. */
+  held?: string;
+  /** The line that was just added. */
+  fresh?: readonly [string, string];
+  /** What the last change did. */
+  said?: string;
+  /** For connecting steps. */
+  drawing?: Drawing;
+  /** More buttons, beside those for looking around. */
+  buttons?: ReactNode;
 }
 
 export const Graph = (props: Props) => <ReactFlowProvider><Diagram {...props} /></ReactFlowProvider>;
 
-function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine, fill, chosenStep }: Props) {
+function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine, fill, chosenStep, again = 0, held, fresh, said, drawing, buttons }: Props) {
   const frame = useRef<HTMLDivElement>(null);
+  const adding = !!drawing;
   // Polling brings an equal graph each time, and arranging it is the slow part
   const shape = JSON.stringify(steps);
-  const { boxes, lines, width, height } = useMemo(() => layout(JSON.parse(shape)), [shape]);
+  const { boxes, lines, width, height } = useMemo(() => layout(JSON.parse(shape), adding), [shape, adding]);
+  const moved = useRef(() => {});
+  const pulling = useDrawing(drawing, steps, frame, () => moved.current());
+  const stop = () => {
+    if (pulling.from === null) return;
+    pulling.cancel();
+    drawing!.onSay("");
+  };
   const nodes: StepNode[] = steps.map((step, index) => ({
     id: step.id, type: "step", position: boxes[index]!, ...SIZED,
-    data: { step, shown: shown?.[step.id], marks: marks(steps, step.id), selected: selected === step.id, onSelect },
+    data: { step, shown: shown?.[step.id], marks: marks(steps, step.id), selected: selected === step.id,
+      onSelect: onSelect && ((id) => { stop(); onSelect(id); }),
+      pulling: drawing && pulling, canStart: !!drawing?.canStart(step.id),
+      onAdd: () => drawing!.onAdd({ after: step.id, branch: step.next.length > 0 }),
+      faded: pulling.from !== null && pulling.from !== step.id && !!drawing?.whyNot(pulling.from, step.id),
+    },
   }));
   const pressable = !!onSelectLine;
   const chosen = (from: string, to: string) => (selectedLine?.[0] === from && selectedLine[1] === to ? "chosen" : "");
   const edges: LineEdge[] = lines.map(({ from, to, carries, ...data }) => {
     const reached = shown?.[to]?.state ?? "waiting";
     return {
-      id: JSON.stringify([from, to]), source: from, target: to, type: "line", data: { ...data, pressable },
-      className: `${chosen(from, to)} ${reached === "skipped" ? "waiting" : reached} ${carries?.length === 0 ? "order" : ""}`,
+      id: JSON.stringify([from, to]), source: from, target: to, type: "line",
+      data: { ...data, pressable, ...(drawing?.canStart(from) && { onAdd: () => drawing.onAdd({ after: from, before: to }) }) },
+      className: `${chosen(from, to)} ${fresh?.[0] === from && fresh[1] === to ? "new" : ""} ${reached === "skipped" ? "waiting" : reached} ${carries?.length === 0 ? "order" : ""}`,
     };
   });
   const place = (id: string) => boxes.find((box) => box.id === id)!;
@@ -141,8 +200,9 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
     const [start, end] = [place(from), place(to)];
     const points = [{ x: start.x + BOX.width, y: start.y + BOX.height / 2 }, { x: end.x, y: end.y + BOX.height / 2 }];
     edges.unshift({
-      id: JSON.stringify([from, to, "farther"]), source: from, target: to, type: "line", className: `farther ${chosen(from, to)}`,
-      data: { points, label: "", at: points[0]!, pressable },
+      id: JSON.stringify([from, to, "farther"]), source: from, target: to, type: "line", // While editing, what it passes is changed in the step's form
+      className: `farther ${drawing ? "still" : ""} ${chosen(from, to)}`,
+      data: { points, label: "", at: points[0]!, pressable: pressable && !drawing },
     });
   }
   const fitting = Math.min(height + 4 * EDGE, 420);
@@ -154,9 +214,14 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
   }, [fitting]);
   const chosenIndex = steps.findIndex(({ id }) => id === chosenStep);
   const look = useLooking(frame, { width, height }, {
+    boxes, held,
     filled: !!fill?.filled, step: boxes[chosenIndex],
-    which: chosenIndex < 0 ? "" : `${chosenIndex} of ${steps.length}`, // Not its name, which can be typed
+    which: chosenIndex < 0 ? "" : `${chosenIndex} of ${steps.length}, ${again}`, // Not its name, which can be typed
   });
+  // What is pressed stays the same size on the screen
+  useLayoutEffect(() => frame.current!.style.setProperty("--unzoom", String(1 / look.scale)));
+  moved.current = look.moved;
+  const connecting = pulling.from !== null;
   return (
     <div className="diagram">
       <div className="buttons small">
@@ -164,10 +229,16 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
         <button type="button" onClick={() => look.zoom(0.8)}>Zoom out</button>
         <button type="button" onClick={look.showAll}>Show all</button>
         {fill && <button type="button" onClick={fill.toggle}>{fill.filled ? "Leave the full window" : "Fill the window"}</button>}
+        {buttons}
       </div>
       <div
-        className="graph" ref={frame} role="group" aria-label="Diagram. The arrow keys move it." tabIndex={0}
+        className={`graph ${connecting ? "connecting" : ""} ${look.scale < SHOWN_FROM ? "small" : ""}`}
+        ref={frame} role="group" aria-label="Diagram. The arrow keys move it." tabIndex={0}
         onKeyDown={(event) => {
+          if (drawing && !event.repeat && (event.key === "Delete" || event.key === "Backspace")) {
+            event.preventDefault();
+            drawing.onDelete();
+          }
           const by = ARROWS[event.key];
           if (!by || event.target !== event.currentTarget) return;
           event.preventDefault();
@@ -176,12 +247,16 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
       >
         {look.start && <ReactFlow
           nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES} defaultViewport={look.start}
-          onEdgeClick={(_, { source, target }) => onSelectLine?.(source, target)}
+          onEdgeClick={(_, { source, target }) => (connecting ? pulling.cancel() : (onSelectLine?.(source, target), drawing && frame.current!.focus({ preventScroll: true })))}
+          onPaneClick={stop}
+          onConnectStart={pulling.onConnectStart} onConnectEnd={pulling.onConnectEnd} isValidConnection={pulling.isValidConnection}
+          connectOnClick={false} connectionRadius={0} connectionDragThreshold={8} // A hand is never quite still
           onMove={(event) => event && look.moved()} translateExtent={look.extent} minZoom={ZOOM.least} maxZoom={ZOOM.most}
-          nodesDraggable={false} nodesConnectable={false} nodesFocusable={false} edgesFocusable={false} disableKeyboardA11y
+          nodesDraggable={false} nodesConnectable={!!drawing} nodesFocusable={false} edgesFocusable={false} disableKeyboardA11y
           elementsSelectable={false} zoomOnScroll={false} preventScrolling={false} zoomOnDoubleClick={false}
         />}
       </div>
+      {said !== undefined && <p className="said" role="status">{said}</p>}
       <div className="below">
         <Key
           passes={lines.some(({ carries }) => carries?.length)} order={lines.some(({ carries }) => carries?.length === 0)}
@@ -213,7 +288,9 @@ const NO_SPACE = { width: 0, height: 0 };
 /** Looking around a diagram: buttons above it, and a map when some of it is out of view. */
 function useLooking(
   element: RefObject<HTMLElement | null>, size: { width: number; height: number },
-  { filled, step, which }: { filled: boolean; step?: { x: number; y: number }; which: string },
+  { boxes, held, filled, step, which }: {
+    boxes: Layout["boxes"]; held?: string; filled: boolean; step?: Point; which: string;
+  },
 ) {
   const { setViewport, getViewport } = useReactFlow();
   const [measured, setFrame] = useState<{ width: number; height: number }>();
@@ -232,22 +309,25 @@ function useLooking(
   const { width: wide, height: high } = size;
   /** The smallest zoom at which to show all of it, or null once a person has chosen what to look at. */
   const least = useRef<number | null>(ZOOM.readable); // Smaller than that is only for those who ask to see all of it
-  const before = useRef({ filled, which });
-  const latest = useRef(step);
-  latest.current = step;
+  const before = useRef({ filled, which, boxes });
+  const latest = useRef({ step, held });
+  latest.current = { step, held };
   useEffect(() => {
     if (!frame.width) return;
     const all = { width: wide, height: high };
     if (before.current.filled !== filled) least.current = ZOOM.readable;
-    let next = least.current === null ? inside(getViewport(), all, frame) : fit(all, frame, least.current);
-    if (before.current.which !== which && latest.current) {
-      const seen = bringIn(next, { ...latest.current, ...BOX }, all, frame);
+    const [was, now] = [before.current.boxes, boxes].map((some) => some.find(({ id }) => id === latest.current.held));
+    const changed = before.current.boxes !== boxes && latest.current.held !== undefined;
+    if (changed) least.current = null; // What someone is working on shouldn't change its size
+    let next = changed && was && now ? hold(getViewport(), was, now, all, frame) : least.current === null ? inside(getViewport(), all, frame) : fit(all, frame, least.current);
+    if (before.current.which !== which && latest.current.step) {
+      const seen = bringIn(next, { ...latest.current.step, ...BOX }, all, frame);
       if (seen.x !== next.x || seen.y !== next.y) least.current = null;
       next = seen;
     }
-    before.current = { filled, which };
+    before.current = { filled, which, boxes };
     void setViewport(next);
-  }, [setViewport, getViewport, frame, wide, high, filled, which]);
+  }, [setViewport, getViewport, frame, wide, high, filled, which, boxes]);
   const theirs = (next: View) => {
     least.current = null;
     void setViewport(next);
@@ -255,6 +335,7 @@ function useLooking(
   return {
     start: measured && fit(size, frame, ZOOM.readable),
     extent: frame.width ? reach(view.zoom, size, frame) : undefined,
+    scale: view.zoom,
     partly: frame.width > 0 && !inView(view, size, frame),
     showAll: () => {
       least.current = ZOOM.least;

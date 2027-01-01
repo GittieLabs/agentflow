@@ -41,34 +41,34 @@ test("build, try, save and run a workflow with only the keyboard", async ({ page
     await page.keyboard.type(words);
     await expect(list.locator("option:checked")).toHaveText(words);
   };
+  /** Add a step that runs an agent, and name it. */
+  const add = async (opener: string, agent: string, name: string) => {
+    await press(button(page, opener));
+    await expect(page.getByRole("searchbox")).toBeFocused();
+    await page.keyboard.type(agent);
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(page.getByLabel("Step name")).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type(name);
+  };
   const tick = (label: string) => press(page.getByLabel(label, { exact: true }), "Space");
 
   await press(page.getByRole("link", { name: "New workflow" }));
   await write("Name", "Keys");
   await write("Step name", "cut");
   await choose("What it does", "Split");
-  await press(button(page, "Add a step to follow this"));
-  await expect(page.getByLabel("Step name")).toBeFocused();
-  await page.keyboard.press("ControlOrMeta+a");
-  await page.keyboard.type("each");
-  await choose("What it does", "writer");
+  await add("Add a step to follow this", "writer", "each");
   await tick("Repeat for each item in a list");
   await write("Name of the list", "items");
-  await press(button(page, "Add a step to follow this"));
-  await write("Step name", "facts");
-  await choose("What it does", "spare");
+  await add("Add a step to follow this", "spare", "facts");
   await press(steps(page).getByRole("button", { name: /^each / }));
-  await press(button(page, "Add another step to follow this"));
-  await write("Step name", "style");
-  await choose("What it does", "spare");
-  await press(button(page, "Add a step to follow this"));
-  await write("Step name", "join");
-  await choose("What it does", "spare");
+  await add("Add another step to follow this", "spare", "style");
+  await add("Add a step to follow this", "spare", "join");
   await press(steps(page).getByRole("button", { name: /^facts / }));
   await tick("join");
   await press(steps(page).getByRole("button", { name: /^join / }));
-  await press(button(page, "Add another source"));
-  await choose("Part 2 comes from", "The output of facts");
+  await expect(page.getByLabel("Part 2 comes from").locator("option:checked")).toHaveText("The output of facts");
 
   await expect(button(page, "Try it")).toBeEnabled();
   await press(button(page, "Try it"));
@@ -104,6 +104,7 @@ test("insert a step, rename it and delete it", async ({ page }) => {
   const before = readFileSync(fileOf("inserting"), "utf8");
   await page.goto("/#/edit/workflow/Inserting");
   await button(page, "Add a step after draft").click();
+  await button(page, "Decide later").click();
   await page.getByLabel("What it does").selectOption({ label: "spare" });
   const inserted = await save();
   expect(inserted).toContain("next: step-1");
@@ -111,7 +112,7 @@ test("insert a step, rename it and delete it", async ({ page }) => {
   expect(inserted).toContain("# Keep this");
 
   await pick(page, "edit");
-  await page.getByLabel("Comes from").selectOption({ label: "The output of step-1" });
+  await expect(page.getByLabel("Comes from").locator("option:checked")).toHaveText("The output of step-1");
   await pick(page, "step-1");
   await page.getByLabel("Step name").fill("check");
   const renamed = await save();
@@ -121,11 +122,8 @@ test("insert a step, rename it and delete it", async ({ page }) => {
   await pick(page, "check");
   await button(page, "Delete step").click();
   await button(page, "Delete check").click();
-  await expect(steps(page).getByText("Needs a new source")).toBeVisible();
-  await expect(button(page, "Review and save")).toBeDisabled();
   await pick(page, "edit");
-  await expect(page.getByText("This used the output of check, which isn't in this workflow any more.")).toBeVisible();
-  await page.getByLabel("Comes from").selectOption({ label: "The output of draft" });
+  await expect(page.getByLabel("Comes from").locator("option:checked")).toHaveText("The output of draft");
   expect(await save()).toBe(before);
 });
 
@@ -168,7 +166,9 @@ test("the diagram is drawn in its place from the start", async ({ page }) => {
 });
 
 test("the diagram can't be dragged out of sight, and can be made taller", async ({ page }) => {
-  await page.goto("/#/edit/workflow/Inserting");
+  // Its own file, as a test that saves the same one would make a message appear here
+  writeFileSync(fileOf("dragged"), "---\nname: Dragged\nnodes:\n  - {id: draft, agent: writer, next: edit}\n  - {id: edit, agent: writer}\n---\n");
+  await page.goto("/#/edit/workflow/Dragged");
   const graph = page.locator(".graph");
   const box = graph.getByRole("button").first();
   await expect(box).toBeVisible();
@@ -197,12 +197,14 @@ test("the diagram can't be dragged out of sight, and can be made taller", async 
   await expect.poll(async () => (await graph.boundingBox())!.height).toBeGreaterThan(frame.height + 80);
   const tall = (await graph.boundingBox())!.height;
   await page.getByRole("button", { name: /^Add a step after/ }).first().click();
+  await button(page, "Decide later").click();
   await expect(graph.getByRole("button")).toHaveCount(await steps(page).getByRole("listitem").count());
   expect((await graph.boundingBox())!.height).toBe(tall); // Their size is kept
 });
 
 for (const width of [1280, 390]) {
   test(`look around a large workflow with the keyboard, ${width} wide`, async ({ page }) => {
+    test.setTimeout(60_000); // Tab is pressed hundreds of times
     await page.setViewportSize({ width, height: 844 });
     const many = Array.from({ length: 12 }, (_, n) => (
       `  - {id: s${n + 1}, agent: writer, next: [${[2 * n + 2, 2 * n + 3].filter((k) => k <= 12).map((k) => `s${k}`).join(", ")}]}`));
@@ -251,6 +253,7 @@ for (const width of [1280, 390]) {
 }
 
 test("with only the keyboard: change when a step runs, run it, and see what held up the join", async ({ page }) => {
+  test.setTimeout(60_000);
   writeFileSync(fileOf("journey"), `---
 name: Journey
 nodes:

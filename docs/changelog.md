@@ -2,6 +2,32 @@
 
 All notable changes to AgentFlow are documented here.
 
+## 0.20.0
+
+See [Editing workflows](guides/browser.md#editing-workflows).
+
+### Added
+
+- **Draw a workflow.** Drag from one step to another to connect them, with a mouse or a finger, or press one and then the
+  other. Steps that can't come next are faded, and the page says why.
+- **Add a step from the diagram**, with the **+** on a line or beside a step. A list shows what it can do, with descriptions and a
+  search.
+- **Press a line** while editing to choose what it passes, add a step there or remove it. Each step's form lists its
+  connections too.
+- **Undo and redo** every change to a workflow since you opened it.
+- A message says what each change did. The step you are working on stays where it is in the diagram.
+
+### Changed
+
+- **Connecting steps passes the output.** Before, ticking a step under **Then** only set the order. To do that now, press the line
+  and choose **Nothing. It only sets the order.**
+- **Adding a step between two** gives the second the new step's output in place of the earlier one's. Before, it kept
+  the earlier one's.
+- **Deleting a step** gives the steps straight after it the output of those before it. Before, they needed a new source.
+- The buttons that add a step open a list. Choose **Decide later** for an empty step, as before.
+
+Nothing changes in workflows that you already have, or in how they run.
+
 ## 0.19.0
 
 See [Reading a workflow](guides/browser.md#reading-a-workflow).

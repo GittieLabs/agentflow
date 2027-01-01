@@ -1,0 +1,86 @@
+/** What a line between two steps passes. It takes the place of the step's form. */
+import { useEffect, useRef } from "react";
+import type { Choices } from "./api";
+import { asStep, carried, OUTPUT } from "./flow";
+import { ListName, listIn, listsOf } from "./Sources";
+import { Group, Radio } from "./StepForm";
+import { inWords, pass, type EditedStep } from "./steps";
+
+interface Props {
+  from: string;
+  to: string;
+  steps: EditedStep[];
+  choices: Choices;
+  /** Why what the second step receives can't be changed here, and why the line can't. */
+  lockedInputs?: string;
+  lockedLine?: string;
+  /** The step whose form comes back. */
+  back?: string;
+  /** Whether the keyboard focus goes here, as it does when this wasn't opened in the diagram. */
+  takesFocus: boolean;
+  onChange: (steps: EditedStep[]) => void;
+  onAdd: () => void;
+  onRemove: () => void;
+  onOpen: (id: string) => void;
+  onClose: () => void;
+}
+
+const called = (names: string[]) => names.map((name) => (name === OUTPUT ? "its output" : name));
+
+/** What a line passes, in a few words. */
+export function passes(steps: EditedStep[], from: string, to: string): string {
+  const carries = carried(from, asStep(steps.find(({ id }) => id === to)!))!;
+  return carries.length ? `passes ${called(carries).join(", ")}` : "only sets the order";
+}
+
+export function LinePanel({ from, to, steps, choices, lockedInputs, lockedLine, back, takesFocus, onChange, onAdd, onRemove, onOpen, onClose }: Props) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (takesFocus) heading.current!.focus();
+  }, [takesFocus, from, to]);
+  const { inputs, repeats } = steps.find(({ id }) => id === to)!;
+  const parts = inputs.filter(({ step }) => step === from);
+  const [part] = parts;
+  const name = part && listIn(from, part.value);
+  const isOutput = part?.value === `${from}.text`;
+  const list = repeats?.step === from ? listIn(from, repeats.value) ?? repeats.value : null;
+  // The form for the second step has room for everything
+  const isMore = parts.length > 1 || list !== null || (part && !isOutput && (name == null || name.includes(".")));
+  const known = listsOf(steps.find(({ id }) => id === from), choices);
+  const set = (what: Parameters<typeof pass>[3]) => onChange(pass(steps, from, to, what));
+  return (
+    <section className="detail step-form" aria-labelledby="line-heading">
+      <h4 id="line-heading" ref={heading} tabIndex={-1}>From {from} to {to}</h4>
+      <Group legend="What it passes" id="passes" locked={lockedInputs}>
+        {isMore ? (
+          <>
+            {list !== null && <p>{to} repeats for each item in {list}.</p>}
+            {part && <p>{to} receives {inWords(called(parts.map(({ value }) => (value === `${from}.text` ? OUTPUT : listIn(from, value) ?? value))))}.</p>}
+            <button type="button" onClick={() => onOpen(to)}>Change what {to} receives</button>
+          </>
+        ) : (
+          <div className="choices">
+            <Radio name="passes" label="Its output" checked={isOutput} disabled={!!lockedInputs} onChange={() => set("output")} />
+            <Radio name="passes" label="A named result" checked={name != null} disabled={!!lockedInputs} onChange={() => set({ result: known[0] ?? "" })} />
+            {name != null && (
+              <div className="field">
+                <ListName
+                  id="passes-result" label="Name of the result" notes="notes-step-passes" value={name} locked={!!lockedInputs} known={known}
+                  onChange={(result) => set({ result })}
+                />
+              </div>
+            )}
+            <Radio name="passes" label="Nothing. It only sets the order." checked={!part} disabled={!!lockedInputs} onChange={() => set("nothing")} />
+          </div>
+        )}
+      </Group>
+      <Group id="line" locked={lockedLine}>
+        <div className="buttons">
+          <button type="button" disabled={!!lockedLine} onClick={onAdd}>Add a step here</button>
+          <button type="button" disabled={!!lockedLine} onClick={onRemove}>Remove this connection</button>
+        </div>
+      </Group>
+      {back !== undefined && <button type="button" className="plain" onClick={onClose}>Back to {back}</button>}
+    </section>
+  );
+}

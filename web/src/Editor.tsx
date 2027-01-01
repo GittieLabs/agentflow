@@ -91,7 +91,7 @@ export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
       <form onSubmit={(event) => event.preventDefault()}>
         {kind === "agent" && <AgentFields editing={editing} choices={choices!} />}
         {kind === "text" && <TextFields editing={editing} />}
-        {kind === "workflow" && <WorkflowFields editing={editing} choices={choices!} />}
+        {kind === "workflow" && <WorkflowFields editing={editing} choices={choices!} agents={project.agents} />}
       </form>
       {problem && <div className="notice bad" role="alert"><p>{problem.message}</p><ProblemList problems={problem.problems} /></div>}
       <ProblemList problems={elsewhere(editing)} />
