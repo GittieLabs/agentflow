@@ -93,6 +93,14 @@ test("on a narrow screen everything starts closed, unless a run waits", async ()
   expect((await section("Agents")).open).toBe(false);
 });
 
+test("on a narrow screen, a run that waits doesn't push down what is being read", async () => {
+  narrow(true);
+  open({}, [{ ...RUNS[0], waiting: 1 }], "#/agent/writer");
+  const past = await section("Past runs");
+  expect(past.open).toBe(false);
+  expect(past.querySelector("summary")!.textContent).toContain("1 waiting for approval");
+});
+
 test("on a narrow screen, opening something doesn't push it down", async () => {
   narrow(true);
   open();
