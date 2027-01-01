@@ -150,6 +150,13 @@ export const NAME = /^[\p{L}\p{N}][\p{L}\p{M}\p{N}_-]{0,59}$/u;
 const withInputs = (steps: EditedStep[], id: string, change: (inputs: Source[]) => Source[]) =>
   steps.map((step) => (step.id === id ? { ...step, inputs: change(step.inputs) } : step));
 
+/** Why a line can't go from one step to another, or nothing. */
+export function whyNot(steps: EditedStep[], from: string, to: string): string {
+  if (from === to) return "A step can't lead to itself.";
+  if (steps.find(({ id }) => id === from)?.next.includes(to)) return `${from} already leads to ${to}.`;
+  return canFollow(steps, from).includes(to) ? "" : `${to} already leads to ${from}, so ${from} can't lead back to ${to}.`;
+}
+
 /** Lead from one step to another, and pass its output. Without `passes`, this only sets the order. */
 export function connect(steps: EditedStep[], from: string, to: string, passes = true): EditedStep[] {
   const [start, end] = [from, to].map((id) => steps.find((step) => step.id === id));

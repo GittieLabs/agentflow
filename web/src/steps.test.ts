@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { StepValues } from "./api";
 import {
   addStep, allReady, applyChanges, connect, converted, disconnect, canFollow, changesFrom, earlier, FIRST_STEP, gone, handlersAfter, isFirst, lostSources,
-  output, rebase, result, removeStep, renameStep, setNext, updateStep, type EditedStep,
+  output, rebase, result, removeStep, renameStep, setNext, updateStep, type EditedStep, whyNot,
 } from "./steps";
 
 const RUN = { name: "message", value: "", step: "__initial__", artifact: null };
@@ -255,6 +255,14 @@ describe("connecting", () => {
     expect(connect(steps, "a", "b")).toEqual(steps);
     expect(changesFrom(base, disconnect(steps, "a", "b"))).toBeNull();
     expect(find(connect(open([...LINE, step("c", [], null, { inputs: [] })]), "check", "c", false), "c").inputs).toEqual([]);
+  });
+
+  it("says why two steps can't be connected", () => {
+    const steps = open(BRANCH);
+    expect(whyNot(steps, "draft", "facts")).toBe("draft already leads to facts.");
+    expect(whyNot(steps, "join", "draft")).toBe("draft already leads to join, so join can't lead back to draft.");
+    expect(whyNot(steps, "facts", "facts")).toBe("A step can't lead to itself.");
+    expect(whyNot(steps, "draft", "join")).toBe("");
   });
 
   it("never makes a loop", () => {

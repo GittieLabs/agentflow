@@ -6,11 +6,12 @@ import { OtherSettings } from "./AgentFields";
 import type { Editing, Turn } from "./edit";
 import { mistakesIn, ownProblems, Notes, TextField } from "./Field";
 import { whatChanged, whatHappened } from "./history";
+import type { Drawing } from "./drawing";
 import { useFill } from "./fill";
 import { asStep, marks } from "./flow";
 import { Graph, Marks, type Shown } from "./Graph";
 import { canNotReceive, StepForm } from "./StepForm";
-import { addStep, applyChanges, changesFrom, gone, lostSources, removeStep, type Does, type EditedStep, type Place } from "./steps";
+import { addStep, applyChanges, changesFrom, connect, gone, lostSources, removeStep, whyNot, type Does, type EditedStep, type Place } from "./steps";
 
 /** The problems of one step, by its name. Names can contain full stops, so the longest that fits is meant. */
 function byStep(problems: Problem[], steps: EditedStep[]): Map<string, Problem[]> {
@@ -64,8 +65,9 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
     if (focus === "opener") {
       // A button of the form that the list replaced has been made again
       const { element, words } = opener.current;
-      const again = element?.isConnected ? element : [...look.current!.querySelectorAll("button")].find((each) => each.textContent === words);
-      (again as HTMLElement | undefined)?.focus();
+      const again = element?.isConnected && element !== document.body ? element : [...look.current!.querySelectorAll("button")].find((each) => each.textContent === words);
+      // Or it was the diagram, which has nothing that takes the focus
+      ((again ?? look.current!.querySelector(".graph")) as HTMLElement | null)?.focus();
     }
     if (focus === "name") document.getElementById("step-id")?.focus();
     setFocus(null);
@@ -115,6 +117,13 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
     setAdding(place);
     fill.bring();
   };
+  const drawing: Drawing = {
+    whyNot: (from, to) => whyNot(steps, from, to),
+    canStart: (id) => !editing.opened!.locked[`steps.${steps.find((each) => each.id === id)!.was}.next`],
+    onConnect: (from, to) => change(connect(steps, from, to, !fixed.includes(to)), to),
+    onAdd: openAdd,
+    onSay: (said) => setLast((last) => ({ ...last, said })),
+  };
   const place = adding && [adding.after, adding.before].every((id) => id == null || steps.some((each) => each.id === id)) ? adding : null;
   const add = (does?: Does) => {
     const { steps: next, added } = addStep(steps, place!, does, fixed);
@@ -142,7 +151,7 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
             {steps.length > 0 && (
               <Graph
                 steps={plain}
-                shown={shown} selected={step?.id} chosenStep={step?.id} fill={fill} buttons={undoing} {...last}
+                shown={shown} selected={step?.id} chosenStep={step?.id} fill={fill} buttons={undoing} {...last} drawing={drawing}
                 onSelect={(id) => { setSelected(id); fill.bring(); }}
               />
             )}

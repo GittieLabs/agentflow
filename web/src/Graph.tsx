@@ -5,12 +5,14 @@ import {
 import "@xyflow/react/dist/base.css";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { Approval, Run, Step } from "./api";
+import { useDrawing, type Drawing, type Pulling } from "./drawing";
 import { fartherBack, marks } from "./flow";
 import type { Fill } from "./fill";
 import { BOX, layout, pathOf, type Layout, type Point } from "./layout";
 import { bringIn, fit, hold, inside, inView, move, reach, zoomBy, ZOOM, type View } from "./view";
 
 const EDGE = 6; // Room for the outline of a selected step
+const SHOWN_FROM = 0.5; // The zoom below which there is no room for what is pressed to add and connect
 const NEAR = 24; // How wide a line is to press
 const STEP = 40; // How far an arrow key moves the diagram
 
@@ -45,14 +47,17 @@ export interface Shown {
 
 type StepNode = Node<{
   step: Step; shown?: Shown; marks: string[]; selected: boolean; onSelect?: (id: string) => void;
+  /** While editing. */
+  pulling?: Pulling; canStart: boolean; faded: boolean;
 }, "step">;
 
 const whatItDoes = ({ agent, handler }: Step) =>
   (agent ? `Agent: ${agent}` : handler ? `Python: ${handler}` : "Nothing chosen");
 
-function StepBox({ data: { step, shown, marks: said, selected, onSelect } }: NodeProps<StepNode>) {
+function StepBox({ data: { step, shown, marks: said, selected, onSelect, pulling, canStart, faded } }: NodeProps<StepNode>) {
   const words = [step.id, shown?.words ?? whatItDoes(step), said.join(", ")];
-  const look = `step ${shown?.state ?? ""} ${step.repeats ? "repeats" : ""}`;
+  const look = `step ${shown?.state ?? ""} ${step.repeats ? "repeats" : ""} ${faded ? "faded" : ""}`;
+  const from = pulling?.from ?? null;
   const content = (
     <>
       <span className="step-name">{words[0]}</span>
@@ -63,13 +68,23 @@ function StepBox({ data: { step, shown, marks: said, selected, onSelect } }: Nod
   const title = words.filter(Boolean).join("\n"); // Long names are cut short
   return (
     <>
-      <Handle type="target" position={Position.Left} isConnectable={false} />
+      <Handle
+        type="target" position={Position.Left} isConnectable={!!pulling} isConnectableStart={false}
+        className={from !== null && from !== step.id ? "goal" : ""} onClick={() => pulling?.pressStep(step.id)}
+      />
       {onSelect ? (
         <button type="button" className={`${look} nodrag nopan`} title={title} aria-pressed={selected} onClick={() => onSelect(step.id)}>
           {content}
         </button>
       ) : <div className={look} title={title}>{content}</div>}
-      <Handle type="source" position={Position.Right} isConnectable={false} />
+      {canStart && (from === null || from === step.id) ? (
+        // Not for the keyboard, which has “Then” in the step's form
+        <Handle
+          type="source" position={Position.Right} className="dot" aria-hidden="true"
+          onPointerDownCapture={pulling!.touchDot} onClick={() => pulling!.pressDot(step.id)}
+          title={`Drag to the step that comes after ${step.id}, or press this and then that step`}
+        />
+      ) : <Handle type="source" position={Position.Right} isConnectable={false} />}
     </>
   );
 }
@@ -120,20 +135,27 @@ interface Props {
   fresh?: readonly [string, string];
   /** What the last change did. */
   said?: string;
+  /** For connecting steps. */
+  drawing?: Drawing;
   /** More buttons, beside those for looking around. */
   buttons?: ReactNode;
 }
 
 export const Graph = (props: Props) => <ReactFlowProvider><Diagram {...props} /></ReactFlowProvider>;
 
-function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine, fill, chosenStep, again = 0, held, fresh, said, buttons }: Props) {
+function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine, fill, chosenStep, again = 0, held, fresh, said, drawing, buttons }: Props) {
   const frame = useRef<HTMLDivElement>(null);
   // Polling brings an equal graph each time, and arranging it is the slow part
   const shape = JSON.stringify(steps);
   const { boxes, lines, width, height } = useMemo(() => layout(JSON.parse(shape)), [shape]);
+  const moved = useRef(() => {});
+  const pulling = useDrawing(drawing, steps, frame, () => moved.current());
   const nodes: StepNode[] = steps.map((step, index) => ({
     id: step.id, type: "step", position: boxes[index]!, ...SIZED,
-    data: { step, shown: shown?.[step.id], marks: marks(steps, step.id), selected: selected === step.id, onSelect },
+    data: { step, shown: shown?.[step.id], marks: marks(steps, step.id), selected: selected === step.id, onSelect,
+      pulling: drawing && pulling, canStart: !!drawing?.canStart(step.id),
+      faded: pulling.from !== null && pulling.from !== step.id && !!drawing?.whyNot(pulling.from, step.id),
+    },
   }));
   const pressable = !!onSelectLine;
   const chosen = (from: string, to: string) => (selectedLine?.[0] === from && selectedLine[1] === to ? "chosen" : "");
@@ -168,6 +190,10 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
     filled: !!fill?.filled, step: boxes[chosenIndex],
     which: chosenIndex < 0 ? "" : `${chosenIndex} of ${steps.length}, ${again}`, // Not its name, which can be typed
   });
+  // What is pressed stays the same size on the screen
+  useLayoutEffect(() => frame.current!.style.setProperty("--unzoom", String(1 / look.scale)));
+  moved.current = look.moved;
+  const connecting = pulling.from !== null;
   return (
     <div className="diagram">
       <div className="buttons small">
@@ -178,7 +204,8 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
         {buttons}
       </div>
       <div
-        className="graph" ref={frame} role="group" aria-label="Diagram. The arrow keys move it." tabIndex={0}
+        className={`graph ${connecting ? "connecting" : ""} ${look.scale < SHOWN_FROM ? "small" : ""}`}
+        ref={frame} role="group" aria-label="Diagram. The arrow keys move it." tabIndex={0}
         onKeyDown={(event) => {
           const by = ARROWS[event.key];
           if (!by || event.target !== event.currentTarget) return;
@@ -188,9 +215,12 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
       >
         {look.start && <ReactFlow
           nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES} defaultViewport={look.start}
-          onEdgeClick={(_, { source, target }) => onSelectLine?.(source, target)}
+          onEdgeClick={(_, { source, target }) => (connecting ? pulling.cancel() : onSelectLine?.(source, target))}
+          onPaneClick={() => { if (connecting) { pulling.cancel(); drawing!.onSay(""); } }}
+          onConnectStart={pulling.onConnectStart} onConnectEnd={pulling.onConnectEnd} isValidConnection={pulling.isValidConnection}
+          connectOnClick={false} connectionRadius={0}
           onMove={(event) => event && look.moved()} translateExtent={look.extent} minZoom={ZOOM.least} maxZoom={ZOOM.most}
-          nodesDraggable={false} nodesConnectable={false} nodesFocusable={false} edgesFocusable={false} disableKeyboardA11y
+          nodesDraggable={false} nodesConnectable={!!drawing} nodesFocusable={false} edgesFocusable={false} disableKeyboardA11y
           elementsSelectable={false} zoomOnScroll={false} preventScrolling={false} zoomOnDoubleClick={false}
         />}
       </div>
@@ -273,6 +303,7 @@ function useLooking(
   return {
     start: measured && fit(size, frame, ZOOM.readable),
     extent: frame.width ? reach(view.zoom, size, frame) : undefined,
+    scale: view.zoom,
     partly: frame.width > 0 && !inView(view, size, frame),
     showAll: () => {
       least.current = ZOOM.least;
