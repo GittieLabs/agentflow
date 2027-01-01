@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { App } from "./App";
 import { serve } from "./testing";
 
-const PROJECT = { name: "Helper", workflows: [], agents: [], problems: [], tool_labels: {}, restart_needed: [] };
+const PROJECT = { name: "Helper", texts: [], deleted: [], editing: null, workflows: [], agents: [], problems: [], tool_labels: {}, restart_needed: [] };
 const signedIn = {
   "GET /api/project": { body: PROJECT }, "GET /api/runs": { body: { runs: [] } },
 };

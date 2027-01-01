@@ -40,6 +40,19 @@ def split(message, prior_outputs):
         "---\nname: writer\ndescription: Writes a first draft\ntools: [search]\n---\nwriter",
     "context/agents/editor.prompt.md": "---\nname: editor\n---\neditor about {{topic}}",
     "context/agents/sender.prompt.md": "---\nname: sender\ntools: [send_email]\n---\nsender",
+    "context/agents/poet.prompt.md": """---
+name: poet
+description: Writes poems  # Keep this short
+tools: [search]
+context_files: [shared/tone.context.md, shared/facts.context.md]
+---
+# Poems
+
+Write a poem about {{topic}}.
+""",
+    "context/agents/spare.prompt.md": "---\nname: spare\n---\nspare",
+    "context/shared/tone.context.md": "Be **kind**.\n",
+    "context/shared/facts.context.md": "Check every fact.\n",
     "context/workflows/article.workflow.md": """---
 name: Article
 description: Drafts an article, then edits it

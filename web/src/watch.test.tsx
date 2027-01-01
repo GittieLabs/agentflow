@@ -23,7 +23,7 @@ let answers: Parameters<typeof serve>[0];
 beforeEach(() => {
   answers = {
     "GET /api/session": { status: 204 }, "GET /api/runs": { body: { runs: [] } },
-    "GET /api/project": { body: { name: "Helper", problems: [], restart_needed: [], agents: [], tool_labels: { search: "Search documents" },
+    "GET /api/project": { body: { name: "Helper", texts: [], deleted: [], editing: null, problems: [], restart_needed: [], agents: [], tool_labels: { search: "Search documents" },
       workflows: [{ name: "report", description: "", variables: ["topic"], graph: RUN.graph, problems: [] }] } },
   };
 });
@@ -208,4 +208,16 @@ test("runs saved before graphs were kept still show their steps", async () => {
   await watch({ ...ended, graph: [] });
   const steps = await screen.findByRole("list", { name: "Steps" });
   expect(within(steps).getAllByRole("button")).toHaveLength(2);
+});
+
+test("a run of something that wasn't saved says so", async () => {
+  await watch({ ...ended, unsaved: true });
+  expect(await screen.findByText("Tried, not saved")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Run the saved version" })).toBeTruthy();
+});
+
+test("there is nothing to run again if it was never saved", async () => {
+  await watch({ ...ended, unsaved: true, target: "never saved" });
+  expect(await screen.findByText("Tried, not saved")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Run (again|the saved)/ })).toBeNull();
 });

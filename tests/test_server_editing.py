@@ -46,6 +46,7 @@ async def test_deleting_and_what_was_deleted(make):
         assert gone.status_code == 204
         [version] = (await page.post("/api/edit/versions")).json()["versions"]
         assert version["name"] == "spare"
+        assert (await page.client.get("/api/project")).json()["deleted"] == [version]
 
 
 async def test_choices_and_the_list_of_texts(make):

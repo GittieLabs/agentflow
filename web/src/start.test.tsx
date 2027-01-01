@@ -6,7 +6,7 @@ import { FakeEventSource, serve } from "./testing";
 
 const step = (id: string, next: string[] = []) => ({ id, agent: id, handler: null, repeats: false, next });
 const PROJECT = {
-  name: "Helper",
+  name: "Helper", texts: [], deleted: [], editing: null,
   workflows: [{ name: "Weekly report", description: "Writes the report", variables: ["topic"], graph: [step("draft")], problems: [] }],
   agents: [{ name: "writer", description: "", variables: [], graph: [step("writer")], problems: [] as object[] }],
   problems: [], tool_labels: {}, restart_needed: [] as string[],

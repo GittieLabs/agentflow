@@ -179,6 +179,7 @@ class Project:
             description.workflows = [target("workflow", name) for name in found.workflow_files]
             description.agents = [target("agent", name) for name in found.agent_files]
             description.texts = self.editor.texts_in(found)
+            description.deleted = self.editor.deleted_from(found.root)
             folders = [found.root, *(path for path in found.files.folders() if path.name in {
                 "agents", "shared", "workflows"})]
             if not all(os.access(path, os.W_OK) for path in folders):

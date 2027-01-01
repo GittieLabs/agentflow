@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { asApiError, call, type ApiError, type Draft, type Kind, type Project } from "./api";
 import { ProblemList } from "./App";
 import { Graph } from "./Graph";
+import { Actions } from "./Manage";
 import { Setup } from "./Setup";
 
 interface Props {
@@ -11,9 +12,10 @@ interface Props {
   /** What to start with, when running something again. */
   draft: Draft | null;
   onStarted: (id: string) => void;
+  onDeleted: () => void;
 }
 
-export function StartForm({ project, kind, name, draft, onStarted }: Props) {
+export function StartForm({ project, kind, name, draft, onStarted, onDeleted }: Props) {
   const [message, setMessage] = useState(draft?.message ?? "");
   const [values, setValues] = useState<Record<string, string>>(draft?.variables ?? {});
   const [problem, setProblem] = useState<ApiError | null>(null);
@@ -48,12 +50,16 @@ export function StartForm({ project, kind, name, draft, onStarted }: Props) {
     }
   };
   const blocked = target.problems.some((found) => found.severity === "error");
+  const actions = kind === "agent" && (
+    <Actions project={project} kind="agent" name={name} label={name} onDeleted={onDeleted} />
+  );
   if (!target.graph.length) {
     return (
       <section>
         <h2>{target.name}</h2>
         <p className="notice bad">This can't be used until its file is corrected. This page updates by itself.</p>
         <ProblemList problems={target.problems} />
+        {actions}
       </section>
     );
   }
@@ -87,6 +93,7 @@ export function StartForm({ project, kind, name, draft, onStarted }: Props) {
           : <button className="primary" disabled={starting}>Run</button>}
       </form>
       <ProblemList problems={target.problems} />
+      {actions}
       <Setup project={project} kind={kind} name={name} />
     </section>
   );

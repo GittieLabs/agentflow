@@ -329,7 +329,9 @@ class Editor:
 
     def deleted(self) -> list[Version]:
         """Return the last version of everything that has been deleted, newest first."""
-        root = self._inspect().root
+        return self.deleted_from(self._inspect().root)
+
+    def deleted_from(self, root: Path) -> list[Version]:
         return [
             version for version in self._versions.latest()
             if version.kind != "workflow" and not (root / version.path).exists()
