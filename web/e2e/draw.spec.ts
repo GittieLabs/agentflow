@@ -78,8 +78,8 @@ for (const kind of ["mouse", "touch"] as const) {
     };
     const up = async (page: Page) => {
       if (kind === "mouse") return page.mouse.up();
+      await page.waitForTimeout(100); // Resting on the step, not swiping past it
       await touch("touchEnd");
-      await page.waitForTimeout(400); // Chromium on Linux can lose a tap that is within about 50 ms of another touch, sooner than a person could
     };
     const drag = async (page: Page, from: Point, to: Point) => {
       await down(page, from);
