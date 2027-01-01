@@ -127,7 +127,6 @@ def editing(service, **changes):
         "address": f"{service.address}/new", **changes}}
 
 
-@pytest.mark.xfail(strict=True)
 async def test_before_saving(page, service, tmp_path):
     async with page() as open_page:
         before = (tmp_path / FILE).read_text()

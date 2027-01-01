@@ -694,8 +694,8 @@ class ProjectChecker:
                     matter += self.model_problems.get(chosen[0], ())
         return [problem for problem in self.problems if problem in matter or problem.file in files]
 
-    def files_for(self, kind: RunKind, address: str) -> tuple[str, list[str]]:
-        """Find an agent or workflow by its name, or by its file if others have the same name.
+    def files_for(self, kind: str, address: str) -> tuple[str, list[str]]:
+        """Find an agent, workflow or web service tool by its name, or by its file if others have the same name.
 
         Returns:
             Its name, and the files that define it, which is more than one if a name is shared.
@@ -703,7 +703,9 @@ class ProjectChecker:
         Raises:
             KeyError: if there is no such thing.
         """
-        known = self.agent_files if kind == "agent" else self.workflow_files
+        known = {
+            "agent": self.agent_files, "workflow": self.workflow_files, "tool": self.tool_files,
+        }[kind]
         if address in known:
             return address, known[address]
         for name, files in known.items():

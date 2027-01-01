@@ -1,4 +1,4 @@
-"""Changing agents, shared text and workflows from the page."""
+"""Changing agents, shared text, workflows and tools from the page."""
 from __future__ import annotations
 
 from dataclasses import asdict
@@ -79,8 +79,8 @@ def read_edit(request: Request, body: Any) -> Edit:
 
 def _kind(body: dict[str, Any]) -> EditKind:
     kind = body.get("kind")
-    if kind not in ("agent", "text", "workflow"):
-        raise HTTPException(422, "Choose an agent, shared text or a workflow.")
+    if kind not in ("agent", "text", "workflow", "tool"):
+        raise HTTPException(422, "Choose an agent, shared text, a workflow or a tool.")
     return kind
 
 

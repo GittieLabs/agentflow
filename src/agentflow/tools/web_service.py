@@ -41,6 +41,7 @@ _OUR_HEADERS = {
     "expect", "te",
 }
 _LOOKS_LIKE_A_KEY = ("This looks like a key.", "Put it in .env, and its variable's name under keys.")
+NOTHING_SAID = "Nothing says what this tool does."  # Where its text should be
 _NOT_TEXT = ("This isn't text.", "Put quotes around it.")
 _REQUIRED = ("This setting is required.", "Add it.")
 _LINE_BREAK = ("This has a line break in it.", "Remove it.")
@@ -203,7 +204,7 @@ class _Reader:
             self.add(("seconds",), (
                 f"This has to be a number from 1 to {LONGEST_WAIT}.", "Change it."))
         if not about.strip():
-            self.add((), ("Nothing says what this tool does.",
+            self.add((), (NOTHING_SAID,
                           "Write it below the settings. The model reads it."))
         self.check_sent_once(inputs, always, keys, send)
         if self.mistakes.found:
