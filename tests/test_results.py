@@ -9,7 +9,9 @@ from pydantic import ValidationError
 
 from agentflow import AgentConfig, ResultError
 from agentflow.project.settings import value_problem
-from agentflow.results import as_text, check_values, form_of, read_answer, readable, words_for
+from agentflow.results import (
+    INPUTS, as_text, check_values, form_of, read_answer, read_results, readable, words_for,
+)
 
 
 def results(**returns):
@@ -281,3 +283,53 @@ def test_settings_that_are_accepted():
 def test_numbers_too_long_for_python(digits):
     score = results(score="number")
     assert refused(read_answer, score, f'{{"score": {digits}}}')
+
+
+# ── The same kinds, for what a tool needs ────────────────────────────────────
+
+
+NEEDED = {
+    "city": {"kind": "text", "about": "Town"}, "days": {"kind": "number", "optional": True},
+    "unit": {"kind": "choice", "choices": ["C", "F"], "optional": True}, "results": "text",
+}
+
+
+def test_an_input_that_can_be_left_out_isnt_needed():
+    form = form_of(read_results(NEEDED, INPUTS), all_needed=False)
+    assert form["required"] == ["city", "results"]
+    assert form["additionalProperties"] is False
+    assert form["properties"] == {
+        "city": {"type": "string", "description": "Town"}, "days": {"type": "number"},
+        "unit": {"type": "string", "enum": ["C", "F"]}, "results": {"type": "string"},
+    }
+
+
+def test_the_same_inside_a_list():
+    each = {"name": "text", "note": {"kind": "text", "optional": True}}
+    form = form_of(read_results({"rows": {"kind": "list", "each": each}}, INPUTS), all_needed=False)
+    assert form["properties"]["rows"]["items"]["required"] == ["name"]
+    assert form["properties"]["rows"]["items"]["properties"]["note"] == {"type": "string"}
+
+
+def test_messages_say_inputs():
+    inputs = read_results(NEEDED, INPUTS)
+    with pytest.raises(ResultError, match="^`town` isn't one of its inputs.$"):
+        check_values(inputs, {"city": "Oslo", "results": "x", "town": "Oslo"}, exact=True, words=INPUTS)
+
+
+@pytest.mark.parametrize("value, message", [
+    ("x", "This can't be read. Write each input as its name and kind, such as city: text."),
+    ({"city": 3}, "This can't be read. Write each input as its name and kind, such as city: text."),
+    ({"city": {"kind": "text", "too": "query"}}, "There is no setting 'too'. Did you mean 'to'?"),
+])
+def test_mistakes_in_inputs(value, message):
+    with pytest.raises(ValidationError) as caught:
+        read_results(value, INPUTS)
+    assert caught.value.errors()[0]["msg"] == message
+
+
+def test_where_an_input_goes_isnt_a_setting_of_results():
+    with pytest.raises(ValidationError, match="There is no setting 'to'"):
+        read_results({"city": {"kind": "text", "to": "query"}})
+    with pytest.raises(ValidationError, match="'results' is the list that a repeated step makes"):
+        read_results({"results": "text"})
