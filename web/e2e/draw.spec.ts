@@ -60,7 +60,7 @@ for (const kind of ["mouse", "touch"] as const) {
     const up = async (page: Page) => {
       if (kind === "mouse") return page.mouse.up();
       await touch("touchEnd");
-      await page.waitForTimeout(400); // Chromium on Linux ignores a tap straight after a flick, sooner than a person could
+      await page.waitForTimeout(400); // Chromium on Linux can lose a tap that is within about 50 ms of another touch, sooner than a person could
     };
     const drag = async (page: Page, from: Point, to: Point) => {
       await down(page, from);
@@ -102,6 +102,7 @@ for (const kind of ["mouse", "touch"] as const) {
       await drag(page, await middle(dot(page, "facts")), await middle(box(page, "draft")));
       await expect(said(page)).toHaveText("draft already leads to facts, so facts can't lead back to draft.");
       await press(page, await middle(dot(page, "draft")));
+      await expect(said(page)).toHaveText(/^Press the step that comes after draft/);
       await press(page, await middle(box(page, "facts")));
       await expect(said(page)).toHaveText("draft already leads to facts.");
       await drag(page, await middle(dot(page, "draft")), await middle(box(page, "draft"))); // Changed their mind
@@ -398,6 +399,7 @@ test.describe.serial("the same workflow, built three ways", () => {
           await page.mouse.up();
         } else {
           await press(dot(page, "style"));
+          await expect(said(page)).toHaveText(/^Press the step that comes after style/);
           await press(box(page, "join"));
         }
         await expect(said(page)).toHaveText("join now receives the output of facts and style.");

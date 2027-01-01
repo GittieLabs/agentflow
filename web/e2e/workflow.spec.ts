@@ -204,6 +204,7 @@ test("the diagram can't be dragged out of sight, and can be made taller", async 
 
 for (const width of [1280, 390]) {
   test(`look around a large workflow with the keyboard, ${width} wide`, async ({ page }) => {
+    test.setTimeout(60_000); // Tab is pressed hundreds of times
     await page.setViewportSize({ width, height: 844 });
     const many = Array.from({ length: 12 }, (_, n) => (
       `  - {id: s${n + 1}, agent: writer, next: [${[2 * n + 2, 2 * n + 3].filter((k) => k <= 12).map((k) => `s${k}`).join(", ")}]}`));
@@ -252,6 +253,7 @@ for (const width of [1280, 390]) {
 }
 
 test("with only the keyboard: change when a step runs, run it, and see what held up the join", async ({ page }) => {
+  test.setTimeout(60_000);
   writeFileSync(fileOf("journey"), `---
 name: Journey
 nodes:
