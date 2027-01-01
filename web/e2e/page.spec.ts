@@ -120,6 +120,26 @@ test("a past run looks as it did, after its workflow has changed", async ({ page
   }
 });
 
+test("see how things are set up, from a run to its agent", async ({ page }) => {
+  const file = join(process.env.E2E_FOLDER!, "context/agents/writer.prompt.md");
+  await start(page, "Article", "tea", { topic: "history" });
+  await expect(answer(page)).toBeVisible();
+  await graphStep(page, /draft/).click();
+  await page.getByRole("link", { name: "How writer is set up now" }).click();
+  const setup = page.getByRole("region", { name: "How it's set up" });
+  await expect(setup).toContainText("pretend, from anthropic");
+  await expect(setup.getByRole("list", { name: "Tools" })).toContainText("Search documents");
+  const before = readFileSync(file, "utf8");
+  try {
+    writeFileSync(file, `${before}\n\nNever mention <b>coffee</b>.`);
+    await expect(setup).toContainText("Never mention <b>coffee</b>.");
+  } finally {
+    writeFileSync(file, before);
+  }
+  await page.getByRole("navigation").getByRole("link", { name: "Each one", exact: true }).click();
+  await expect(setup).toContainText("Repeats for each item in items from split");
+});
+
 test("many tabs on running runs all work", async ({ page, context }) => {
   await start(page, "Article", "slow", { topic: "x" });
   const tabs = [page];

@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { asApiError, call, type ApiError, type Draft, type Kind, type Project } from "./api";
 import { ProblemList } from "./App";
 import { Graph } from "./Graph";
+import { Setup } from "./Setup";
 
 interface Props {
   project: Project;
@@ -77,6 +78,7 @@ export function StartForm({ project, kind, name, draft, onStarted }: Props) {
           : <button className="primary" disabled={starting}>Run</button>}
       </form>
       <ProblemList problems={project.problems} />
+      <Setup project={project} kind={kind} name={name} />
     </section>
   );
 }

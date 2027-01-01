@@ -97,7 +97,7 @@ test("a hidden tab still says that an approval is waiting", async () => {
   let waiting = 0;
   open("#/run/1", { "GET /api/runs": () => ({ body: { runs: [run("1", { status: "running", waiting })] } }) });
   await screen.findByRole("navigation");
-  expect(document.title).toBe("Helper");
+  await waitFor(() => expect(document.title).toBe("Helper")); // Set just after the page is drawn
   Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
   await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
   waiting = 1;

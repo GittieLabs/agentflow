@@ -1,6 +1,7 @@
 import { memo, useState } from "react";
-import type { Step, StepRecord } from "./api";
+import type { Project, Step, StepRecord } from "./api";
 import { Markdown } from "./Markdown";
+import { SetupLink } from "./Setup";
 import type { Item, Round, ToolItem } from "./run";
 import { asText, duration } from "./text";
 
@@ -11,10 +12,10 @@ interface Props {
   record?: StepRecord;
   rounds: Round[];
   words: string;
-  labels: Record<string, string>;
+  project: Project;
 }
 
-export function StepDetail({ step, record, rounds, words, labels }: Props) {
+export function StepDetail({ step, record, rounds, words, project }: Props) {
   const [shown, setShown] = useState(AT_FIRST);
   const all = rounds.flatMap((round, index) => rowsOf(round, index, step.repeats ? round.output : record?.output));
   const items = all.slice(-shown);
@@ -27,6 +28,7 @@ export function StepDetail({ step, record, rounds, words, labels }: Props) {
           {words}. {step.agent ? `Agent: ${step.agent}.` : `Handler: ${step.handler}.`}
           {tokens > 0 && ` ${tokens.toLocaleString("en-US")} tokens.`}
         </p>
+        <SetupLink agent={step.agent} project={project} />
       </header>
       {!record && <p className="quiet">This step hasn't started.</p>}
       {record?.error && <p className="notice bad">{record.error}</p>}
@@ -43,7 +45,7 @@ export function StepDetail({ step, record, rounds, words, labels }: Props) {
             {items.map(({ key, index, item, text }, position) => (
               <li key={key}>
                 {step.repeats && index !== items[position - 1]?.index && <h5>Item {index + 1}</h5>}
-                {item && <Activity item={item} label={item.kind === "tool" ? labels[item.tool] ?? item.tool : ""} />}
+                {item && <Activity item={item} label={item.kind === "tool" ? project.tool_labels[item.tool] ?? item.tool : ""} />}
                 {text && <Text {...text} />}
               </li>
             ))}

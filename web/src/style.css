@@ -154,6 +154,20 @@ button.step { pointer-events: all; } /* React Flow turns this off for steps that
 .activity { display: grid; gap: 0.5rem; justify-items: start; }
 .activity ol { display: grid; gap: 0.75rem; width: 100%; grid-template-columns: minmax(0, 1fr); }
 
+.setup { display: grid; gap: 1.5rem; grid-template-columns: minmax(0, 1fr); padding-top: 1.5rem; border-top: 1px solid var(--edge); }
+.setup > div { display: grid; gap: 0.5rem; justify-items: start; grid-template-columns: minmax(0, 1fr); }
+.setup p { max-width: 72ch; overflow-wrap: anywhere; }
+.setup .lines { white-space: pre-line; }
+.setup ul[aria-label], .setup > ol { display: grid; gap: 0.5rem; width: 100%; grid-template-columns: minmax(0, 1fr); }
+.setup ul[aria-label] > li, .setup > ol > li { padding: 0.75rem 1rem; background: var(--plate); border-radius: 4px; overflow-wrap: anywhere; }
+.setup summary { cursor: pointer; font-weight: 700; }
+.setup details > .markdown, .setup details > p, .setup details > pre { margin-top: 0.5rem; }
+.setup li .state { margin-left: 0.5rem; }
+.setup dl { display: grid; gap: 0.4rem; width: 100%; }
+.setup dl > div { display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: 0 1rem; }
+.setup dt { color: var(--soft); }
+.setup dd { font: inherit; }
+
 .markdown { max-width: 72ch; overflow-wrap: anywhere; display: grid; gap: 0.75rem; grid-template-columns: minmax(0, 1fr); }
 .markdown p { white-space: pre-line; } /* Keeps line breaks that Markdown would join */
 .markdown h4 { font-size: 1.125rem; margin-top: 0.5rem; }

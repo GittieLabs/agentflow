@@ -5,7 +5,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from contextlib import AbstractAsyncContextManager
-from dataclasses import replace
+from dataclasses import fields, is_dataclass, replace
 from datetime import date
 from pathlib import Path
 from types import TracebackType
@@ -13,7 +13,12 @@ from typing import Any, Literal
 
 from agentflow.agent.context import ContextAssembler
 from agentflow.agent.runtime import AgentExecutor
-from agentflow.agent.tool_runner import ToolApproval, ToolApprovalRequest, ToolApprover
+from agentflow.agent.tool_runner import (
+    ToolApproval,
+    ToolApprovalRequest,
+    ToolApprover,
+    tool_name,
+)
 from agentflow.config.loader import ConfigLoader
 from agentflow.config.resolver import ContextResolver
 from agentflow.config.schemas import AgentConfig, WorkflowConfig
@@ -33,6 +38,13 @@ from agentflow.project.describe import (
     graph_of,
     single_step,
     workflow_target,
+)
+from agentflow.project.details import (
+    AgentDetails,
+    WorkflowDetails,
+    agent_details,
+    sendable,
+    workflow_details,
 )
 from agentflow.project.models import choose_model, create_provider
 from agentflow.project.problems import Problem, ProjectError, closest, listed
@@ -158,6 +170,37 @@ class Project:
             description.workflows = [workflow_target(found, w) for w in found.workflows.values()]
             description.agents = [agent_target(found, name) for name in found.agents]
         return description
+
+    def details(self, kind: RunKind, name: str) -> AgentDetails | WorkflowDetails:
+        """Return how an agent or workflow is set up, from the files as they are now.
+
+        Raises:
+            KeyError: if there isn't one, or its file can't be read.
+        """
+        _, _, found = self._inspect(running=False, variables=None)
+        if found is None:
+            raise KeyError(name)
+        if kind == "workflow":
+            return self._hide_in(workflow_details(found, name, self._python.handlers))
+        tools = {info.name: (info.label, info.description) for info in self._python.tools.values()}
+        if self._setup is not None:
+            for tool in self._setup.registry.list_tools():
+                if (added := tool_name(tool)) and added not in tools:
+                    about = tool.get("function", tool).get("description")
+                    tools[added] = (added, str(about or ""))
+        return self._hide_in(agent_details(found, name, tools, self._needs_approval))
+
+    def _hide_in(self, value: Any) -> Any:
+        """Hide secrets everywhere in some details, and make them ready to send."""
+        if is_dataclass(value) and not isinstance(value, type):
+            return replace(value, **{
+                part.name: self._hide_in(getattr(value, part.name)) for part in fields(value)
+            })
+        if isinstance(value, list):
+            return [self._hide_in(item) for item in value]
+        if isinstance(value, dict):
+            return {self.runs.hide(key): self._hide_in(item) for key, item in sendable(value).items()}
+        return self.runs.hide(value) if isinstance(value, str) else value
 
     def _check(
         self, running: bool = False, variables: Collection[str] | None = ()
