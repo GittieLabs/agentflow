@@ -77,7 +77,7 @@ Results = dict[str, Result]
 # ── Reading the setting ──────────────────────────────────────────────────────
 
 
-class _Mistakes:
+class Mistakes:
     """Mistakes in a setting, with where each one is."""
 
     def __init__(self, words: Words) -> None:
@@ -97,7 +97,7 @@ def read_results(value: Any, words: Words = RESULTS) -> Results:
     """
     if value is None:
         return {}
-    mistakes = _Mistakes(words)
+    mistakes = Mistakes(words)
     read: Results = {}
     if isinstance(value, Mapping):
         for name, given in value.items():
@@ -151,7 +151,7 @@ def name_problem(name: str, *, of_part: bool = False) -> tuple[str, str] | None:
 
 
 def _read_result(
-    name: Any, given: Any, inside: tuple[str, ...], mistakes: _Mistakes
+    name: Any, given: Any, inside: tuple[str, ...], mistakes: Mistakes
 ) -> Result | None:
     place = (*inside, str(name))
     before = len(mistakes.found)
@@ -189,7 +189,7 @@ def _read_result(
     return Result(kind=kind, about=about, choices=choices, optional=optional, each=each)
 
 
-def _read_kind(kind: Any, place: tuple[str, ...], mistakes: _Mistakes) -> Any:
+def _read_kind(kind: Any, place: tuple[str, ...], mistakes: Mistakes) -> Any:
     in_an_item = "each" in place[1:-1]
     known = KINDS[:-1] if in_an_item else KINDS
     if kind in known:
@@ -203,7 +203,7 @@ def _read_kind(kind: Any, place: tuple[str, ...], mistakes: _Mistakes) -> Any:
 
 
 def _read_choices(
-    kind: str | None, choices: Any, place: tuple[str, ...], mistakes: _Mistakes
+    kind: str | None, choices: Any, place: tuple[str, ...], mistakes: Mistakes
 ) -> list[str]:
     if kind != "choice":
         if choices and kind:
@@ -233,7 +233,7 @@ def _read_choices(
 
 
 def _read_each(
-    kind: str | None, each: Any, place: tuple[str, ...], mistakes: _Mistakes
+    kind: str | None, each: Any, place: tuple[str, ...], mistakes: Mistakes
 ) -> dict[str, Part] | None:
     if each is None or (kind == "list" and each == "text"):
         return None
@@ -254,7 +254,7 @@ def _read_each(
 
 
 def _read_part(
-    name: Any, given: Any, inside: tuple[str, ...], mistakes: _Mistakes
+    name: Any, given: Any, inside: tuple[str, ...], mistakes: Mistakes
 ) -> Part | None:
     found = _read_result(name, given, inside, mistakes)
     return Part(**found.model_dump(exclude={"each"})) if found else None
