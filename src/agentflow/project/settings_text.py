@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import copy
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import yaml
@@ -107,6 +107,46 @@ def change(text: str, settings: Mapping[SettingPath, Any], body: str | None = No
     return result
 
 
+def change_steps(text: str, steps: Sequence[tuple[int | None, Mapping[str, Any]]]) -> str:
+    """Return a file's text with its ``nodes`` changed.
+
+    Args:
+        steps: Every step that should be there, in order: its place in the file now, or
+            None for a new one, and its settings. Steps that stay can't change places.
+
+    Raises:
+        CantEdit: if it can't be done without changing something else.
+    """
+    before, body = read_settings(text)
+    old = before.get("nodes") or []
+    if not isinstance(old, list) or not all(isinstance(step, dict) for step in old):
+        raise CantEdit("The steps can't be read.")
+    places = [place for place, _ in steps if place is not None]
+    if places != sorted(set(places)):
+        raise CantEdit("Steps can't change places.")
+    wanted = [dict(step) for _, step in steps]
+    if [_ordered(step) for step in wanted] == [_ordered(step) for step in old]:
+        return text
+
+    nodes = _node(_compose(_split(text)[1]), ("nodes",)) if old else None
+    if not old:
+        result = _edited(text, lambda *found: _first_steps(*found, wanted)) if wanted else text
+    elif not wanted or nodes.flow_style:
+        result = change(text, {("nodes",): wanted})
+    else:
+        result = _change_each_step(text, old, steps)
+
+    after, body_after = _read(result)
+    got = after.pop("nodes", [])
+    before.pop("nodes", None)
+    if (
+        [_ordered(step) for step in got] != [_ordered(step) for step in wanted]
+        or not _same(after, before) or body_after != body
+    ):
+        raise CantEdit("This can't be changed without changing something else in the file.")
+    return result
+
+
 # ── Reading ──────────────────────────────────────────────────────────────────
 
 
@@ -186,6 +226,150 @@ def _same(one: Any, other: Any) -> bool:
     return repr(one) == repr(other)  # Unlike ==, this tells 1 from 1.0 and True
 
 
+def _ordered(step: dict[Any, Any]) -> list[tuple[str, str]]:
+    """Return a step to compare. Only the order of what is inside its settings matters."""
+    return sorted((str(name), repr(value)) for name, value in step.items())
+
+
+# ── Steps ────────────────────────────────────────────────────────────────────
+
+# Each change is made alone, and the result read again, so that none can overlap
+_Edit = tuple[int, int, str]
+_FindEdit = Callable[[str, Any, str], _Edit]  # Given the settings, their positions, and a newline
+
+
+def _edited(text: str, find: _FindEdit) -> str:
+    opening, block, closing, below = _split(text)
+    start, end, new = find(block, _compose(block), "\r\n" if "\r\n" in text else "\n")
+    return opening + block[:start] + new + block[end:] + closing + below
+
+
+def _change_each_step(
+    text: str, old: list[dict[str, Any]], steps: Sequence[tuple[int | None, Mapping[str, Any]]]
+) -> str:
+    """Add new steps, then change those that stay, then remove the rest."""
+    stay = {place for place, _ in steps}
+    line_up: list[tuple[int | None, Mapping[str, Any] | None]] = []
+    at = 0
+    for place, step in [*steps, (len(old), None)]:
+        if place is not None:
+            line_up += [(gone, None) for gone in range(at, place) if gone not in stay]
+            at = place + 1
+        if step is not None:
+            line_up.append((place, step))
+    for number, (place, step) in enumerate(line_up):
+        if place is None and step is not None:
+            text = _edited(text, lambda *found: _new_step(*found, number, step))
+    for number, (place, step) in enumerate(line_up):
+        if place is not None and step is not None:
+            text = _change_settings(text, ("nodes", number), old[place], step)
+    for number, (_, step) in reversed(list(enumerate(line_up))):
+        if step is None:
+            text = _edited(text, lambda block, root, _: _removed_step(
+                block, _node(root, ("nodes", number))))
+    return text
+
+
+def _change_settings(
+    text: str, path: SettingPath, now: dict[str, Any], new: Mapping[str, Any]
+) -> str:
+    """Change the settings inside a step, or inside its inputs."""
+    for name, other in (("agent", "handler"), ("handler", "agent")):
+        if name in now and name not in new and other in new and other not in now:
+            text = _edited(text, lambda _, root, __: _renamed(_node(root, path), name, other))
+            now = {other if key == name else key: value for key, value in now.items()}
+    for name, value in new.items():
+        if name in now and _same(now[name], value):
+            continue
+        if name in now and _keeps_order(now[name], value):
+            text = _change_settings(text, (*path, name), now[name], value)
+        elif name in now:
+            text = _edited(text, lambda block, root, newline: _replacement(
+                block, _node(root, path), name, value, newline))
+        else:
+            text = _edited(text, lambda block, root, newline: _addition(
+                block, _node(root, path), name, value, newline))
+    for name in now:
+        if name not in new:
+            text = _edited(text, lambda block, root, _: _dropped(block, _node(root, path), name))
+    return text
+
+
+def _keeps_order(now: Any, new: Any) -> bool:
+    """Whether some settings can be changed one by one, with new ones going last."""
+    if not (isinstance(now, dict) and isinstance(new, dict)):
+        return False
+    stay = [name for name in now if name in new]
+    return bool(stay) and list(new)[:len(stay)] == stay and all(isinstance(n, str) for n in now)
+
+
+def _first_steps(block: str, root: Any, newline: str, steps: list[dict[str, Any]]) -> _Edit:
+    rows = "".join(_step_lines(step, "  ", newline) for step in steps)
+    if root is None or all(name.value != "nodes" for name, _ in root.value):
+        end = "" if not block or block.endswith("\n") else newline
+        return len(block), len(block), f"{end}nodes:{newline}{rows}"
+    name, node = _entry(root, "nodes")
+    colon = block.index(":", name.end_mark.index) + 1
+    end = _line_end(block, max(colon, _end(block, node)))
+    beside = block[max(colon, _end(block, node)):end].rstrip()
+    return colon, end, f"{beside}{newline}{rows}"
+
+
+def _step_lines(step: Mapping[str, Any], indent: str, newline: str) -> str:
+    return "".join(
+        f"{indent}{'  ' if number else '- '}{_written(name)}: {_written(value)}{newline}"
+        for number, (name, value) in enumerate(step.items())
+    )
+
+
+def _new_step(
+    block: str, root: Any, newline: str, number: int, step: Mapping[str, Any]
+) -> _Edit:
+    nodes = _node(root, ("nodes",))
+    if number:
+        at = _line_end(block, _end(block, nodes.value[number - 1]))
+    else:
+        at = _after_name(block, nodes)
+    indent = " " * nodes.start_mark.column
+    if all(other.flow_style for other in nodes.value):
+        return at, at, f"{indent}- {_written(dict(step))}{newline}"
+    return at, at, _step_lines(step, indent, newline)
+
+
+def _removed_step(block: str, step: Any) -> _Edit:
+    return _line_start(block, step.start_mark.index), _line_end(block, _end(block, step)), ""
+
+
+def _renamed(holder: Any, name: str, new: str) -> _Edit:
+    found = _entry(holder, name)[0]
+    return found.start_mark.index, found.end_mark.index, new
+
+
+def _addition(block: str, holder: Any, name: str, value: Any, newline: str) -> _Edit:
+    at = _end(block, holder.value[-1][1])
+    if holder.flow_style:
+        return at, at, f", {_written({name: value})[1:-1]}"
+    at = _line_end(block, at)
+    indent = " " * holder.value[0][0].start_mark.column
+    return at, at, f"{indent}{_written(name)}: {_written(value)}{newline}"
+
+
+def _dropped(block: str, holder: Any, name: str) -> _Edit:
+    number = next(n for n, (key, _) in enumerate(holder.value) if key.value == name)
+    key, node = holder.value[number]
+    if not holder.flow_style and number:
+        return _removal(block, holder, name)
+    if number + 1 < len(holder.value):
+        end = holder.value[number + 1][0].start_mark.index
+        between = "" if holder.flow_style else block[_line_end(block, _end(block, node)):end]
+        # The first setting shares its line with the step's dash
+        comments = _comments(between).lstrip()
+        return key.start_mark.index, end, comments and comments + " " * key.start_mark.column
+    if number:
+        return _end(block, holder.value[number - 1][1]), _end(block, node), ""
+    return key.start_mark.index, _end(block, node), ""
+
+
 # ── Writing ──────────────────────────────────────────────────────────────────
 
 
@@ -214,6 +398,9 @@ def _replacement(
 ) -> tuple[int, int, str]:
     name, node = _entry(holder, key)
     start, end = node.start_mark.index, _end(block, node)
+    if holder.flow_style:  # Commas and brackets mean something here
+        new = _written([value])[1:-1]
+        return start, end, f" {new}" if start == end and block[start - 1:start] == ":" else new
     if not isinstance(node, yaml.ScalarNode) and not node.flow_style and name is not None:
         if value and isinstance(value, list):
             if lines := _list_lines(block, node, value, newline):

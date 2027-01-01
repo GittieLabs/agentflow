@@ -1,8 +1,17 @@
 """Changing one setting in a file must leave everything else exactly as it was."""
+import copy
+
 import pytest
 
 from agentflow.config.parser import parse_prompt_string
-from agentflow.project.settings_text import REMOVE, CantEdit, change, new_file, read_settings
+from agentflow.project.settings_text import (
+    REMOVE,
+    CantEdit,
+    change,
+    change_steps,
+    new_file,
+    read_settings,
+)
 
 SOURCE = """---
 # Who it is
@@ -141,3 +150,220 @@ def test_what_cannot_be_edited(source):
 def test_a_new_file():
     text = new_file({"name": "News writer", "tools": ["search"]}, "Write.\n")
     assert text == "---\nname: News writer\ntools: [search]\n---\n\nWrite.\n"
+
+
+# ── The steps of a workflow ──────────────────────────────────────────────────
+
+ON_ONE_LINE = """---
+name: report
+nodes:
+  - {id: draft, agent: writer, next: check}  # first
+  # About the check
+  - {id: check, agent: checker, inputs: {message: draft.text, extra: "a, b"}}
+  - {id: last, handler: tidy}
+# The end
+trigger: api
+---
+Notes
+"""
+ON_MANY_LINES = """---
+# Top
+nodes:
+- id: draft   # the first
+  agent: writer
+  # Why it goes on
+  next:
+    - check
+    # And
+    - other
+
+# About the check
+- agent: checker
+  id: check
+  inputs:
+    # A note
+    message: draft.text  # from the draft
+    other: |
+      two
+      lines
+
+- id: other
+  handler: tidy
+  house_rule: kept
+name: report
+---
+Notes
+"""
+OVER_TWO_LINES = """---
+nodes:
+  - {id: draft, agent: writer,
+     next: [check]}
+  - id: check
+    agent: checker
+    inputs: {}
+    next:
+name: report
+---
+"""
+WORKFLOWS = [
+    ON_ONE_LINE, ON_MANY_LINES, ON_MANY_LINES.replace("\n", "\r\n"), OVER_TWO_LINES,
+]
+NEW_STEP = {"id": "new", "agent": "News: writer", "inputs": {"message": "Be brief, please"}, "next": ["a"]}
+
+
+@pytest.fixture(params=WORKFLOWS, ids=["one line", "many lines", "crlf", "two lines"])
+def workflow(request):
+    return request.param
+
+
+def steps_in(text):
+    return list(enumerate(copy.deepcopy(read_settings(text)[0]["nodes"])))
+
+
+def edits():
+    """Return ways to change one step."""
+    def setting(**values):
+        return lambda step: step.update(values)
+
+    def dropping(name):
+        return lambda step: step.pop(name, None)
+
+    def swap(step):
+        step["handler" if step.pop("agent", None) or not step.pop("handler", None) else "agent"] = "x y"
+
+    def inputs(change):
+        def edit(step):
+            step["inputs"] = change(dict(step.get("inputs") or {}))
+        return edit
+
+    def everything(step):
+        step.pop("next", None)
+        swap(step)
+        step.update(id="renamed", mode="async", inputs={"b": "c.text", "message": "d"})
+
+    return {
+        "name": setting(id="re-named"), "next": setting(next=["a", "b"]), "no next": dropping("next"),
+        "parallel": setting(mode="parallel"), "stops": setting(on_error="abort"),
+        "repeats": setting(foreach="a.artifacts.items"), "swap": swap, "everything": everything,
+        "text with a comma": setting(inputs={"message": "Short, and: \"clear\" # really"}),
+        "no inputs": dropping("inputs"),
+        "one input more": inputs(lambda now: {**now, "more": "One, two."}),
+        "one input fewer": inputs(lambda now: dict(list(now.items())[1:])),
+        "inputs the other way round": inputs(lambda now: dict(reversed(now.items()))),
+        "input renamed": inputs(lambda now: {f"{name}2": value for name, value in now.items()}),
+    }
+
+
+def comments_on_their_own(text):
+    return [line.strip() for line in text.splitlines() if line.strip().startswith("#")]
+
+
+def check_steps(before, steps):
+    """Change the steps, and check that they and everything else are as they should be."""
+    after = change_steps(before, steps)
+    old, new = read_settings(before), read_settings(after)
+    assert new[0].pop("nodes") == [step for _, step in steps]
+    for (_, wanted), got in zip(steps, read_settings(after)[0]["nodes"]):
+        assert list((got.get("inputs") or {}).items()) == list((wanted.get("inputs") or {}).items())
+    del old[0]["nodes"]
+    assert new == old
+    assert ("\r\n" in after) == ("\r\n" in before)
+    assert after.count("\r\n") in (0, after.count("\n"))
+    return after
+
+
+@pytest.mark.parametrize("name", edits())
+def test_changing_one_step_leaves_the_others(workflow, name):
+    for number, was in steps_in(workflow):
+        steps = steps_in(workflow)
+        edits()[name](steps[number][1])
+        after = check_steps(workflow, steps)
+        # Every line of the other steps is still there, in the same order
+        others = [line for line in workflow.splitlines() if line in after.splitlines()]
+        untouched = [step for place, step in steps_in(workflow) if place != number]
+        for step in untouched:
+            assert any(f"id: {step['id']}" in line for line in others)
+        if name not in ("no next", "next", "everything", "no inputs", "inputs the other way round",
+                        "one input fewer", "input renamed", "text with a comma"):
+            assert comments_on_their_own(after) == comments_on_their_own(workflow)
+
+
+def test_a_change_to_a_step_touches_only_its_lines():
+    steps = steps_in(ON_MANY_LINES)
+    steps[1][1]["inputs"]["message"] = "other.text"
+    after = change_steps(ON_MANY_LINES, steps)
+    assert after == ON_MANY_LINES.replace("message: draft.text ", "message: other.text ")
+    steps = steps_in(ON_ONE_LINE)
+    steps[1][1]["inputs"]["extra"] = "c, d"
+    steps[0][1]["mode"] = "parallel"
+    assert change_steps(ON_ONE_LINE, steps) == ON_ONE_LINE.replace(
+        '"a, b"', "'c, d'").replace("next: check}", "next: check, mode: parallel}")
+
+
+def test_unchanged_steps_give_the_same_file(workflow):
+    assert change_steps(workflow, steps_in(workflow)) == workflow
+
+
+def test_adding_a_step_anywhere(workflow):
+    for place in range(len(steps_in(workflow)) + 1):
+        steps = steps_in(workflow)
+        steps.insert(place, (None, NEW_STEP))
+        after = check_steps(workflow, steps)
+        assert comments_on_their_own(after) == comments_on_their_own(workflow)
+        lines = after.splitlines()
+        for line in workflow.splitlines():
+            lines.remove(line)  # Nothing that was there has changed
+
+
+def test_a_new_step_is_written_like_the_others():
+    add = [(None, {"id": "new", "agent": "writer"})]
+    assert "\n  - {id: new, agent: writer}\n  # About the check\n" in change_steps(
+        ON_ONE_LINE, steps_in(ON_ONE_LINE)[:1] + add + steps_in(ON_ONE_LINE)[1:])
+    assert "    - other\n- id: new\n  agent: writer\n\n# About" in change_steps(
+        ON_MANY_LINES, steps_in(ON_MANY_LINES)[:1] + add + steps_in(ON_MANY_LINES)[1:])
+
+
+def test_removing_steps(workflow):
+    count = len(steps_in(workflow))
+    for place in range(count):
+        steps = steps_in(workflow)
+        del steps[place]
+        assert "# About the check" in check_steps(workflow, steps) or "# About" not in workflow
+        check_steps(workflow, [steps_in(workflow)[place]])  # Every other one
+        check_steps(workflow, [*steps_in(workflow)[:place], (None, NEW_STEP)])
+    check_steps(workflow, [])
+    check_steps(workflow, [(None, NEW_STEP)])
+
+
+@pytest.mark.parametrize("nodes", ["", "nodes:\n", "nodes: []  # none yet\n", "nodes: null\n"])
+def test_the_first_steps(nodes):
+    source = f"---\nname: report\n{nodes}trigger: api\n---\nNotes\n"
+    after = change_steps(source, [(None, NEW_STEP), (None, {"id": "b", "handler": "c"})])
+    settings, body = read_settings(after)
+    assert settings == {
+        "name": "report", "nodes": [NEW_STEP, {"id": "b", "handler": "c"}], "trigger": "api"}
+    assert body == "Notes" and ("# none yet" in after) == ("# none yet" in source)
+    assert "\n  - id: b\n    handler: c\n" in after
+
+
+def test_steps_all_on_one_line():
+    source = "---\nnodes: [{id: a, agent: b}, {id: c, agent: d}]  # all\nname: x\n---\n"
+    steps = [(0, {"id": "a", "agent": "new"}), (None, NEW_STEP), (1, {"id": "c", "agent": "d"})]
+    assert "# all" in check_steps(source, steps)
+
+
+def test_removing_the_first_setting_of_a_step():
+    source = "---\nnodes:\n  - next: b  # on\n    # Who\n    id: a\n    agent: c\n---\n"
+    after = check_steps(source, [(0, {"id": "a", "agent": "c"})])
+    assert "# Who" in after
+
+
+def test_steps_that_cannot_be_changed():
+    with pytest.raises(CantEdit):
+        change_steps(ON_ONE_LINE, steps_in(ON_ONE_LINE)[::-1])
+    for source in (
+        "---\nnodes:\n  - &a {id: a, agent: b}\n  - *a\n---\n",
+        "---\nnodes: many\n---\n", "---\nnodes:\n  - 5\n---\n",
+    ):
+        with pytest.raises(CantEdit):
+            change_steps(source, [(None, NEW_STEP)])
