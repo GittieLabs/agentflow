@@ -4,8 +4,10 @@ from __future__ import annotations
 import pytest
 
 from agentflow import Project
+from agentflow.config.schemas import WorkflowConfig
 from agentflow.project import models
 from agentflow.project import project as project_module
+from agentflow.project.describe import graph_of
 
 SECRET = "secret-gemini-key"
 FILES = {
@@ -175,3 +177,25 @@ def test_why_editing_is_off(make, tmp_path, monkeypatch):
     assert project.describe().editing == "no permission"
     monkeypatch.setattr(project_module, "IN_DOCKER", tmp_path)
     assert project.describe().editing == "no permission in Docker"
+
+
+def test_a_graph_says_what_steps_receive_but_not_fixed_text():
+    workflow = WorkflowConfig(name="w", nodes=[
+        {"id": "cut", "handler": "split", "next": "each"},
+        {"id": "each", "agent": "writer", "mode": "async", "foreach": "cut.artifacts.items",
+         "inputs": {"text": "__loop__.text", "rules": "Be brief. Our code is 123"}},
+    ])
+    first, second = graph_of(workflow)
+    assert first["inputs"] == [{"name": "message", "step": "__initial__", "artifact": None}]
+    assert (first["when"], first["repeats_for"]) == ("turn", None)
+    assert second["inputs"] == [
+        {"name": "text", "step": "__loop__", "artifact": None},
+        {"name": "rules", "step": None, "artifact": None}]
+    assert second["repeats_for"] == {"step": "cut", "artifact": "items"}
+    assert (second["when"], second["repeats"]) == ("ready", True)
+    assert "123" not in str(second)
+
+
+def test_a_mode_that_the_engine_does_not_know_runs_in_turn():
+    [step] = graph_of(WorkflowConfig(name="w", nodes=[{"id": "a", "agent": "w", "mode": "fast"}]))
+    assert step["when"] == "turn"

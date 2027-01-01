@@ -18,6 +18,19 @@ export interface Step {
   handler: string | null;
   repeats: boolean;
   next: string[];
+  /** These are missing from runs saved before 0.19.0. */
+  when?: When;
+  inputs?: (From & { name: string })[];
+  repeats_for?: From | null;
+}
+
+/** One at a time with others like it, as soon as it's ready, or together with a group. */
+export type When = "turn" | "ready" | "group";
+
+/** Where something comes from. The step is null for fixed text, and the artifact for its output. */
+export interface From {
+  step: string | null;
+  artifact: string | null;
 }
 
 export interface Target {

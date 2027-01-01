@@ -119,12 +119,23 @@ async def test_approval_event_and_no_called_event_for_a_denied_tool():
     await _approval_run(approve, recorder.bus)
     [approval] = recorder.of(TOOL_APPROVAL)
     assert approval.pop("call") == recorder.of(TOOL_RESULT)[0]["call"]
+    assert 0 <= approval.pop("waited") < 1
     assert approval == {
         "id": "c0", "tool": "delete", "input": {"id": 1}, "approved": False, "reason": "why",
         "agent": "a", "node": "n", "session_id": "s",
     }
     assert recorder.of(TOOL_CALLED) == []
     assert recorder.of(TOOL_RESULT)[0]["is_error"] is True
+
+
+async def test_how_long_an_approval_waited():
+    async def approve(request):
+        await asyncio.sleep(0.05)
+        return True
+
+    recorder = Recorder()
+    await _approval_run(approve, recorder.bus)
+    assert 0.04 < recorder.of(TOOL_APPROVAL)[0]["waited"] < 1
 
 
 def test_requiring_approval_without_an_approver_fails_at_startup():

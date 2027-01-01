@@ -171,7 +171,8 @@ class ToolRunner:
         except Exception:
             logger.exception("Approval for %s failed; denying it", call.name)
             answer, reason = False, "the approval request failed"
-        on_waited(time.monotonic() - asked)
+        waited = time.monotonic() - asked
+        on_waited(waited)
         if isinstance(answer, ToolApproval):
             answer, reason = answer.approved, answer.reason
         approved = answer is True  # Anything unclear is a denial
@@ -182,6 +183,7 @@ class ToolRunner:
                 "tool": call.name,
                 "input": copy.deepcopy(call.input),
                 "approved": approved,
+                "waited": round(waited, 3),  # Seconds
                 "reason": reason,
                 "agent": self._config.name,
                 "node": node_id,

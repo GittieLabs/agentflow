@@ -185,14 +185,14 @@ def workflow_details(
             id=node.id, agent=node.agent, handler=node.handler,
             label=info.label if info else node.agent or node.handler or "",
             description=info.description if info else "",
-            inputs=_inputs(node, is_first=node.id not in later),
+            inputs=received(node, is_first=node.id not in later),
             repeats=source_of("", node.foreach) if node.foreach else None,
             next=node.next_nodes(), mode=node.mode, stops_run=node.on_error == "abort",
         ))
     return WorkflowDetails(name, workflow.description, found.workflow_files[name][0], steps)
 
 
-def _inputs(node: WorkflowNode, is_first: bool) -> list[Source]:
+def received(node: WorkflowNode, is_first: bool) -> list[Source]:
     """Return what makes up a step's message, as NodeRunner.resolve_message would."""
     if "message" in node.inputs:
         return [source_of("message", node.inputs["message"])]  # Any others aren't used

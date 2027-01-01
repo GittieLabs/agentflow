@@ -90,6 +90,47 @@ async def test_repeated_step_that_aborts_reports_one_error():
     assert len(seen.events) == 1
 
 
+@pytest.mark.parametrize("mode", ["parallel", "async"])
+async def test_a_failure_is_reported_before_other_steps_end(mode):
+    seen = []
+    reported = asyncio.Event()
+
+    class Watch:
+        async def on_event(self, event_type, data):
+            seen.append(f"{event_type} {data['node']}")
+            if event_type == ERROR:
+                reported.set()
+
+    bus = EventBus()
+    for event_type in (ERROR, NODE_COMPLETED):
+        bus.on(event_type, Watch())
+
+    async def good(message, prior):
+        try:
+            await asyncio.wait_for(reported.wait(), 1)
+        except TimeoutError:
+            pass
+        return await echo(message, prior)
+
+    await executor(
+        [{"id": "bad", "handler": "broken", "mode": mode}, {"id": "good", "handler": "good", "mode": mode}],
+        {"broken": broken, "good": good}, bus,
+    ).run("hi")
+    assert seen == ["error bad", "node_completed good"]
+
+
+@pytest.mark.parametrize("mode", ["sync", "parallel", "async"])
+@pytest.mark.parametrize("on_error", ["continue", "abort"])
+async def test_a_failure_is_reported_once(mode, on_error):
+    seen = Recorder(ERROR)
+    nodes = [{"id": "bad", "handler": "broken", "mode": mode, "on_error": on_error}]
+    try:
+        await executor(nodes, {"broken": broken}, seen.bus).run("hi")
+    except WorkflowNodeError:
+        assert on_error == "abort"
+    assert seen.events == [(ERROR, {"node": "bad", "error": "no luck"})]
+
+
 @pytest.fixture
 def background():
     """A slow handler that records whether it finished or was stopped."""

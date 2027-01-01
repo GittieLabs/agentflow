@@ -49,7 +49,8 @@ class RunRecord:
     Each of ``steps`` has a status, input, output, messages, iterations, tokens and
     ``lists``, the names of its results that are lists.
     ``graph`` is the workflow as it was when the run started, with an id, agent,
-    handler, repeats and next for each step.
+    handler, repeats and next for each step. Since 0.19.0 also with when it runs, and where
+    its inputs and the list it repeats for come from.
     """
 
     id: str
