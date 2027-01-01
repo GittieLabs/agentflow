@@ -2,18 +2,18 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
 import { App } from "./App";
-import { serve } from "./testing";
+import { named, serve } from "./testing";
 
 const agent = (name: string) => ({
-  name, description: "", variables: [], problems: [], graph: [{ id: name, agent: name, handler: null, repeats: false, next: [] }],
+  ...named(name), description: "", variables: [], problems: [], graph: [{ id: name, agent: name, handler: null, repeats: false, next: [] }],
 });
-const STYLE = { name: "shared/style.context.md", label: "style", used_by: ["writer", "editor"], editable: true };
+const STYLE = { name: "shared/style.context.md", label: "style", used_by: ["writer", "editor"], editable: true, file: "context/shared/style.context.md" };
 const PROJECT = {
   name: "Helper", workflows: [], problems: [], tool_labels: {}, restart_needed: [], editing: null,
   agents: [agent("writer"), agent("editor")], texts: [STYLE], deleted: [] as object[],
 };
 const OPENED = {
-  kind: "text", name: STYLE.name, file: "context/shared/style.context.md", hash: "h1", others: {}, problems: [], locked: {},
+  kind: "text", name: STYLE.name, file: "context/shared/style.context.md", hash: "h1", same_name: [], others: {}, problems: [], locked: {},
   unreadable: null, values: { name: "style", body: "Be **brief**." }, used_by: [{ kind: "agent", name: "writer", file: "w.md" }],
 };
 const VERSION = { id: "a/1.md", kind: "text", name: STYLE.name, saved_at: "2026-12-31T10:00:00Z", why: "deleted" };
@@ -98,7 +98,7 @@ test("earlier versions open as an unsaved edit", async () => {
 });
 
 const REPORT = {
-  name: "report", description: "", variables: [], problems: [],
+  ...named("report", "workflows"), description: "", variables: [], problems: [],
   graph: [{ id: "draft", agent: "writer", handler: null, repeats: false, next: [] }],
 };
 

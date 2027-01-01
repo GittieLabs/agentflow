@@ -6,12 +6,13 @@ import logging
 import os
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from contextlib import AbstractAsyncContextManager
-from dataclasses import fields, is_dataclass, replace
+from dataclasses import asdict, fields, is_dataclass, replace
 from datetime import date
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Literal
 
+from agentflow._threads import in_thread
 from agentflow.agent.context import ContextAssembler
 from agentflow.agent.runtime import AgentExecutor
 from agentflow.agent.tool_runner import (
@@ -49,11 +50,12 @@ from agentflow.project.details import (
     workflow_details,
 )
 from agentflow.project.editing import Edit, Editor
+from agentflow.project.git import IN_DOCKER, Git, GitView
 from agentflow.project.models import choose_model, create_provider
 from agentflow.project.problems import Problem, ProjectError, closest, listed
 from agentflow.project.python_files import SETUP_FILE, ProjectSetup, hash_files, load_python
 from agentflow.project.runs import RunEvent, RunKind, RunRecord, RunStore, now, secret_values
-from agentflow.project.settings import ProjectSettings, load_environment, load_settings
+from agentflow.project.settings import SETTINGS_FILE, ProjectSettings, load_environment, load_settings
 from agentflow.protocols import LLMProvider
 from agentflow.session.scratchpad import Scratchpad
 from agentflow.storage.filesystem import FileSystemStorage
@@ -66,7 +68,6 @@ from agentflow.workflow.node import NodeRunner
 logger = logging.getLogger("agentflow.project")
 
 OnEvent = Callable[[RunEvent], Awaitable[None]]
-IN_DOCKER = Path("/.dockerenv")  # Docker puts this in every container
 UPDATE_EVERY = 5.0  # Seconds. A record left alone for a minute counts as interrupted
 
 
@@ -96,6 +97,7 @@ class Project:
             info.name for info in self._python.tools.values() if info.needs_approval
         }
         self.editor = Editor(self)  # Changes agents and shared text
+        self._git: tuple[str, Git] | None = None  # For the config folder with this name
 
     # ── Opening and closing ──────────────────────────────────────────────────
 
@@ -172,12 +174,20 @@ class Project:
             ),
         )
         if found is not None:
-            def target(kind: RunKind, name: str) -> Target:
-                made = (workflow_target if kind == "workflow" else agent_target)(found, name)
-                return replace(made, problems=self._hide(found.problems_for(kind, name)))
+            def targets(kind: RunKind, known: dict[str, list[str]]) -> list[Target]:
+                make = workflow_target if kind == "workflow" else agent_target
+                return [
+                    replace(
+                        make(self._with_only(found, file, files), name),
+                        problems=self._hide(found.problems_for(kind, name)),
+                        address=file if len(files) > 1 else name, file=file,
+                        same_name=[other for other in files if other != file],
+                    )
+                    for name, files in known.items() for file in files
+                ]
 
-            description.workflows = [target("workflow", name) for name in found.workflow_files]
-            description.agents = [target("agent", name) for name in found.agent_files]
+            description.workflows = targets("workflow", found.workflow_files)
+            description.agents = targets("agent", found.agent_files)
             description.texts = self.editor.texts_in(found)
             description.deleted = self.editor.deleted_from(found.root)
             folders = [found.root, *(path for path in found.files.folders() if path.name in {
@@ -185,10 +195,64 @@ class Project:
             if not all(os.access(path, os.W_OK) for path in folders):
                 docker = " in Docker" if IN_DOCKER.exists() else ""
                 description.editing = f"no permission{docker}"
+            self._add_git(description, found)
         return self._hide_in(description)
+
+    def _add_git(self, description: ProjectDescription, found: ProjectChecker) -> None:
+        """Say where files stand in Git."""
+        git = self._git_for(found)
+        view = git.look()
+        if view is None:
+            if git.missing():
+                description.git_missing = "docker" if IN_DOCKER.exists() else "here"
+            return
+        for targets in (description.workflows, description.agents):
+            targets[:] = [replace(each, git=view.file(each.file)) for each in targets]
+        description.texts = [replace(each, git=view.file(each.file)) for each in description.texts]
+        description.to_commit = view.to_commit({
+            **{text.file: text.label for text in description.texts},
+            **{each.file: each.name for each in (*description.workflows, *description.agents)},
+        })
+
+    def _git_for(self, found: ProjectChecker) -> Git:
+        context = found.settings.context
+        if self._git is None or self._git[0] != context:
+            places = [context, SETTINGS_FILE, "tools", SETUP_FILE]
+            self._git = context, Git(self.folder, places)
+        return self._git[1]
+
+    def _versions_used(
+        self, view: GitView | None, found: ProjectChecker, kind: RunKind, name: str, unsaved: set[str]
+    ) -> list[dict[str, Any]]:
+        """Return which version of each file a run uses."""
+        if view is None:
+            return []
+        used = [asdict(each) for each in found.files_used(kind, name)]
+        if (self.folder / SETTINGS_FILE).exists():
+            used.append(
+                {"file": SETTINGS_FILE, "kind": "settings", "name": SETTINGS_FILE, "maybe": False})
+        nothing = {"state": None, "commit": None, "committed_at": None}
+        for each in used:
+            git = view.file(each["file"])
+            each.update(asdict(git) if git else nothing)
+            if each["file"] in unsaved:
+                each["state"] = "unsaved"
+        return used
+
+    def _with_only(self, found: ProjectChecker, file: str, files: list[str]) -> ProjectChecker:
+        """Return the project as it would be if only one of some files with the same name existed."""
+        others = {found.paths[other]: None for other in files if other != file}
+        if not others:
+            return found
+        alone = self._inspect(running=False, variables=None, files=ConfigFiles(found.root, others))[2]
+        assert alone is not None
+        return alone
 
     def details(self, kind: RunKind, name: str) -> AgentDetails | WorkflowDetails:
         """Return how an agent or workflow is set up, from the files as they are now.
+
+        Args:
+            name: Its name, or its file if others have the same name.
 
         Raises:
             KeyError: if there isn't one, or its file can't be read.
@@ -196,6 +260,9 @@ class Project:
         _, _, found = self._inspect(running=False, variables=None)
         if found is None:
             raise KeyError(name)
+        name, [file, *_] = found.files_for(kind, name)
+        known = found.agent_files if kind == "agent" else found.workflow_files
+        found = self._with_only(found, file, known[name])
         if kind == "workflow":
             return self._hide_in(workflow_details(found, name, self._python.handlers))
         return self._hide_in(agent_details(found, name, self._tools(), self._needs_approval))
@@ -225,8 +292,8 @@ class Project:
             return replace(value, **{
                 part.name: self._hide_in(getattr(value, part.name)) for part in fields(value)
             })
-        if isinstance(value, list):
-            return [self._hide_in(item) for item in value]
+        if isinstance(value, (list, tuple)):
+            return type(value)(self._hide_in(item) for item in value)
         if isinstance(value, dict):
             return {self.runs.hide(key): self._hide_in(item) for key, item in sendable(value).items()}
         return self.runs.hide(value) if isinstance(value, str) else value
@@ -317,6 +384,9 @@ class Project:
         record = RunRecord.new(kind=kind, target=target, message=message, variables=variables)
         record.graph = graph_of(workflow)
         record.unsaved = bool(plan and plan.changes)
+        view = await in_thread(self._git_for(found).look)
+        unsaved = {found.show(change.path) for change in plan.changes} if plan else set()
+        record.files = self._versions_used(view, found, kind, target, unsaved)
         agents = _Agents(self, settings, found, workflow, record, approve or _nobody_to_ask)
         run = Run(record, self.runs, workflow, agents, self._setup.handlers, on_event, problems)
         self.runs.create(record)

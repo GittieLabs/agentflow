@@ -4,12 +4,12 @@ import { afterEach, expect, test } from "vitest";
 import type { Problem, StepValues } from "./api";
 import { App } from "./App";
 import { output } from "./steps";
-import { serve } from "./testing";
+import { named, serve } from "./testing";
 
 const PROJECT = {
   name: "Helper", problems: [], tool_labels: {}, restart_needed: [], editing: null, texts: [], deleted: [],
-  agents: [{ name: "writer", description: "", variables: [], graph: [], problems: [] }],
-  workflows: [{ name: "report", description: "", variables: [], graph: [], problems: [] }],
+  agents: [{ ...named("writer"), description: "", variables: [], graph: [], problems: [] }],
+  workflows: [{ ...named("report", "workflows"), description: "", variables: [], graph: [], problems: [] }],
 };
 const RUN = { name: "message", value: "", step: "__initial__", artifact: null };
 const step = (id: string, next: string[], from: string | null, more: Partial<StepValues> = {}): StepValues => ({
@@ -22,7 +22,7 @@ const STEPS = [
 ];
 const FILE = "context/workflows/report.workflow.md";
 const OPENED = {
-  kind: "workflow", name: "report", file: FILE, hash: "h1", others: { trigger: "api" }, problems: [] as Problem[],
+  kind: "workflow", name: "report", file: FILE, hash: "h1", same_name: [], others: { trigger: "api" }, problems: [] as Problem[],
   values: { name: "report", description: "", steps: STEPS, body: "For developers" }, locked: {}, unreadable: null, used_by: [],
 };
 const CHOICES = {
@@ -87,7 +87,7 @@ test("each field sends only its change, and a reload keeps it", async () => {
   await userEvent.click(await field("Stop the run"));
   await waitFor(() => expect(last(made)).toEqual({
     steps: { changed: { draft: { agent: "checker", when: "ready", stops_run: true } } } }));
-  expect(JSON.parse(sessionStorage.getItem("edit:#/edit/workflow/report")!).changes).toEqual(last(made));
+  expect(JSON.parse(sessionStorage.getItem(`edit:#/edit/workflow/${encodeURIComponent(FILE)}`)!).changes).toEqual(last(made));
   await choose("What it does", "Split into parts");
   await waitFor(() => expect(last(made).steps.changed.draft).toMatchObject({ agent: null, handler: "split" }));
   await choose("What it does", "writer");
@@ -244,7 +244,7 @@ test("a step of mine and one of theirs with the same name stay apart, even after
 
 test("a new workflow starts with one step, and nothing is unsaved yet", async () => {
   const made = open({
-    "POST /api/edit/open": { body: { ...OPENED, name: "", file: null, hash: null, others: {}, values: { steps: [] } } },
+    "POST /api/edit/open": { body: { ...OPENED, name: "", file: null, hash: null, same_name: [], others: {}, values: { steps: [] } } },
   }, "#/new/workflow");
   await screen.findByRole("heading", { name: "New workflow" });
   expect((await field("Step name")).value).toBe("step-1");
@@ -422,8 +422,8 @@ test("nothing can be undone into another version of the file", async () => {
 
 const CHOICE = { agents: ["checker", "poet", "writer"], handlers: CHOICES.handlers };
 const ABOUT = [
-  { ...PROJECT.agents[0]!, description: "Writes drafts" }, { ...PROJECT.agents[0]!, name: "poet", description: "Rhymes" },
-  { ...PROJECT.agents[0]!, name: "checker", description: "Checks poems and facts" },
+  { ...PROJECT.agents[0]!, description: "Writes drafts" }, { ...PROJECT.agents[0]!, ...named("poet"), description: "Rhymes" },
+  { ...PROJECT.agents[0]!, ...named("checker"), description: "Checks poems and facts" },
 ];
 const openWithAgents = (answers: Answers = {}) => open({
   "GET /api/project": { body: { ...PROJECT, agents: ABOUT } }, "GET /api/edit/choices": { body: { ...CHOICES, ...CHOICE } }, ...answers });

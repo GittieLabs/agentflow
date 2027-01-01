@@ -57,7 +57,7 @@ async def test_choices_and_the_list_of_texts(make):
         project = (await page.client.get("/api/project")).json()
         assert project["editing"] is None
         assert {"name": "shared/style.context.md", "label": "style", "used_by": ["writer"],
-                "editable": True} in project["texts"]
+                "editable": True, "file": "context/shared/style.context.md", "git": None} in project["texts"]
 
 
 async def test_mistakes(make):
@@ -174,3 +174,17 @@ async def test_steps_of_any_type_are_answered(make, value):
             "/api/edit/preview", kind="workflow", start={"source": "file", "name": "report"},
             hash=found["hash"], changes={"steps": value})
         assert answer.status_code == 200
+
+
+async def test_one_of_two_with_the_same_name(make, tmp_path):
+    second = "context/agents/second.prompt.md"
+    async with Page(make({second: "---\nname: writer\ndescription: Another\n---\nHi"})) as page:
+        found = (await page.client.get("/api/project")).json()["agents"]
+        assert [each["address"] for each in found if each["name"] == "writer"] == [second, WRITER]
+        details = await page.client.get(f"/api/config/agent/{second}")
+        assert details.json()["description"] == "Another"
+        assert (await page.client.get("/api/config/agent/agentflow.yaml")).status_code == 404
+        one = await opened(page, source="file", name=second)
+        assert (one["file"], one["same_name"]) == (second, [WRITER])
+        gone = await page.post("/api/edit/delete", kind="agent", name=second, hash=one["hash"])
+        assert gone.status_code == 204 and (tmp_path / WRITER).exists() and not (tmp_path / second).exists()

@@ -174,6 +174,8 @@ Each run is saved in `.agentflow/runs/`, in a folder of its own:
 - `run.json` has the message, answer, status, tokens used, and each step's input, output and conversation.
 - `events.jsonl` has everything that happened, in order.
 
+In a Git repository, `run.json` also lists the files that the run used and the commit each was in.
+
 These contain your prompts and whatever your tools returned. They are readable only by you and ignored by
 git. API keys are replaced with `[hidden]`: the ones your providers use, and variables whose names end in
 `_KEY`, `_TOKEN`, `_SECRET` or `_PASSWORD`. Other private information is not hidden. Nothing is deleted

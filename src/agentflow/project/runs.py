@@ -51,6 +51,8 @@ class RunRecord:
     ``graph`` is the workflow as it was when the run started, with an id, agent,
     handler, repeats and next for each step. Since 0.19.0 also with when it runs, and where
     its inputs and the list it repeats for come from.
+    ``files`` says which version of each config file it used: its file, kind, name, whether only
+    on a condition (``maybe``), and where it stood in Git. It is empty without Git.
     """
 
     id: str
@@ -68,6 +70,7 @@ class RunRecord:
     steps: dict[str, dict[str, Any]] = field(default_factory=dict)
     graph: list[dict[str, Any]] = field(default_factory=list)
     unsaved: bool = False  # Whether it tried a change that hadn't been saved
+    files: list[dict[str, Any]] = field(default_factory=list)
 
     @classmethod
     def new(
@@ -191,7 +194,7 @@ class RunStore:
         """Write a run's record, replacing the old one in a single step."""
         record.updated_at = now()
         data = asdict(record)
-        for name in ("target", "message", "variables", "answer", "error", "steps", "graph"):
+        for name in ("target", "message", "variables", "answer", "error", "steps", "graph", "files"):
             data[name] = self.clean(data[name])
         path = self._path(record.id) / "run.json"
         temporary = path.with_name("run.json.tmp")

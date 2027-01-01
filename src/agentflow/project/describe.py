@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from agentflow.config.schemas import WorkflowConfig, WorkflowNode
 from agentflow.project.checks import ALWAYS_FILLED_IN, LOOP_NAMES, ProjectChecker
 from agentflow.project.details import Source, received, source_of
+from agentflow.project.git import GitFile, ToCommit
 from agentflow.project.problems import Problem
 
 if TYPE_CHECKING:
@@ -23,6 +24,10 @@ class Target:
     variables: list[str]  # Names a person has to give values for
     graph: list[dict[str, Any]]
     problems: list[Problem] = field(default_factory=list)  # Those that matter to it
+    address: str = ""  # Its name, or its file if that isn't enough to find it
+    file: str = ""
+    same_name: list[str] = field(default_factory=list)  # Other files that use its name
+    git: GitFile | None = None  # Where its file stands, if Git says
 
 
 @dataclass
@@ -41,6 +46,9 @@ class ProjectDescription:
     texts: list[TextTarget] = field(default_factory=list)
     deleted: list[Version] = field(default_factory=list)  # The last of each, newest first
     editing: str | None = None  # Why nothing can be changed here
+    to_commit: ToCommit | None = None  # None without Git
+    # This is a repository, but Git isn't installed in the container, or on this computer
+    git_missing: Literal["docker", "here"] | None = None
 
 
 def single_step(agent: str) -> WorkflowConfig:

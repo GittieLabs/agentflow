@@ -40,6 +40,10 @@ secret=a-key-that-must-stay-private
 printf 'ANTHROPIC_API_KEY=%s\nAGENTFLOW_UID=%s\nAGENTFLOW_GID=%s\nAGENTFLOW_PORT=%s\n' \
   "$secret" "$(id -u)" "$(id -g)" "$port" > .env
 
+# The page says where each file stands in this repository
+in_git() { git -c user.name=Check -c user.email=check@example.com -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
+in_git init --quiet . && in_git add agentflow.yaml context tools && in_git commit --quiet --message "Start"
+
 docker compose up --build --detach --quiet-pull
 for _ in $(seq 30); do
   link=$(docker compose logs --no-log-prefix | grep -o "http://127.0.0.1:$port/#token=[A-Za-z0-9_-]*" || true)
@@ -68,10 +72,13 @@ save() { # Renames an agent or shared text
     | ask "$home/api/edit/save" -d @- >/dev/null
 }
 agent=$(ask "$home/api/project" | look 'd["agents"][0]["name"]')
+stands() { ask "$home/api/project" | look "next(((t['git'] or {}).get('state') for t in d['$1'] if t['name'] == '$2'), 'missing')"; }
+[ "$(stands agents "$agent")" = committed ] || fail "the agent should be committed, but is: $(stands agents "$agent")"
 save agent "$agent" renamed || fail "the agent couldn't be saved"
 file=$(grep -rl "^name: renamed" context/agents)
 [ -n "$file" ] && [ -O "$file" ] || fail "the saved agent isn't here, or belongs to someone else"
 grep -rq "agent: renamed" context/workflows || fail "the workflow doesn't use the agent's new name"
+[ "$(stands workflows article)" = changed ] || fail "the workflow should be changed, but is: $(stands workflows article)"
 ask "$home/api/edit/save" -d '{"kind": "text", "start": {"source": "new"}, "hash": null,
   "changes": {"name": "first", "body": "Hi"}}' >/dev/null || fail "new shared text couldn't be saved"
 save text shared/first.context.md second || fail "the shared text couldn't be renamed"
@@ -85,7 +92,7 @@ ask "$home/api/project" | grep -q '"made"' || fail "the new workflow isn't liste
 # Each check says what it found, so that a command that didn't run can't look like success
 inside() { docker compose exec -T agentflow sh -c "$1"; }
 wrote=$(inside 'touch /project/.agentflow/x && echo history; touch /project/context/x && echo context
-  for name in x tools/x .env agentflow.yaml; do touch /project/$name 2>/dev/null && echo $name; done; true')
+  for name in x tools/x .env agentflow.yaml .git/x; do touch /project/$name 2>/dev/null && echo $name; done; true')
 [ "$wrote" = "history
 context" ] || fail "the container should only write to the history and context, but wrote: $wrote"
 image=$(docker compose images --quiet)

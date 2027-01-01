@@ -40,6 +40,22 @@ you run Docker in the background with `--detach`, `docker compose logs` shows th
 Press Ctrl-C to stop. Runs that haven't finished are saved as interrupted, and tools waiting for approval
 don't run.
 
+## Finding things
+
+The sidebar lists workflows, agents, shared text and past runs. Each section shows how many it has. Press its
+name to close or open it, and your browser remembers that for this project.
+
+![The sidebar, with how many there are of each, and what each one is for](../images/browser-sidebar.png)
+
+Under each name is its description. Its file is there too if it has no description, or if another has the same
+name. In a longer list, **Find** searches names, descriptions and files.
+
+### Two files with the same name
+
+A step that uses `writer` has to mean one agent, so two files can't share that name. Both are listed, with
+**Has a mistake**, and nothing that uses the name can run. Open either one, then choose **Rename this one** or
+**Delete this one**. The page says which file will be used after that.
+
 ## Runs
 
 Choose a workflow or agent, fill in the message, and press **Run**. If something it uses has a mistake, the
@@ -216,10 +232,27 @@ too, called `results`, so another step can repeat for each of its answers.
 
 Saving changes only the settings that you changed. Comments, and settings that the form doesn't show, stay as
 they are. The exception is a list written over several lines inside `[ ]`: changing it removes the comments
-inside it. Commit the files to Git as usual.
+inside it.
 
 Unsaved changes stay in the browser tab, even if you reload the page. If someone changes the file while you
 are editing, nothing is overwritten: you choose whether to apply your changes to the new version.
+
+### What to commit
+
+If your project is in a Git repository, each agent, workflow and shared text says where its file stands:
+
+| The page says | What it means |
+|---|---|
+| Committed in `a1b2c3d`, Dec 14, 2026 | The file is the same as in that commit, the last one that changed it |
+| Changed since `a1b2c3d`, Dec 14, 2026 | It has changes that aren't committed |
+| Not in Git yet | It has never been committed |
+| Git ignores this file | `.gitignore` leaves it out |
+
+When something isn't committed, the sidebar shows how many files there are. Press that to see them, with the
+command that commits them and nothing else. This includes Python files in `tools/` and `agentflow.yaml`.
+
+The page only reads Git. It never commits or changes your repository. If Git isn't installed, the page says how to
+add it.
 
 ### Earlier versions
 
@@ -253,6 +286,10 @@ Below the form, **How it's set up** shows the agent or workflow as its files are
 
 In a run, each step links to its agent. A run doesn't keep the setup it used, so if you have edited the files
 since, this shows your edited version.
+
+**Versions used**, at the end of a run, lists the files it used and the commit each was in, so that you can trace
+a result to a version. If a file had changes that weren't committed, it says so, because that commit isn't exactly
+what ran. Runs from before 0.21.0 don't have this.
 
 API keys from `.env` are hidden if they appear in these files.
 
@@ -293,6 +330,15 @@ With Docker, "restart" means Ctrl-C and `docker compose up`.
     ```
 
     If `context` in `agentflow.yaml` names another folder, use that.
+- Projects created before 0.21.0 don't have Git in their image, so the page can't say what to commit. To add it,
+  put this line in your `Dockerfile`, above `COPY requirements.txt`, and run `docker compose up --build`:
+
+    ```dockerfile
+    RUN apt-get update && apt-get install --yes --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+    ```
+
+- If your project is a folder inside a larger repository, the container can't see that repository, so the page says
+  nothing about Git. Without Docker, it does.
 - Being able to edit agents in the page means that your tools can change those files too. To prevent that,
   remove the line.
 - Your project and keys aren't copied into the image.

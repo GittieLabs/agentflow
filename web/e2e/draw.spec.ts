@@ -125,7 +125,7 @@ for (const kind of ["mouse", "touch"] as const) {
       await press(page, await middle(box(page, "facts")));
       await expect(said(page)).toHaveText("draft already leads to facts.");
       await drag(page, await middle(dot(page, "draft")), await middle(box(page, "draft"))); // Changed their mind
-      await expect(page.getByRole("searchbox")).toHaveCount(0);
+      await expect(page.getByRole("main").getByRole("searchbox")).toHaveCount(0);
       await idle(page);
       await expect(undo(page)).toHaveAttribute("aria-disabled", "true");
     });
@@ -174,7 +174,7 @@ for (const kind of ["mouse", "touch"] as const) {
         await touch("touchCancel"); // As when a call comes in
         await idle(page);
       }
-      await expect(page.getByRole("searchbox")).toHaveCount(0);
+      await expect(page.getByRole("main").getByRole("searchbox")).toHaveCount(0);
       await expect(undo(page)).toHaveAttribute("aria-disabled", "true");
       await expect(graph(page).locator(".react-flow__edge")).toHaveCount(1);
       // And it still works afterwards
@@ -370,7 +370,7 @@ test.describe.serial("the same workflow, built three ways", () => {
         };
         /** From the list that is open now. */
         const choose = async (agent: string, name: string) => {
-          await expect(page.getByRole("searchbox")).toBeFocused();
+          await expect(page.getByRole("main").getByRole("searchbox")).toBeFocused();
           await page.keyboard.type(agent);
           await press(page.getByRole("list", { name: "What it can do" }).getByRole("button").first());
           await expect(page.getByLabel("Step name")).toBeFocused();

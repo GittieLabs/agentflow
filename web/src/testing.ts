@@ -31,6 +31,11 @@ vi.stubGlobal("EventSource", FakeEventSource);
 vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 Element.prototype.scrollIntoView = () => {};
 
+/** What an agent or workflow is called, and where it is. */
+export const named = (name: string, kind: "agents" | "workflows" = "agents") => ({
+  name, address: name, file: `context/${kind}/${name}.${kind === "agents" ? "prompt" : "workflow"}.md`, same_name: [] as string[],
+});
+
 type Answer = { status?: number; body?: unknown };
 
 /** Answers requests, and returns those made as [method, path, body]. */

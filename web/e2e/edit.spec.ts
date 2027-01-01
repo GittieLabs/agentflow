@@ -25,7 +25,7 @@ test("change an agent, look at the change, save it, and go back", async ({ page 
   expect(readFileSync(agentFile("poet"), "utf8")).toBe(before);
   await button(page, "Save").click();
   await expect(page).toHaveURL(/#\/agent\/poet$/);
-  await expect(page.getByText("Writes short poems")).toBeVisible();
+  await expect(page.getByRole("main").getByText("Writes short poems")).toBeVisible();
   const after = readFileSync(agentFile("poet"), "utf8");
   expect(after).toContain("# Keep this short");
   expect(after.indexOf("facts")).toBeLessThan(after.indexOf("tone"));

@@ -30,8 +30,8 @@ supports. The page gains features in an order where each release is useful alone
 | Tools: Python functions | Yes, with `@tool` in `tools/`. Any agent can use them | 0.17.0, as a list to tick | In Python |
 | Tools: a web service | Only one that follows AgentFlow's own tools-server format, and only from Python | No | No |
 | Tools: MCP | No | | |
-| Which version of a file is in Git | No. The page keeps its own last 20 versions of each file | | |
-| Two agents or workflows with one name | No. `agentflow check` calls it a mistake, and only the last file is used | No | |
+| Which version of a file is in Git | Yes, read only | 0.21.0, with what to commit | |
+| Two agents or workflows with one name | No. It is a mistake, and a project runs neither. From Python, only the last file is used | 0.21.0, both are listed | 0.21.0, to rename or delete one |
 | Sessions and memory | From Python. Project runs start afresh each time | | |
 
 So the page is close to covering today's engine. Most of this roadmap is the engine and the page growing together.
@@ -123,8 +123,8 @@ allow one `writer` in each domain, which is decided there.
 **Git.** Every agent, workflow and shared text shows where it stands, in words with the short SHA:
 "Committed in `a1b2c3d`", "Changed since `a1b2c3d`" or "Not in Git yet". The sidebar marks those that aren't committed, and after saving
 the page says which files to commit, with the command to copy. A run keeps the SHA of each file that it used, and whether
-it had changes, so a result can be traced to a version. The page only reads Git. It never commits. Without Git, as in many
-containers, it says nothing.
+it had changes, so a result can be traced to a version. The page only reads Git. It never commits. Without Git
+it says nothing, so new Docker projects will include it. See the [design](2027-01-01-release-0.21.0-design.md).
 **Why here:** no engine changes, it is small, and every later release adds more things to the lists.
 
 ### 0.22.0: Name what comes out

@@ -2,13 +2,13 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "./App";
-import { FakeEventSource, serve } from "./testing";
+import { FakeEventSource, named, serve } from "./testing";
 
 const step = (id: string, next: string[] = []) => ({ id, agent: id, handler: null, repeats: false, next });
 const PROJECT = {
   name: "Helper", texts: [], deleted: [], editing: null,
-  workflows: [{ name: "Weekly report", description: "Writes the report", variables: ["topic"], graph: [step("draft")], problems: [] }],
-  agents: [{ name: "writer", description: "", variables: [], graph: [step("writer")], problems: [] as object[] }],
+  workflows: [{ ...named("Weekly report", "workflows"), description: "Writes the report", variables: ["topic"], graph: [step("draft")], problems: [] }],
+  agents: [{ ...named("writer"), description: "", variables: [], graph: [step("writer")], problems: [] as object[] }],
   problems: [], tool_labels: {}, restart_needed: [] as string[],
 };
 const run = (id: string, changes = {}) => ({
@@ -47,7 +47,7 @@ test("the sidebar lists what can be run and past runs by day", async () => {
 test("starting a workflow once, however often Run is pressed", async () => {
   const made = open("#/workflow/Weekly%20report", { "POST /api/runs": { status: 201, body: { id: "9" } } });
   await screen.findByRole("heading", { name: "Weekly report" });
-  expect(screen.getByText("Writes the report")).toBeTruthy();
+  expect(within(screen.getByRole("main")).getByText("Writes the report")).toBeTruthy();
   await userEvent.type(screen.getByLabelText("Message"), "tea");
   await userEvent.click(screen.getByRole("button", { name: "Run" }));
   expect(starts(made)).toEqual([]); // The topic is still missing

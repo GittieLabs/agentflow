@@ -1,9 +1,11 @@
 /** Copying, deleting and restoring agents, shared text and workflows. */
-import { useCallback, useEffect, useState } from "react";
-import { asApiError, call, type Editable, type EditKind, type Project, type Use, type Version } from "./api";
-import { hasUnsaved } from "./edit";
+import { Fragment, useCallback, useEffect, useState } from "react";
+import { asApiError, call, type Editable, type EditKind, type Project, type Target, type Use, type Version } from "./api";
+import { hasUnsaved, keptAt } from "./edit";
+import { FromFile } from "./GitState";
 import { usePolling } from "./live";
 import { Markdown } from "./Markdown";
+import { inWords } from "./steps";
 
 export const addressOf = (page: string, name: string) => `#/${page}/${encodeURIComponent(name)}`;
 const BEFORE = { edited: "Before an edit", renamed: "Before a rename", deleted: "Before it was deleted" };
@@ -37,7 +39,7 @@ export function Actions({ project, kind, name, label, editable = true, onDeleted
   const [shown, setShown] = useState<"delete" | "versions" | null>(null);
   if (project.editing) return <EditingOff why={project.editing} />;
   const edit = addressOf(`edit/${kind}`, name);
-  const unsaved = hasUnsaved(edit);
+  const unsaved = hasUnsaved(keptAt(project, kind, name));
   return (
     <div className="actions">
       {unsaved && <p className="notice">You have unsaved changes to this.</p>}
@@ -55,6 +57,30 @@ export function Actions({ project, kind, name, label, editable = true, onDeleted
   );
 }
 
+/** What to do about other files that have the same name. */
+export function SameName({ project, kind, target, onDeleted }: { project: Project; kind: EditKind; target: Target; onDeleted: () => void }) {
+  const [deleting, setDeleting] = useState(false);
+  const { name, address, same_name: others } = target;
+  if (!others.length) return null;
+  const links = others.map((file, index) => (
+    <Fragment key={file}>{index > 0 && (index === others.length - 1 ? " and " : ", ")}<a href={addressOf(kind, file)}>{file}</a></Fragment>
+  ));
+  return (
+    <section className="notice bad same-name" aria-labelledby="same-name">
+      <h3 id="same-name">{others.length === 1 ? "Two" : others.length + 1} files use this name</h3>
+      {others.length === 1 ? <p>Neither can run until one is renamed or deleted. The other is {links}.</p>
+        : <p>None can run until each has its own name. The others are {links}.</p>}
+      {!project.editing && (
+        <div className="buttons">
+          <a className="button" href={addressOf(`edit/${kind}`, address)}>Rename this one</a>
+          <button aria-expanded={deleting} onClick={() => setDeleting(!deleting)}>Delete this one</button>
+        </div>
+      )}
+      {deleting && <Delete kind={kind} name={address} label={name} onDeleted={onDeleted} />}
+    </section>
+  );
+}
+
 function Delete({ kind, name, label, onDeleted }: { kind: EditKind; name: string; label: string; onDeleted: () => void }) {
   const [opened, setOpened] = useState<Editable | null>(null);
   const [problem, setProblem] = useState("");
@@ -63,6 +89,8 @@ function Delete({ kind, name, label, onDeleted }: { kind: EditKind; name: string
     call<Editable>("/api/edit/open", { kind, start: { source: "file", name } })
       .then(setOpened, (error) => setProblem(asApiError(error).message));
   }, [kind, name]);
+  const shared = opened?.same_name ?? [];
+  const users = [...new Set(opened?.used_by.map((use) => use.name))];
   const confirm = async () => {
     setBusy(true);
     setProblem("");
@@ -76,11 +104,18 @@ function Delete({ kind, name, label, onDeleted }: { kind: EditKind; name: string
   };
   return (
     <section className="notice" aria-label={`Delete ${label}`}>
-      {opened && opened.used_by.length > 0 && (
+      {opened && opened.used_by.length > 0 && !shared.length && (
         <><p>This can't be deleted, because it is used by:</p><UsedBy uses={opened.used_by} /></>
       )}
-      {opened && !opened.used_by.length && (
+      {opened && (!opened.used_by.length || shared.length > 0) && (
         <>
+          {opened.used_by.length > 0 && (
+            <p>
+              {shared.length > 1
+                ? `${shared.length} files will still use this name, so ${inWords(users)} can't run.`
+                : `${inWords(users)} will then use the one in ${shared[0]}.`}
+            </p>
+          )}
           <p>Delete “{label}”? You can restore it later, from the list of what was deleted.</p>
           <button className="danger" disabled={busy} onClick={confirm}>Delete {label}</button>
         </>
@@ -146,6 +181,7 @@ export function TextPage({ project, name, onDeleted }: { project: Project; name:
       <Actions
         project={project} kind="text" name={name} label={text.label} editable={text.editable} onDeleted={onDeleted}
       />
+      <FromFile file={text.file} git={text.git} />
       {!opened && <p>{problem || "Loading…"}</p>}
       {opened && (
         <>

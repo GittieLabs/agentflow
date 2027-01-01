@@ -1,7 +1,8 @@
 import { useCallback, useState, type ReactNode } from "react";
 import {
-  asApiError, call, type AgentConfig, type Kind, type Project, type Source, type StepConfig, type WorkflowConfig,
+  asApiError, call, type AgentConfig, type GitFile, type Kind, type Project, type Source, type StepConfig, type WorkflowConfig,
 } from "./api";
+import { FromFile } from "./GitState";
 import { usePolling } from "./live";
 import { Markdown } from "./Markdown";
 import { asText } from "./text";
@@ -11,11 +12,13 @@ const agentAddress = (name: string) => `#/agent/${encodeURIComponent(name)}`;
 interface Props {
   project: Project;
   kind: Kind;
+  /** Its address. */
   name: string;
+  git?: GitFile | null;
 }
 
 /** How an agent or workflow is set up, kept up to date. Give it a key, so that each one starts afresh. */
-export function Setup({ project, kind, name }: Props) {
+export function Setup({ project, kind, name, git }: Props) {
   const [config, setConfig] = useState<AgentConfig | WorkflowConfig | null>(null);
   const [problem, setProblem] = useState("");
   const refresh = useCallback(async () => {
@@ -33,7 +36,7 @@ export function Setup({ project, kind, name }: Props) {
     <section className="setup" aria-labelledby="setup">
       <header>
         <h3 id="setup">How it's set up</h3>
-        <p>This comes from <code>{config.file}</code>.</p>
+        <FromFile file={config.file} git={git} />
       </header>
       {"steps" in config ? <WorkflowSetup config={config} project={project} /> : <AgentSetup config={config} />}
     </section>
