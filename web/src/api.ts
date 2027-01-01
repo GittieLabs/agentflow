@@ -24,7 +24,10 @@ export interface Target {
   name: string;
   description: string;
   variables: string[];
+  /** Empty if its file can't be used. */
   graph: Step[];
+  /** Those that matter to it. */
+  problems: Problem[];
 }
 
 export interface Project {

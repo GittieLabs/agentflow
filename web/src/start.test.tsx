@@ -7,14 +7,15 @@ import { FakeEventSource, serve } from "./testing";
 const step = (id: string, next: string[] = []) => ({ id, agent: id, handler: null, repeats: false, next });
 const PROJECT = {
   name: "Helper",
-  workflows: [{ name: "Weekly report", description: "Writes the report", variables: ["topic"], graph: [step("draft")] }],
-  agents: [{ name: "writer", description: "", variables: [], graph: [step("writer")] }],
+  workflows: [{ name: "Weekly report", description: "Writes the report", variables: ["topic"], graph: [step("draft")], problems: [] }],
+  agents: [{ name: "writer", description: "", variables: [], graph: [step("writer")], problems: [] as object[] }],
   problems: [], tool_labels: {}, restart_needed: [] as string[],
 };
 const run = (id: string, changes = {}) => ({
   id, kind: "workflow", target: "Weekly report", message: "hi", status: "completed",
   started_at: new Date().toISOString(), finished_at: new Date().toISOString(), waiting: 0, ...changes,
 });
+const writer = (changes: object) => ({ agents: [{ ...PROJECT.agents[0]!, ...changes }] });
 type Answers = Parameters<typeof serve>[0];
 const open = (address: string, answers: Answers = {}, project = {}, runs: object[] = []) => {
   history.replaceState(null, "", `/${address}`);
@@ -74,17 +75,32 @@ test("what was typed is kept when a run can't start", async () => {
 
 test("errors replace the Run button, and warnings don't", async () => {
   const warning = { severity: "warning", message: "Unused setting.", file: "a.md", setting: "x", fix: "Remove it." };
-  open("#/agent/writer", {}, { problems: [warning] });
+  open("#/agent/writer", {}, writer({ problems: [warning] }));
   await screen.findByRole("button", { name: "Run" });
   expect(screen.getByText("Unused setting.")).toBeTruthy();
 });
 
 test("errors say where they are and how to fix them", async () => {
   const error = { severity: "error", message: "There is no agent 'x'.", file: "w.md", setting: "nodes.a", fix: "Did you mean 'y'?" };
-  open("#/agent/writer", {}, { problems: [error] });
+  open("#/agent/writer", {}, writer({ problems: [error] }));
   const problem = (await screen.findByText("There is no agent 'x'.")).closest("li")!;
   for (const text of ["w.md", "nodes.a", "Did you mean 'y'?"]) expect(problem.textContent).toContain(text);
   expect(screen.queryByRole("button", { name: "Run" })).toBeNull();
+});
+
+test("a mistake elsewhere doesn't stop a run, and isn't shown with it", async () => {
+  const error = { severity: "error", message: "Another file is broken.", file: "x.md", setting: null, fix: null };
+  open("#/agent/writer", {}, { problems: [error] });
+  await screen.findByRole("button", { name: "Run" });
+  expect(screen.queryByText("Another file is broken.")).toBeNull();
+});
+
+test("an agent whose file can't be used is listed, and says why", async () => {
+  const error = { severity: "error", message: "The settings can't be read.", file: "w.md", setting: null, fix: null };
+  open("#/agent/writer", {}, writer({ graph: [], problems: [error] }));
+  expect(await screen.findByText("The settings can't be read.")).toBeTruthy();
+  expect(screen.queryByLabelText("Message")).toBeNull();
+  expect(screen.getByRole("link", { name: /^writer/ }).textContent).toContain("Has a mistake");
 });
 
 test("changed tool files need a restart", async () => {

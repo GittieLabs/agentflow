@@ -47,7 +47,16 @@ export function StartForm({ project, kind, name, draft, onStarted }: Props) {
       setStarting(false);
     }
   };
-  const blocked = project.problems.some((found) => found.severity === "error");
+  const blocked = target.problems.some((found) => found.severity === "error");
+  if (!target.graph.length) {
+    return (
+      <section>
+        <h2>{target.name}</h2>
+        <p className="notice bad">This can't be used until its file is corrected. This page updates by itself.</p>
+        <ProblemList problems={target.problems} />
+      </section>
+    );
+  }
   return (
     <section>
       <h2>{target.name}</h2>
@@ -77,7 +86,7 @@ export function StartForm({ project, kind, name, draft, onStarted }: Props) {
           ? <p className="notice bad">Correct the errors below to run this. This page updates by itself.</p>
           : <button className="primary" disabled={starting}>Run</button>}
       </form>
-      <ProblemList problems={project.problems} />
+      <ProblemList problems={target.problems} />
       <Setup project={project} kind={kind} name={name} />
     </section>
   );

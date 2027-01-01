@@ -39,10 +39,15 @@ function Targets({ title, page, targets, place }: { title: string; page: string;
     <section>
       <h2>{title}</h2>
       <ul aria-label={title}>
-        {targets.map(({ name }) => {
+        {targets.map(({ name, problems }) => {
           const address = `#/${page}/${encodeURIComponent(name)}`;
           return (
-            <li key={name}><a href={address} aria-current={place === address ? "page" : undefined}>{name}</a></li>
+            <li key={name}>
+              <a href={address} aria-current={place === address ? "page" : undefined}>
+                {name}
+                {problems.some(({ severity }) => severity === "error") && <span className="state failed">Has a mistake</span>}
+              </a>
+            </li>
           );
         })}
       </ul>

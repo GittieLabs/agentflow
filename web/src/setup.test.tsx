@@ -6,8 +6,8 @@ import { FakeEventSource, serve } from "./testing";
 const graph = [{ id: "draft", agent: "writer/1", handler: null, repeats: false, next: [] }];
 const PROJECT = {
   name: "Helper", problems: [], tool_labels: {}, restart_needed: [],
-  workflows: [{ name: "report", description: "", variables: [], graph }],
-  agents: [{ name: "writer/1", description: "", variables: [], graph }],
+  workflows: [{ name: "report", description: "", variables: [], graph, problems: [] }],
+  agents: [{ name: "writer/1", description: "", variables: [], graph, problems: [] }],
 };
 const AGENT = {
   name: "writer/1", description: "", file: "context/agents/writer.prompt.md", instructions: "Write **well** about {{topic}}.",

@@ -213,7 +213,7 @@ async def _run(args: argparse.Namespace, out: TextIO) -> int:
                 on_event=_progress(project.tool_label),
             )
             code = 1
-            _show_problems(await project.check(variables=variables), sys.stderr)
+            _show_problems(run.problems, sys.stderr)
             try:
                 record = await run.wait()
             except asyncio.CancelledError:

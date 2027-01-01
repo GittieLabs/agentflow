@@ -24,7 +24,7 @@ beforeEach(() => {
   answers = {
     "GET /api/session": { status: 204 }, "GET /api/runs": { body: { runs: [] } },
     "GET /api/project": { body: { name: "Helper", problems: [], restart_needed: [], agents: [], tool_labels: { search: "Search documents" },
-      workflows: [{ name: "report", description: "", variables: ["topic"], graph: RUN.graph }] } },
+      workflows: [{ name: "report", description: "", variables: ["topic"], graph: RUN.graph, problems: [] }] } },
   };
 });
 async function watch(run = {}, approvals: object[] = [], mine = true) {

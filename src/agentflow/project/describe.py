@@ -17,11 +17,15 @@ class Target:
     description: str
     variables: list[str]  # Names a person has to give values for
     graph: list[dict[str, Any]]
+    problems: list[Problem] = field(default_factory=list)  # Those that matter to it
 
 
 @dataclass
 class ProjectDescription:
-    """What a project contains. Files that can't be read are left out, and in ``problems``."""
+    """What a project contains.
+
+    Files that can't be used are listed with no graph, and say why in ``problems``.
+    """
 
     name: str
     workflows: list[Target] = field(default_factory=list)
@@ -49,7 +53,10 @@ def graph_of(workflow: WorkflowConfig) -> list[dict[str, Any]]:
     ]
 
 
-def workflow_target(found: ProjectChecker, workflow: WorkflowConfig) -> Target:
+def workflow_target(found: ProjectChecker, name: str) -> Target:
+    workflow = found.workflows.get(name)
+    if workflow is None:
+        return Target(name, "", [], [])
     names: set[str] = set()
     for node in workflow.nodes:
         if node.agent in found.agents:
@@ -62,6 +69,8 @@ def workflow_target(found: ProjectChecker, workflow: WorkflowConfig) -> Target:
 
 
 def agent_target(found: ProjectChecker, name: str) -> Target:
+    if name not in found.agents:
+        return Target(name, "", [], [])
     _, config, prompt = found.agents[name]
     names = found.names_used(config, prompt)
     return Target(

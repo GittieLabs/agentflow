@@ -8,17 +8,19 @@ from __future__ import annotations
 
 import os
 from collections.abc import Collection, Iterable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, TypeVar
 
 from pydantic import AliasChoices, BaseModel, ValidationError
 
 from agentflow.agent.prompt import PromptTemplate
-from agentflow.config.parser import parse_prompt_file
 from agentflow.config.schemas import AgentConfig, ContextProfile, WorkflowConfig, WorkflowNode
+from agentflow.project.config_files import ConfigFiles
 from agentflow.project.models import choose_model, key_problem, package_problem
 from agentflow.project.problems import Problem, closest, listed, suggest
 from agentflow.project.python_files import SETUP_FILE, PythonFiles
+from agentflow.project.runs import RunKind
 from agentflow.project.settings import (
     SETTINGS_FILE,
     ProjectSettings,
@@ -46,6 +48,8 @@ def inspect_project(
     extra_tools: Collection[str] | None,
     extra_handlers: Collection[str] | None,
     variables: Collection[str] | None = (),
+    settings_problems: Iterable[Problem] = (),
+    files: ConfigFiles | None = None,
 ) -> ProjectChecker:
     """Read a project's files and find its problems, errors first.
 
@@ -54,8 +58,12 @@ def inspect_project(
         extra_tools: Tools added by ``project.py``, or None if it wasn't run.
         extra_handlers: The same for handlers.
         variables: Names given with ``--var``, or None if a person will be asked for them.
+        settings_problems: What is wrong with ``agentflow.yaml``.
+        files: The config files, if they aren't just those saved in the project.
     """
-    checker = ProjectChecker(folder, settings or ProjectSettings(name=""), python)
+    checker = ProjectChecker(folder, settings or ProjectSettings(name=""), python, files)
+    checker.for_everything = [*settings_problems, *python.problems]
+    checker.problems = list(checker.for_everything)
     checker.setup_not_run = python.setup is not None and extra_tools is None
     checker.tools |= set(extra_tools or ())
     checker.handlers |= set(extra_handlers or ())
@@ -71,20 +79,32 @@ def check_project(*args: Any, **options: Any) -> list[Problem]:
 
 
 class ProjectChecker:
-    """What was found in a project's files."""
+    """What was found in a project's files.
 
-    def __init__(self, folder: Path, settings: ProjectSettings, python: PythonFiles) -> None:
+    A run uses this in place of a ``ConfigLoader``, so that it sees exactly what was
+    checked.
+    """
+
+    def __init__(
+        self, folder: Path, settings: ProjectSettings, python: PythonFiles,
+        files: ConfigFiles | None = None,
+    ) -> None:
         self.folder = folder
         self.root = folder / settings.context
         self.settings = settings
-        self.problems = list(python.problems)
+        self.files = files or ConfigFiles(self.root)
+        self.problems: list[Problem] = []
+        self.for_everything: list[Problem] = []  # Those that stop every run
+        self.model_problems: dict[str, list[Problem]] = {}  # By provider
+        # The files that define each name. There is more than one if it's a mistake
+        self.agent_files: dict[str, list[str]] = {}
+        self.workflow_files: dict[str, list[str]] = {}
         self.tools = set(python.tools)
         self.handlers = set(python.handlers)
         self.setup_not_run = False
         self.filled_in: Collection[str] | None = ALWAYS_FILLED_IN
         self.agents: dict[str, tuple[str, AgentConfig, str]] = {}  # name: file, config, prompt
         self.workflows: dict[str, WorkflowConfig] = {}
-        self.workflow_files: dict[str, str] = {}
         self.broken: set[str] = set()  # Agents and context files that exist but have errors
         self.context: dict[str, str] = {}  # Text by the name agents use for it
         self.profiles: dict[str, ContextProfile] = {}
@@ -95,6 +115,7 @@ class ProjectChecker:
                 f"There is no folder called '{self.settings.context}'.", SETTINGS_FILE, "context",
                 "Create it, or set context to the folder holding agents/ and workflows/.",
             )
+            self.for_everything.append(self.problems[-1])
             return
         self.read_context()
         self.read_agents()
@@ -122,7 +143,7 @@ class ProjectChecker:
 
     def read(self, path: Path) -> tuple[dict[str, Any], str] | None:
         try:
-            return parse_prompt_file(path)
+            return self.files.read(path)
         except Exception as exc:  # Whatever is wrong, the other files still matter
             self.error(unreadable(exc)[0], self.show(path), None, unreadable(exc)[1])
             return None
@@ -166,11 +187,10 @@ class ProjectChecker:
             )
 
     def read_context(self) -> None:
-        folders = [path for path in sorted(self.root.iterdir()) if path.is_dir()]
-        for folder in folders:
+        for folder in self.files.folders():
             if folder.name == "workflows" or folder.name.startswith("."):
                 continue
-            for path in sorted(folder.glob("*.context.md")):
+            for path in self.files.matching(folder.name, "*.context.md"):
                 name = path.name if folder.name == "agents" else f"{folder.name}/{path.name}"
                 found = self.read(path)
                 if found is None:
@@ -194,13 +214,14 @@ class ProjectChecker:
         return self.root / name if "/" in name else self.root / "agents" / name
 
     def read_agents(self) -> None:
-        for path in sorted((self.root / "agents").glob("*.prompt.md")):
+        for path in self.files.matching("agents", "*.prompt.md"):
             file = self.show(path)
             found = self.read(path)
             config = self.parse(path, found[0], AgentConfig) if found else None
+            name = name_of(path, found[0] if found else {})
+            self.agent_files.setdefault(name, []).append(file)
             if found is None or config is None:
-                self.broken.add(path.name.removesuffix(".prompt.md"))
-                self.broken.add(str(found[0].get("name")) if found else "")
+                self.broken.add(name)
                 continue
             if config.name in self.agents:
                 self.error(
@@ -215,11 +236,12 @@ class ProjectChecker:
 
     def check_workflows(self) -> set[str]:
         """Check every workflow, and return the agents used in repeated steps."""
-        files = self.workflow_files
         repeated: set[str] = set()
-        for path in sorted((self.root / "workflows").glob("*.workflow.md")):
+        for path in self.files.matching("workflows", "*.workflow.md"):
             file = self.show(path)
             found = self.read(path)
+            files = self.workflow_files.setdefault(name_of(path, found[0] if found else {}), [])
+            files.append(file)
             if found is None:
                 continue
             nodes = found[0].get("nodes")
@@ -229,13 +251,12 @@ class ProjectChecker:
             config = self.parse(path, found[0], WorkflowConfig)
             if config is None:
                 continue
-            if config.name in files:
+            if config.name in self.workflows:
                 self.error(
-                    f"The workflow '{config.name}' is also defined in {files[config.name]}.",
+                    f"The workflow '{config.name}' is also defined in {files[0]}.",
                     file, "name", "Rename one of them.",
                 )
             self.check_name(config.name, file, "name")
-            files.setdefault(config.name, file)
             self.workflows.setdefault(config.name, config)
             repeated |= {node.agent for node in config.nodes if node.foreach and node.agent}
             self.check_steps(file, config)
@@ -406,19 +427,21 @@ class ProjectChecker:
                 file, None, fix,
             )
 
-    def names_used(self, config: AgentConfig, prompt: str) -> set[str]:
-        """Return every ``{{name}}`` an agent's prompt might contain."""
-        texts = [prompt]
+    def texts_used(self, config: AgentConfig) -> set[str]:
+        """Return every context file an agent might include."""
         waiting, included = list(config.context_files), set()
         while waiting:
             name = waiting.pop()
-            if name in included:
-                continue
-            included.add(name)
-            texts.append(self.context.get(name, ""))
-            if profile := self.profiles.get(name):
-                waiting += profile.includes
-                waiting += [n for c in profile.conditional_includes for n in c.include_list()]
+            if name not in included:
+                included.add(name)
+                if profile := self.profiles.get(name):
+                    waiting += profile.includes
+                    waiting += [n for c in profile.conditional_includes for n in c.include_list()]
+        return included
+
+    def names_used(self, config: AgentConfig, prompt: str) -> set[str]:
+        """Return every ``{{name}}`` an agent's prompt might contain."""
+        texts = [prompt, *(self.context.get(name, "") for name in self.texts_used(config))]
         return {name for text in texts for name in PromptTemplate(text).variables()}
 
     # ── The rest ─────────────────────────────────────────────────────────────
@@ -447,14 +470,51 @@ class ProjectChecker:
                 providers.add(chosen[0])
         packages, keys = {}, {}
         for name in sorted(providers):
+            found = self.model_problems[name] = []
             if problem := package_problem(name, settings):
-                packages[problem.fix] = problem
+                found.append(packages.setdefault(problem.fix, problem))
             if problem := key_problem(name, settings, env):
-                keys[problem.setting] = problem
-        self.problems += packages.values()
-        for problem in keys.values():
-            report = self.error if running else self.warn
-            report(problem.message, None, problem.setting, problem.fix or "")
+                problem = replace(problem, severity="error" if running else "warning")
+                found.append(keys.setdefault(problem.setting, problem))
+        self.problems += [*packages.values(), *keys.values()]
+
+    # ── What a run needs ─────────────────────────────────────────────────────
+
+    def problems_for(self, kind: RunKind, name: str) -> list[Problem]:
+        """Return the problems that matter to one workflow or agent."""
+        files: set[str] = set()
+        agents = {name}
+        if kind == "workflow":
+            files.update(self.workflow_files.get(name, ()))
+            workflow = self.workflows.get(name)
+            agents = {node.agent for node in workflow.nodes if node.agent} if workflow else set()
+        matter = list(self.for_everything)
+        for agent in agents:
+            files.update(self.agent_files.get(agent, ()))
+            if agent in self.agents:
+                config = self.agents[agent][1]
+                files.update(
+                    self.show(self.context_path(text)) for text in self.texts_used(config)
+                )
+                chosen = choose_model(config, self.settings)
+                if not isinstance(chosen, Problem):
+                    matter += self.model_problems.get(chosen[0], ())
+        return [problem for problem in self.problems if problem in matter or problem.file in files]
+
+    def get_agent(self, name: str) -> tuple[AgentConfig, str]:
+        return self.agents[name][1:]
+
+    def get_profile(self, name: str) -> ContextProfile | None:
+        return self.profiles.get(name)
+
+    def get_context_body(self, name: str) -> str | None:
+        return self.context.get(name)
+
+
+def name_of(path: Path, meta: Mapping[str, Any]) -> str:
+    """Return what a file calls itself, or else its file name."""
+    name = meta.get("name")
+    return name if name and isinstance(name, str) else path.name.split(".")[0]
 
 
 def leads_elsewhere(name: str) -> bool:

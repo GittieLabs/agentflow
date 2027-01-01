@@ -13,19 +13,26 @@ agent's system prompt.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Protocol
 
-from agentflow.config.loader import ConfigLoader
 from agentflow.config.schemas import ContextProfile
 from agentflow.router.rules import RuleEvaluator
 
 logger = logging.getLogger("agentflow.config.resolver")
 
 
+class ContextSource(Protocol):
+    """Where context files come from, such as a ConfigLoader."""
+
+    def get_profile(self, name: str, /) -> ContextProfile | None: ...
+
+    def get_context_body(self, name: str, /) -> str | None: ...
+
+
 class ContextResolver:
     """Resolves context_files references, expanding profiles conditionally."""
 
-    def __init__(self, loader: ConfigLoader):
+    def __init__(self, loader: ContextSource):
         self._loader = loader
         self._evaluator = RuleEvaluator()
 
@@ -119,4 +126,4 @@ class ContextResolver:
         Useful for determining whether an executor can be cached
         (profiles with conditionals depend on per-request context).
         """
-        return any(self._loader.is_profile(ref) for ref in context_files)
+        return any(self._loader.get_profile(ref) is not None for ref in context_files)

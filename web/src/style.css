@@ -85,6 +85,7 @@ nav li a[aria-current] { background: var(--plate); box-shadow: inset 4px 0 var(-
 nav li a:has(time) { display: grid; grid-template-columns: 1fr auto; column-gap: 0.5rem; }
 nav time { color: var(--soft); font-size: 0.875rem; }
 nav li .state { font-size: 0.875rem; grid-column: 1 / -1; }
+nav li a:not(:has(time)) .state { display: block; }
 
 .state { font-weight: 650; color: var(--soft); }
 .state.running { color: var(--run); }

@@ -4,7 +4,8 @@ from __future__ import annotations
 import pytest
 
 from agentflow.project import models
-from agentflow.project.checks import check_project
+from agentflow.project.checks import check_project, inspect_project
+from agentflow.project.config_files import ConfigFiles
 from agentflow.project.python_files import load_python
 from agentflow.project.settings import load_environment, load_settings
 
@@ -379,3 +380,25 @@ def test_names_with_slashes_and_dots_are_fine(check):
         WORKFLOW: "---\nname: v1..2\nnodes:\n  - {id: a/b, agent: team/writer}\n---\n",
     })
     assert not [p for p in problems if p.severity == "error"]
+
+
+def test_unsaved_text_is_used_instead_of_the_file(check, tmp_path):
+    check()
+    root = tmp_path / "context"
+    files = ConfigFiles(root, {
+        root / "agents/writer.prompt.md": "---\nname: author\n---\nNew",
+        root / "agents/checker.prompt.md": None,
+        root / "agents/extra.prompt.md": "---\nname: extra\n---\nExtra",
+        root / "more/tone.context.md": "Calm",
+    })
+    settings = load_settings(tmp_path)[0]
+    found = inspect_project(
+        tmp_path, settings, load_python(tmp_path), load_environment(tmp_path), running=False,
+        extra_tools=None, extra_handlers=None, files=files,
+    )
+    assert {name: found.get_agent(name)[1] for name in found.agents} == {
+        "author": "New", "extra": "Extra"}
+    assert found.get_context_body("more/tone.context.md") == "Calm"
+    assert found.get_context_body("shared/style.context.md") == "Be brief."
+    assert {p.file for p in found.problems_for("workflow", "report")} == {WORKFLOW}
+    assert found.problems_for("agent", "extra") == []

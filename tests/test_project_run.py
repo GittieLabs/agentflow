@@ -381,7 +381,7 @@ async def test_unknown_target(make, target, kind, named):
 
 
 async def test_broken_project_can_be_opened_but_not_run(make):
-    project = make({"context/agents/z.prompt.md": "---\nname: [z\n---\n"})
+    project = make({"context/agents/writer.prompt.md": "---\nname: [z\n---\n"})
     assert [p.severity for p in await project.check()][0] == "error"
     async with project:
         with pytest.raises(ProjectError) as caught:
@@ -619,3 +619,59 @@ async def test_version_rises_with_every_change(make):
     assert versions == sorted(set(versions))
     assert current.version > versions[-1]  # The run ended
     assert current.record.status == "completed"
+
+
+# ── Mistakes stop only what uses them ────────────────────────────────────────
+
+CHECKER = "context/agents/checker.prompt.md"
+
+
+@pytest.mark.parametrize("text", [
+    "---\nname: [\n---\n", "---\nname: checker\nmax_tokens: lots\n---\n",
+    "---\nname: checker\ntools: [nothing]\n---\n", "---\nname: checker\nprovider: other\n---\n",
+    "---\nname: checker\ncontext_files: [none.context.md]\n---\n",
+], ids=["unreadable", "value", "tool", "provider", "context"])
+async def test_a_broken_agent_does_not_stop_others(make, text):
+    project = make({CHECKER: text})
+    async with project:
+        assert (await (await project.start("writer", "hi", kind="agent")).wait()).status == "completed"
+        for target, kind in (("checker", "agent"), ("report", "workflow")):
+            with pytest.raises(ProjectError) as caught:
+                await project.start(target, "hi", kind=kind)
+            assert {problem.file for problem in caught.value.problems} == {CHECKER}
+
+
+@pytest.mark.parametrize("files", [
+    {"agentflow.yaml": "name: Helper\nprovider: google\nmodel: x\nunknown: 1\n"},
+    {"tools/bad.py": "import nothing_like_this\n"},
+])
+async def test_shared_mistakes_stop_everything(make, files):
+    async with make(files) as project:
+        for target, kind in (("writer", "agent"), ("report", "workflow")):
+            with pytest.raises(ProjectError) as caught:
+                await project.start(target, "hi", kind=kind)
+            assert {problem.file for problem in caught.value.problems} == set(files)
+
+
+async def test_a_duplicate_name_stops_both(make):
+    async with make({"context/agents/again.prompt.md": "---\nname: writer\n---\nAgain"}) as project:
+        with pytest.raises(ProjectError, match="also defined"):
+            await project.start("writer", "hi", kind="agent")
+        assert await project.start("checker", "hi", kind="agent")
+
+
+async def test_a_missing_key_stops_only_agents_that_need_it(make, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    checker = "---\nname: checker\nprovider: anthropic\nmodel: m\n---\nCHECKER"
+    async with make({CHECKER: checker}) as project:
+        assert await project.start("writer", "hi", kind="agent")
+        with pytest.raises(ProjectError, match="ANTHROPIC_API_KEY"):
+            await project.start("report", "hi")
+
+
+async def test_mistakes_in_included_files_count(make):
+    async with make({"context/shared/blog.context.md": "---\na: [\n---\n"}) as project:
+        assert await project.start("writer", "hi", kind="agent")
+        with pytest.raises(ProjectError) as caught:
+            await project.start("checker", "hi", kind="agent")
+        assert {p.file for p in caught.value.problems} == {"context/shared/blog.context.md"}

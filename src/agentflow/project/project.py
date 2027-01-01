@@ -19,7 +19,6 @@ from agentflow.agent.tool_runner import (
     ToolApprover,
     tool_name,
 )
-from agentflow.config.loader import ConfigLoader
 from agentflow.config.resolver import ContextResolver
 from agentflow.config.schemas import AgentConfig, WorkflowConfig
 from agentflow.events import (
@@ -34,6 +33,7 @@ from agentflow.events import (
 from agentflow.project.checks import ProjectChecker, inspect_project
 from agentflow.project.describe import (
     ProjectDescription,
+    Target,
     agent_target,
     graph_of,
     single_step,
@@ -167,8 +167,12 @@ class Project:
             ),
         )
         if found is not None:
-            description.workflows = [workflow_target(found, w) for w in found.workflows.values()]
-            description.agents = [agent_target(found, name) for name in found.agents]
+            def target(kind: RunKind, name: str) -> Target:
+                made = (workflow_target if kind == "workflow" else agent_target)(found, name)
+                return replace(made, problems=self._hide(found.problems_for(kind, name)))
+
+            description.workflows = [target("workflow", name) for name in found.workflow_files]
+            description.agents = [target("agent", name) for name in found.agent_files]
         return description
 
     def details(self, kind: RunKind, name: str) -> AgentDetails | WorkflowDetails:
@@ -223,9 +227,9 @@ class Project:
             running=running,
             extra_tools=opened.tool_names if opened else None,
             extra_handlers=set(opened.handlers) if opened else None,
-            variables=variables,
+            variables=variables, settings_problems=problems,
         )
-        return settings, self._hide(problems + found.problems), found
+        return settings, self._hide(found.problems), found
 
     def _hide(self, problems: list[Problem]) -> list[Problem]:
         """Hide secrets, which an error raised by a project's code may contain."""
@@ -261,30 +265,27 @@ class Project:
             on_event: Called with each event once it has been saved.
 
         Raises:
-            ProjectError: if the project has errors, or no such workflow or agent.
+            ProjectError: if there is no such workflow or agent, or it uses something with
+                an error.
         """
         if self._setup is None:
             raise RuntimeError("Open the project first, with 'async with project:'")
         variables = dict(variables or {})
-        settings, problems = self._check(running=True, variables=variables)
+        settings, problems, found = self._inspect(running=True, variables=variables)
+        if found is not None:
+            problems = self._hide(found.problems_for(kind, target))
         errors = [problem for problem in problems if problem.severity == "error"]
-        if errors or settings is None:
+        if errors or settings is None or found is None:
             raise ProjectError(errors)
-
-        loader = _Loader(self.folder / settings.context)
-        loader.load()
-        known = loader.workflows if kind == "workflow" else loader.agents
+        known = found.workflows if kind == "workflow" else found.agents
         if target not in known:
-            raise ProjectError([_unknown_target(target, kind, known, loader.agents)])
-        if kind == "workflow":
-            workflow = loader.get_workflow(target)[0]
-        else:
-            workflow = single_step(target)
+            raise ProjectError([_unknown_target(target, kind, known, found.agents)])
+        workflow = found.workflows[target] if kind == "workflow" else single_step(target)
 
         record = RunRecord.new(kind=kind, target=target, message=message, variables=variables)
         record.graph = graph_of(workflow)
-        agents = _Agents(self, settings, loader, workflow, record, approve or _nobody_to_ask)
-        run = Run(record, self.runs, workflow, agents, self._setup.handlers, on_event)
+        agents = _Agents(self, settings, found, workflow, record, approve or _nobody_to_ask)
+        run = Run(record, self.runs, workflow, agents, self._setup.handlers, on_event, problems)
         self.runs.create(record)
         self._active.add(run)
         run._begin(on_end=self._active.discard)
@@ -295,16 +296,6 @@ class Project:
         if key not in self._providers:
             self._providers[key] = create_provider(name, model, settings, self._env)
         return self._providers[key]
-
-
-class _Loader(ConfigLoader):
-    """Leaves out files that projects don't use, so mistakes in them don't matter."""
-
-    def _load_router(self) -> None: ...
-
-    def _load_domains(self) -> None: ...
-
-    def _load_memory_configs(self) -> None: ...
 
 
 class _HidingStorage(FileSystemStorage):
@@ -325,7 +316,7 @@ class _Agents:
         self,
         project: Project,
         settings: ProjectSettings,
-        loader: ConfigLoader,
+        found: ProjectChecker,
         workflow: WorkflowConfig,
         record: RunRecord,
         approve: ToolApprover,
@@ -341,12 +332,12 @@ class _Agents:
         )
         self.variables = {"date": date.today().isoformat(), **record.variables}
 
-        resolver = ContextResolver(loader)
+        resolver = ContextResolver(found)
         seen = {**self.variables, "message": record.message}  # By conditions in profiles
         self._steps = {node.id: node for node in workflow.nodes}
         self._agents: dict[str, tuple[AgentConfig, str, LLMProvider]] = {}
         for name in {node.agent for node in workflow.nodes if node.agent}:
-            config, prompt = loader.get_agent(name)
+            config, prompt = found.get_agent(name)
             chosen = choose_model(config, settings)
             if isinstance(chosen, Problem):
                 raise ProjectError([chosen])
@@ -404,7 +395,9 @@ class Run:
         agents: _Agents,
         handlers: dict[str, HandlerFn],
         on_event: OnEvent | None,
+        problems: list[Problem],
     ) -> None:
+        self.problems = problems  # Warnings about what it uses
         self._record = record
         self._runs = runs
         self._workflow = workflow
