@@ -12,9 +12,11 @@ services:
     environment:
       AGENTFLOW_PORT: "${AGENTFLOW_PORT:-8400}"  # For the link it shows
     volumes:
-      # Agents can read the project, but only change its history
+      # Agents can read the project, but only change the folders below
       - .:/project:ro
       - ./.agentflow:/project/.agentflow
+      # Lets you edit agents in the browser. Without it, they can only be read
+      - CONTEXT_FOLDER
     extra_hosts:
       # Reaches programs on this computer, such as a local model, as host.docker.internal
       - "host.docker.internal:host-gateway"

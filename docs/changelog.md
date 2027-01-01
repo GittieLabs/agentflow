@@ -2,6 +2,29 @@
 
 All notable changes to AgentFlow are documented here.
 
+## 0.17.0
+
+See [Editing agents](guides/browser.md#editing-agents).
+
+### Added
+
+- **Create and change agents and shared text in the browser.** The form shows mistakes as you type, **Try it**
+  runs a change without saving it, and you see every line that will change before you save. Comments and other
+  settings in the files stay as they are.
+- Rename, copy and delete them. Renaming also changes the workflows that use an agent.
+- **Earlier versions** of what you change or delete in the browser are kept, so you can restore them.
+- `agentflow serve --read-only` turns editing off.
+- From Python: `Project.editor` makes the same changes, and `Project.start(..., edit=...)` tries one.
+
+### Changed
+
+- **A mistake now only stops the runs that use it.** Before, a mistake in any agent or workflow stopped every
+  run. `agentflow check` still reports them all.
+- Names of agents and steps that would lead to a file outside the project or the run's folder are refused.
+- In Docker, new projects let the container change the folder with your agents, so your tools can change those
+  files too. Existing projects stay as they are. To edit them in the browser,
+  [add a line to `compose.yaml`](guides/browser.md#more-about-docker).
+
 ## 0.16.0
 
 ### Added

@@ -51,6 +51,8 @@ context_files: [shared/tone.context.md, shared/facts.context.md]
 Write a poem about {{topic}}.
 """,
     "context/agents/spare.prompt.md": "---\nname: spare\n---\nspare",
+    "context/agents/namer.prompt.md": "---\nname: namer\n---\nnamer",
+    "context/workflows/naming.workflow.md": "---\nname: Naming\nnodes:\n  - {id: only, agent: namer}  # Kept\n---\n",
     "context/shared/tone.context.md": "Be **kind**.\n",
     "context/shared/facts.context.md": "Check every fact.\n",
     "context/workflows/article.workflow.md": """---

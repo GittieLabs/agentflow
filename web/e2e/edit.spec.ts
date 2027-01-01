@@ -42,13 +42,16 @@ test("change an agent, look at the change, save it, and go back", async ({ page 
 test("make an agent, try it unsaved, save it, delete it and restore it", async ({ page }) => {
   await inSidebar(page, "New agent").click();
   await page.getByLabel("Name", { exact: true }).fill("helper");
-  await page.getByLabel("Instructions").fill("Help with {{subject}}");
+  await page.getByLabel("Instructions").fill("sender {{subject}}"); // The pretend model then sends an email
+  await page.getByLabel("Send email", { exact: true }).check();
+  await expect(page.getByLabel("Ask before using Send email")).toBeDisabled();
   await button(page, "Try it").click();
   const panel = page.getByRole("region", { name: "Try it" });
   await panel.getByLabel("Message").fill("tea");
   await panel.getByLabel("subject").fill("drinks");
   await button(page, "Run without saving").click();
   await expect(page.getByText("Tried, not saved")).toBeVisible();
+  await button(page, "Allow").click();
   await expect(page.getByRole("region", { name: "Answer" })).toContainText("Finished: tea");
   expect(existsSync(agentFile("helper"))).toBe(false);
 
@@ -68,7 +71,18 @@ test("make an agent, try it unsaved, save it, delete it and restore it", async (
   await button(page, "Review and save").click();
   await button(page, "Save").click();
   await expect(inSidebar(page, "helper")).toBeVisible();
-  expect(readFileSync(agentFile("helper"), "utf8")).toContain("Help with {{subject}}");
+  expect(readFileSync(agentFile("helper"), "utf8")).toContain("sender {{subject}}");
+});
+
+test("renaming an agent changes the workflow that uses it", async ({ page }) => {
+  await page.goto("/#/edit/agent/namer");
+  await page.getByLabel("Name", { exact: true }).fill("labeller");
+  await button(page, "Review and save").click();
+  await expect(page.getByRole("region", { name: "What will change" })).toContainText("naming.workflow.md");
+  await button(page, "Save").click();
+  await expect(page).toHaveURL(/#\/agent\/labeller$/);
+  expect(readFileSync(fileOf("workflows/naming.workflow.md"), "utf8")).toContain("agent: labeller}  # Kept");
+  expect(readFileSync(agentFile("namer"), "utf8")).toContain("name: labeller"); // Its file stays where it is
 });
 
 test("a file changed elsewhere isn't overwritten", async ({ page }) => {
