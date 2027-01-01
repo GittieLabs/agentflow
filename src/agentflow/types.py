@@ -90,3 +90,6 @@ class NodeOutput:
     messages: list[Message] = field(default_factory=list)
     # For a ``foreach`` step, each repetition's own output, in order.
     iterations: list[NodeOutput] = field(default_factory=list)
+    # The named results that were promised, which are in ``artifacts`` unless the
+    # step failed. None if nothing was promised.
+    returns: tuple[str, ...] | None = None
