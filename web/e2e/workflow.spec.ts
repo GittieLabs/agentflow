@@ -67,8 +67,7 @@ test("build, try, save and run a workflow with only the keyboard", async ({ page
   await press(steps(page).getByRole("button", { name: /^facts / }));
   await tick("join");
   await press(steps(page).getByRole("button", { name: /^join / }));
-  await press(button(page, "Add another source"));
-  await choose("Part 2 comes from", "The output of facts");
+  await expect(page.getByLabel("Part 2 comes from").locator("option:checked")).toHaveText("The output of facts");
 
   await expect(button(page, "Try it")).toBeEnabled();
   await press(button(page, "Try it"));
@@ -111,7 +110,7 @@ test("insert a step, rename it and delete it", async ({ page }) => {
   expect(inserted).toContain("# Keep this");
 
   await pick(page, "edit");
-  await page.getByLabel("Comes from").selectOption({ label: "The output of step-1" });
+  await expect(page.getByLabel("Comes from").locator("option:checked")).toHaveText("The output of step-1");
   await pick(page, "step-1");
   await page.getByLabel("Step name").fill("check");
   const renamed = await save();
@@ -121,11 +120,8 @@ test("insert a step, rename it and delete it", async ({ page }) => {
   await pick(page, "check");
   await button(page, "Delete step").click();
   await button(page, "Delete check").click();
-  await expect(steps(page).getByText("Needs a new source")).toBeVisible();
-  await expect(button(page, "Review and save")).toBeDisabled();
   await pick(page, "edit");
-  await expect(page.getByText("This used the output of check, which isn't in this workflow any more.")).toBeVisible();
-  await page.getByLabel("Comes from").selectOption({ label: "The output of draft" });
+  await expect(page.getByLabel("Comes from").locator("option:checked")).toHaveText("The output of draft");
   expect(await save()).toBe(before);
 });
 

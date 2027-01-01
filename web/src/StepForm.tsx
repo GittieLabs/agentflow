@@ -6,7 +6,7 @@ import { Notes } from "./Field";
 import { addressOf } from "./Manage";
 import { asStep, beside, heldUpBy } from "./flow";
 import { Receives, Repeats } from "./Sources";
-import { allReady, canFollow, handlersAfter, renameStep, setNext, updateStep, usersOf, type EditedStep } from "./steps";
+import { allReady, canFollow, connect, disconnect, handlersAfter, isFirst, lostSources, NAME, removeStep, renameStep, setNext, updateStep, usersOf, type EditedStep } from "./steps";
 
 export interface StepProps {
   step: EditedStep;
@@ -27,13 +27,16 @@ interface Props extends StepProps {
 }
 
 const SETTINGS = ["id", "agent", "handler", "inputs", "foreach", "next", "mode", "on_error", "onError"];
-const NAME = /^[\p{L}\p{N}][\p{L}\p{M}\p{N}_-]{0,59}$/u;
 
 /** The problems with some of a step's settings, or with what is inside them. */
 export const problemsWith = (step: StepValues, problems: Problem[], ...settings: string[]) =>
   problems.filter(({ setting }) => settings.some((name) => `${setting}.`.startsWith(`nodes.${step.id}.${name}.`)));
 
-const inWords = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+/** Steps whose inputs can't be changed here. */
+export const canNotReceive = (steps: EditedStep[], locked: Record<string, string>) =>
+  steps.filter(({ was }) => was !== null && locked[`steps.${was}.inputs`]).map(({ id }) => id);
+
+export const inWords = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
 export function StepForm(props: Props) {
   const { step, steps, choices, problems, locked, onChange, onAddAfter } = props;
@@ -57,8 +60,8 @@ export function StepForm(props: Props) {
           <Check
             key={id} label={follow.includes(id) ? id : `${id}, which doesn't exist`} checked={step.next.includes(id)}
             disabled={!!lockedField("next")}
-            onChange={() => onChange(setNext(steps, step.id, step.next.includes(id)
-              ? step.next.filter((each) => each !== id) : [...step.next, id]))}
+            onChange={() => onChange(missing.includes(id) ? setNext(steps, step.id, step.next.filter((each) => each !== id))
+              : (step.next.includes(id) ? disconnect : connect)(steps, step.id, id, !canNotReceive(steps, locked).includes(id)))}
           />
         ))}
         <button type="button" onClick={() => onAddAfter(step.next.length ? "branch" : undefined)}>
@@ -207,7 +210,7 @@ function Does({ step, choices, problems, locked, set }: DoesProps) {
   );
 }
 
-function Delete({ step, steps, onDelete }: Props) {
+function Delete({ step, steps, locked, onDelete }: Props) {
   const [asking, setAsking] = useState(false);
   const users = usersOf(steps, step.id);
   const handlers = handlersAfter(steps, step.id);
@@ -218,9 +221,20 @@ function Delete({ step, steps, onDelete }: Props) {
       </button>
     );
   }
+  const left = removeStep(steps, step.id, canNotReceive(steps, locked));
+  const before = steps.filter(({ next }) => next.includes(step.id)).map(({ id }) => id);
+  const lost = users.filter((id) => lostSources(left, id).length);
+  const others = users.filter((id) => !lost.includes(id));
+  const first = others.filter((id) => isFirst(left, id));
+  const groups: [string[], string][] = [
+    [others.filter((id) => !first.includes(id)), before.length ? `will receive ${inWords(before.map((id) => `${id}'s`))} instead` : "won't receive it any more"],
+    [first, "will receive the run's message instead"], [lost, "will need something else"],
+  ];
   return (
     <section className="notice" aria-label={`Delete ${step.id}`}>
-      {users.length > 0 && <p>{inWords(users)} {users.length > 1 ? "use" : "uses"} its output, and will need something else.</p>}
+      {groups.filter(([ids]) => ids.length).map(([ids, then]) => (
+        <p key={then}>{inWords(ids)} {ids.length > 1 ? "use" : "uses"} its output, and {then}.</p>
+      ))}
       {handlers.length > 0 && <p>{inWords(handlers)} {handlers.length > 1 ? "run Python functions" : "runs a Python function"}, which may look this step up by name.</p>}
       <div className="buttons">
         <button type="button" className="danger" autoFocus onClick={onDelete}>Delete {step.id}</button>

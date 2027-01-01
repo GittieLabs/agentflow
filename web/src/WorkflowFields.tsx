@@ -7,7 +7,7 @@ import { mistakesIn, ownProblems, Notes, TextField } from "./Field";
 import { useFill } from "./fill";
 import { asStep, marks } from "./flow";
 import { Graph, Marks, type Shown } from "./Graph";
-import { StepForm } from "./StepForm";
+import { canNotReceive, StepForm } from "./StepForm";
 import { addStep, applyChanges, changesFrom, gone, lostSources, removeStep, type EditedStep } from "./steps";
 
 /** The problems of one step, by its name. Names can contain full stops, so the longest that fits is meant. */
@@ -53,14 +53,15 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
     steps.filter(({ id }) => mark(id)).map(({ id }) => [id, { state: "failed", words: mark(id) }]));
 
   const plain = steps.map(asStep);
+  const locked = editing.opened!.locked.steps;
+  const fixed = canNotReceive(steps, editing.opened!.locked);
   const change = (next: EditedStep[]) => editing.set({ steps: changesFrom(base, next) });
   const add = (previous: string | null, how?: "branch") => {
-    const { steps: next, added } = addStep(steps, previous, how);
+    const { steps: next, added } = addStep(steps, { after: previous, branch: how === "branch" }, undefined, fixed);
     change(next);
     setSelected(added);
     setFocus("name");
   };
-  const locked = editing.opened!.locked.steps;
   const notes = String(editing.values.body ?? "").trim();
   return (
     <>
@@ -116,7 +117,7 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
                   grouped={base.some(({ id, when }) => id === step.was && when === "group")}
                   onChange={change} onRenamed={setSelected} onAddAfter={(how) => add(step.id, how)}
                   onDelete={() => {
-                    change(removeStep(steps, step.id));
+                    change(removeStep(steps, step.id, fixed));
                     setSelected((steps[shownIndex - 1] ?? steps[shownIndex + 1])?.id);
                     setFocus("list");
                   }}

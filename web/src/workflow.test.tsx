@@ -102,8 +102,18 @@ test("what comes next can't make a loop", async () => {
   const then = within(screen.getByRole("group", { name: "Then" }));
   expect(then.getAllByRole("checkbox").map((box) => (box as HTMLInputElement).labels![0]!.textContent)).toEqual(["save"]);
   await userEvent.click(then.getByLabelText("save"));
-  await waitFor(() => expect(last(made)).toEqual({ steps: { changed: { cut: { next: [] } } } }));
-  expect((await list()).getByText("Needs a new source")).toBeTruthy();
+  // Nothing leads to it now, so it starts the run
+  await waitFor(() => expect(last(made)).toEqual({ steps: { changed: { cut: { next: [] }, save: { inputs: [RUN] } } } }));
+  await userEvent.click(then.getByLabelText("save"));
+  await waitFor(() => expect(last(made)).toEqual({}));
+});
+
+test("a tick only sets the order if what the step receives can't be changed here", async () => {
+  const two = [step("draft", [], null), step("save", [], null, { inputs: [output("gone")] })];
+  const made = open(withSteps(two, { locked: { "steps.save.inputs": "It uses an anchor." } }));
+  await pick("draft");
+  await userEvent.click(within(screen.getByRole("group", { name: "Then" })).getByLabelText("save"));
+  await waitFor(() => expect(last(made)).toEqual({ steps: { changed: { draft: { next: ["save"] } } } }));
 });
 
 test("adding a step selects it, ready to be named", async () => {
@@ -114,7 +124,7 @@ test("adding a step selects it, ready to be named", async () => {
   type(name, "check");
   await choose("What it does", "checker");
   await waitFor(() => expect(last(made).steps).toEqual({
-    changed: { draft: { next: ["check"] } },
+    changed: { draft: { next: ["check"] }, cut: { inputs: [output("check")] } },
     added: [{
       after: "draft", id: "check", agent: "checker", handler: null, inputs: [output("draft")], repeats: null,
       next: ["cut"], when: "ready", stops_run: true }],
@@ -124,21 +134,35 @@ test("adding a step selects it, ready to be named", async () => {
     ["check", "draft", ["cut", "step-1"]], ["step-1", "check", []]]));
 });
 
-test("deleting a step asks when something uses it, and marks what did", async () => {
+test("deleting a step asks when something uses it, and passes on what it received", async () => {
   const made = open();
   await field("Step name");
   await userEvent.click(button("Delete step"));
   const asked = screen.getByRole("region", { name: "Delete draft" });
-  expect(asked.textContent).toContain("cut uses its output");
+  expect(asked.textContent).toContain("cut uses its output, and will receive the run's message instead.");
   expect(asked.textContent).toContain("may look this step up by name");
   await userEvent.click(within(asked).getByRole("button", { name: "Delete draft" }));
   expect((await field("Step name")).value).toBe("cut");
   expect(document.activeElement?.textContent).toContain("cut");
-  expect(screen.getByText(/This used the output of draft, which isn't in this workflow any more/)).toBeTruthy();
-  await waitFor(() => expect(last(made)).toEqual({ steps: { removed: ["draft"] } }));
+  await waitFor(() => expect(last(made)).toEqual({ steps: { changed: { cut: { inputs: [RUN] } }, removed: ["draft"] } }));
   await pick("save"); // Nothing uses it, so there is nothing to ask
   await userEvent.click(button("Delete step"));
   await waitFor(() => expect(last(made).steps.removed).toEqual(["draft", "save"]));
+});
+
+test("a step that used a named result of a deleted one needs a new source", async () => {
+  const title = { ...output("cut"), value: "cut.artifacts.title", artifact: "title" };
+  const steps = [STEPS[0]!, { ...STEPS[1]!, next: ["save", "keep"] }, step("save", [], null, { inputs: [title] }), step("keep", [], "cut")];
+  open(withSteps(steps));
+  await pick("cut");
+  await userEvent.click(button("Delete step"));
+  const asked = screen.getByRole("region", { name: "Delete cut" });
+  expect(asked.textContent).toContain("keep uses its output, and will receive draft's instead.");
+  expect(asked.textContent).toContain("save uses its output, and will need something else.");
+  await userEvent.click(within(asked).getByRole("button", { name: "Delete cut" }));
+  expect((await list()).getByText("Needs a new source")).toBeTruthy();
+  await pick("save");
+  expect(screen.getByText(/which isn't in this workflow any more/)).toBeTruthy();
 });
 
 test("renaming a step changes what refers to it, but never to a name that can't be used", async () => {

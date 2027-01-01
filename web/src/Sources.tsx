@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Choices, Source } from "./api";
 import { Notes } from "./Field";
 import { Check, Group, problemsWith, type StepProps } from "./StepForm";
+import { isGiven, nameFor } from "./receives";
 import {
   earlier, isFirst, ITEM, lostSources, output, result, RUN, SO_FAR, theRunsMessage, updateStep, type EditedStep,
 } from "./steps";
@@ -21,21 +22,6 @@ function choiceOf({ step, value }: Source): string {
 
 const listIn = (step: string, value: string) =>
   (value.startsWith(`${step}.artifacts.`) ? value.slice(`${step}.artifacts.`.length) : null);
-
-const named = (from: string) => (from === RUN ? "request" : from === ITEM ? "item" : from === SO_FAR ? "so-far" : from);
-
-/** What a part is called until someone gives it a name. */
-function nameFor(source: Source, others: Source[]): string {
-  const name = source.step === null ? "text" : named(source.step);
-  const taken = others.map((other) => other.name);
-  for (let number = 1; ; number++) {
-    const tried = number > 1 ? `${name}-${number}` : name;
-    if (!taken.includes(tried)) return tried;
-  }
-}
-/** Whether someone gave it its name. */
-const isGiven = ({ step, name }: Source) =>
-  ![name, name.replace(/-\d+$/, "")].includes(named(step ?? "text"));
 
 const describe = ({ step, value }: Source) => (
   step === RUN ? "the run's message" : step === ITEM ? "the current item" : step === SO_FAR ? "the results so far"

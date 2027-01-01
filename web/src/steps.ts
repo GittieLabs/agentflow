@@ -1,5 +1,6 @@
 /** Changes to a list of steps. Everything here returns new steps, and leaves those it was given alone. */
 import type { Source, StepChanges, StepValues } from "./api";
+import { receive, stopReceiving, swap } from "./receives";
 
 /** A step with its changes, and the name it has in the file, or null if it's new. */
 export type EditedStep = StepValues & { was: string | null };
@@ -141,36 +142,79 @@ export const updateStep = (steps: EditedStep[], id: string, values: Partial<Step
 
 export const setNext = (steps: EditedStep[], id: string, next: string[]) => settle(updateStep(steps, id, { next }));
 
-/**
- * Add a step after another, or before all of them. It goes between that step and those that
- * follow it, unless it starts a branch.
- */
+/** What a step can be called. */
+export const NAME = /^[\p{L}\p{N}][\p{L}\p{M}\p{N}_-]{0,59}$/u;
+
+const withInputs = (steps: EditedStep[], id: string, change: (inputs: Source[]) => Source[]) =>
+  steps.map((step) => (step.id === id ? { ...step, inputs: change(step.inputs) } : step));
+
+/** Lead from one step to another, and pass its output. Without `passes`, this only sets the order. */
+export function connect(steps: EditedStep[], from: string, to: string, passes = true): EditedStep[] {
+  const [start, end] = [from, to].map((id) => steps.find((step) => step.id === id));
+  if (!start || !end || start.next.includes(to) || !canFollow(steps, from).includes(to)) return steps;
+  const received = passes && end.repeats?.step !== from ? withInputs(steps, to, (inputs) => receive(inputs, from)) : steps;
+  return setNext(received, from, [...start.next, to]);
+}
+
+/** Take a line away, with everything that the second step received from the first. */
+export function disconnect(steps: EditedStep[], from: string, to: string, passes = true): EditedStep[] {
+  const start = steps.find((step) => step.id === from)!;
+  if (!start.next.includes(to)) return steps;
+  const left = passes ? withInputs(steps, to, (inputs) => stopReceiving(inputs, from)) : steps;
+  return setNext(left, from, start.next.filter((id) => id !== to));
+}
+
+/** Where a step goes: after another or at the start, between it and those that follow, or only on the line to one of them. */
+export interface Place {
+  after: string | null;
+  before?: string;
+  branch?: boolean;
+}
+
+export type Does = { agent: string } | { handler: string };
+
+/** Add a step. Those that now follow it receive its output in place of what they had. `kept` can't be changed here. */
 export function addStep(
-  steps: EditedStep[], previous: string | null, how: "between" | "branch" = "between",
+  steps: EditedStep[], { after: previous, before: only, branch }: Place, does?: Does, kept: string[] = [],
 ): { steps: EditedStep[]; added: string } {
-  const taken = new Set(steps.map(({ id }) => id));
-  let number = 1;
-  while (taken.has(`step-${number}`)) number++;
-  const added = `step-${number}`;
+  const added = newName(steps, does);
   const before = steps.find(({ id }) => id === previous);
-  const next = before ? before.next : steps.filter(({ id }) => isFirst(steps, id)).map(({ id }) => id);
-  const step: EditedStep = {
-    ...BLANK, id: added, next: how === "branch" ? [] : next, inputs: [before ? output(before.id) : theRunsMessage],
-  };
-  const connected = before
-    ? updateStep(steps, before.id, { next: how === "branch" ? [...before.next, added] : [added] }) : [...steps];
+  const next = branch ? [] : only !== undefined ? [only]
+    : before ? before.next : steps.filter(({ id }) => isFirst(steps, id)).map(({ id }) => id);
+  const step: EditedStep = { ...BLANK, ...does, id: added, next, inputs: [before ? output(before.id) : theRunsMessage] };
+  const connected = steps.map((each) => {
+    if (each === before) {
+      return { ...each, next: branch ? [...each.next, added] : only !== undefined ? each.next.map((id) => (id === only ? added : id)) : [added] };
+    }
+    return next.includes(each.id) && !kept.includes(each.id) ? { ...each, inputs: swap(each.inputs, previous ?? RUN, [added]) } : each;
+  });
   connected.splice(before ? steps.indexOf(before) + 1 : 0, 0, step);
   return { steps: settle(connected), added };
 }
 
-/** Take a step out, and connect the steps on both sides. What used its output has lost it. */
-export function removeStep(steps: EditedStep[], id: string): EditedStep[] {
+function newName(steps: EditedStep[], does?: Does): string {
+  const wanted = does && ("agent" in does ? does.agent : does.handler);
+  const taken = steps.map(({ id }) => id);
+  if (wanted && NAME.test(wanted)) return taken.includes(wanted) ? freeName(wanted, taken) : wanted;
+  let number = 1;
+  while (taken.includes(`step-${number}`)) number++;
+  return `step-${number}`;
+}
+
+/** Take a step out, and connect the steps on both sides. Its output is replaced by those of the steps before it. */
+export function removeStep(steps: EditedStep[], id: string, kept: string[] = []): EditedStep[] {
   const { next } = steps.find((step) => step.id === id)!;
-  return settle(steps.filter((step) => step.id !== id).map((step) => (
+  const before = steps.filter((step) => step.id !== id && step.next.includes(id)).map((step) => step.id);
+  const left = steps.filter((step) => step.id !== id).map((step) => (
     step.next.includes(id)
       ? { ...step, next: [...new Set(step.next.flatMap((each) => (each === id ? next.filter((n) => n !== id && n !== step.id) : [each])))] }
       : step
-  )));
+  ));
+  return settle(left.map((step) => {
+    if (!next.includes(step.id) || kept.includes(step.id)) return step;
+    const from = before.filter((each) => each !== step.id);
+    return { ...step, inputs: swap(step.inputs, id, from.length ? from : isFirst(left, step.id) ? [RUN] : []) };
+  }));
 }
 
 /** Rename a step everywhere in the workflow. The name must not be another step's. */
