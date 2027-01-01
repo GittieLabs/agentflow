@@ -2,6 +2,35 @@
 
 All notable changes to AgentFlow are documented here.
 
+## 0.19.0
+
+See [Reading a workflow](guides/browser.md#reading-a-workflow).
+
+### Added
+
+- **The diagram shows what really happens.** Lines say whether they pass an output, a named result or only set the
+  order. Steps say what they are, how many steps they wait for, and what they repeat for.
+- **When each step ran** shows a run's steps as bars, including the time spent waiting for approval. This also works for
+  runs from earlier versions.
+- **See what was passed between steps.** Press a line in a run, or choose a source under **Received** in a step.
+- **Choose when a step runs**: as soon as it's ready, or in turn. Before, `mode: async` could only be set by hand.
+  The page says which steps could hold up another.
+- Zoom, show all of a diagram, move it with the arrow keys, or let it fill the window. A small map shows where you
+  are in a large one.
+- Runs record where each step's inputs come from, as `inputs`, `when` and `repeats_for` in the `graph` of `run.json`.
+  The `tool_approval` event has `waited`, in seconds.
+
+### Changed
+
+- New steps added in the browser run as soon as they're ready. Steps that you already have don't change.
+- When steps run together and one fails, its `error` event is now sent at once, not after the others have finished.
+- The hints beside tick boxes and choices are read out by screen readers.
+
+### Fixed
+
+- Diagrams no longer jump into place as they appear.
+- Lines no longer disappear for a moment each time a run is updated.
+
 ## 0.18.0
 
 See [Editing workflows](guides/browser.md#editing-workflows).

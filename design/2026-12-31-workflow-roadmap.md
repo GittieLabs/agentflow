@@ -11,10 +11,10 @@ supports. The page gains features in an order where each release is useful alone
 | Ability | Engine | See it | Edit it |
 |---|---|---|---|
 | Steps, branches, joins | Yes. A join waits for every step before it | Yes | 0.18.0, in forms |
-| Inputs: outputs, named results, fixed text | Yes | In the step's details, not the diagram | 0.18.0 |
-| Repeat for each item | Yes, one item at a time | "Repeats" | 0.18.0 |
-| Run steps in turn, or `parallel` | Yes | No | 0.18.0 |
-| `async` steps | Yes | No | By hand |
+| Inputs: outputs, named results, fixed text | Yes | 0.19.0, in the diagram | 0.18.0 |
+| Repeat for each item | Yes, one item at a time | 0.19.0, with the list's name | 0.18.0 |
+| Run steps in turn, or `parallel` | Yes | 0.19.0 | 0.18.0 |
+| `async` steps | Yes | 0.19.0 | 0.19.0 |
 | Stop or carry on after a failure | Yes | No | 0.18.0 |
 | Approve a tool | Yes | Yes | 0.17.0, on the agent |
 | Draw steps and connections | Not needed | | No |

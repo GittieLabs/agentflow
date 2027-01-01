@@ -249,3 +249,53 @@ for (const width of [1280, 390]) {
     await expect.poll(async () => (await graph.boundingBox())!.height).toBe(size!.height);
   });
 }
+
+test("with only the keyboard: change when a step runs, run it, and see what held up the join", async ({ page }) => {
+  writeFileSync(fileOf("journey"), `---
+name: Journey
+nodes:
+  - {id: plan, agent: writer, next: [quick, send]}
+  - {id: quick, agent: writer, mode: async, inputs: {message: plan.text}, next: join}
+  - {id: send, agent: sender, mode: async, inputs: {message: plan.text}, next: join}
+  - {id: join, agent: writer, inputs: {first: quick.text, second: send.text}}
+---
+`);
+  await page.goto("/#/edit/workflow/Journey");
+  const press = async (target: Locator, key = "Enter") => {
+    await tabTo(page, target);
+    await page.keyboard.press(key);
+  };
+  await press(steps(page).getByRole("button", { name: /^quick / }));
+  await tabTo(page, page.getByRole("radio", { name: "As soon as it's ready" }));
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("radio", { name: "In turn" })).toBeChecked();
+  await expect(steps(page).getByRole("button", { name: /^quick / })).toContainText("In turn");
+  await press(button(page, "Review and save"));
+  await expect(review(page)).toBeVisible();
+  await press(button(page, "Save"));
+  await expect.poll(() => readFileSync(fileOf("journey"), "utf8")).toContain(
+    "{id: quick, agent: writer, inputs: {message: plan.text}, next: join}");
+
+  await page.goto("/#/workflow/Journey");
+  await tabTo(page, page.getByLabel("Message"));
+  await page.keyboard.type("go");
+  await press(button(page, "Run"));
+  await expect(steps(page).getByRole("button", { name: /^quick / })).toContainText("Done");
+  await expect(steps(page).getByRole("button", { name: /^join / })).toContainText("Waiting");
+  await press(button(page, "Allow"));
+  await expect(page.locator(".run > header")).toContainText("Completed");
+
+  const times = page.getByRole("list", { name: "When each step ran" });
+  const ended = async (name: string) => {
+    const [, start, took] = (await times.getByRole("button", { name: new RegExp(`^${name},`) }).getAttribute("aria-label"))!
+      .match(/started after ([\d.]+)s, took ([\d.]+)s/)!;
+    return Number(start) + Number(took);
+  };
+  expect(await ended("send")).toBeGreaterThan(await ended("quick")); // The join waited for this one
+  await press(times.getByRole("button", { name: /^join,/ }));
+  await press(button(page, "send: its output"));
+  const panel = page.getByRole("region", { name: "From send to join" });
+  await expect(panel).toContainText("send passed its output to join.");
+  await press(panel.getByRole("button", { name: "Close" }));
+  await expect(button(page, "send: its output")).toBeFocused();
+});

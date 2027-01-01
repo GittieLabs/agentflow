@@ -153,7 +153,7 @@ async def test_changing_a_workflow(make, tmp_path):
         found = await opened(page, "workflow", source="file", name="report")
         assert [step["id"] for step in found["values"]["steps"]] == ["draft", "check"]
         change = {"kind": "workflow", "start": {"source": "file", "name": "report"},
-                  "hash": found["hash"], "changes": {"steps": {"changed": {"check": {"parallel": True}}}}}
+                  "hash": found["hash"], "changes": {"steps": {"changed": {"check": {"when": "group"}}}}}
         preview = (await page.post("/api/edit/preview", **change)).json()
         assert not preview["blocked"] and preview["tries"][0]["name"] == "report"
         assert (await page.post("/api/edit/save", **change)).json() == {"name": "report"}
@@ -162,7 +162,7 @@ async def test_changing_a_workflow(make, tmp_path):
         gone = await page.post("/api/edit/delete", kind="workflow", name="report", hash=now["hash"])
         assert gone.status_code == 204
         old = await opened(page, "workflow", source="version", version=version["id"])
-        assert old["values"]["steps"][1]["parallel"] is False
+        assert old["values"]["steps"][1]["when"] == "turn"
 
 
 @pytest.mark.parametrize("value", [None, 5, "x", [], [[1]], {"a": 1}, {"added": [{"id": {}}]},
