@@ -126,6 +126,11 @@ class OpenAICompatProvider:
                 if not form:
                     raise
                 form, form_refused = {}, True
+            except Exception as exc:
+                # Servers that only copy OpenAI's interface can say 422 instead
+                if not form or getattr(exc, "status_code", None) != 422:
+                    raise
+                form, form_refused = {}, True
         if form_refused and answer_form:
             self._refused_forms.add(answer_form, tools)
         return self._from_api_response(response)

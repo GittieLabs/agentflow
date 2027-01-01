@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -122,6 +123,25 @@ async def test_going_on_when_the_form_is_refused(name, client):
         assert has_form(name, sent[0]) or "name" in json.dumps(sent[0])
 
 
+@pytest.mark.parametrize("name", ["openai_compat", "openai_responses"])
+async def test_going_on_when_a_compatible_server_says_422(name, client):
+    """Many local servers answer 422 to a setting that they can't take."""
+    def reply(request):
+        if has_form(name, request):
+            raise error(name, "response_format: extra fields not permitted", 422)
+
+    provider, sent = client(name, reply)
+    for expected in (2, 1):  # Then it is remembered
+        sent.clear()
+        response = await provider.chat(ASKED, answer_form=FORM)
+        assert response.text == "Hello" and len(sent) == expected
+
+    provider, sent = client(name, lambda request: (_ for _ in ()).throw(error(name, "No.", 422)))
+    with pytest.raises(Refused):
+        await provider.chat(ASKED)
+    assert len(sent) == 1
+
+
 @everyone
 async def test_another_mistake_in_the_request_is_reported(name, client):
     def reply(request):
@@ -222,3 +242,12 @@ async def test_which_providers_accept_a_form(client):
     llm = MockLLMProvider([AgentResponse(text="")])
     await llm.chat(ASKED, answer_form=FORM)
     assert llm.calls[0]["answer_form"] == FORM
+
+
+def test_the_guide_takes_everything_that_an_agent_passes():
+    guide = Path(__file__).parent.parent / "docs" / "guides" / "custom-provider.md"
+    signatures = re.findall(r"async def chat\((.*?)\) ->", guide.read_text(), re.S)
+    passed = ("messages", "system", "tools", "max_tokens", "temperature", "params")
+    assert len(signatures) == 4
+    for signature in signatures:
+        assert [name for name in passed if name not in signature] == []
