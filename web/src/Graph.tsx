@@ -3,7 +3,7 @@ import {
   type Edge, type EdgeProps, type Node, type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/base.css";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { Approval, Run, Step } from "./api";
 import { fartherBack, marks } from "./flow";
 import type { Fill } from "./fill";
@@ -112,11 +112,13 @@ interface Props {
   fill?: Fill;
   /** The step that a person chose, which is brought into view. */
   chosenStep?: string;
+  /** More buttons, beside those for looking around. */
+  buttons?: ReactNode;
 }
 
 export const Graph = (props: Props) => <ReactFlowProvider><Diagram {...props} /></ReactFlowProvider>;
 
-function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine, fill, chosenStep }: Props) {
+function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine, fill, chosenStep, buttons }: Props) {
   const frame = useRef<HTMLDivElement>(null);
   // Polling brings an equal graph each time, and arranging it is the slow part
   const shape = JSON.stringify(steps);
@@ -164,6 +166,7 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
         <button type="button" onClick={() => look.zoom(0.8)}>Zoom out</button>
         <button type="button" onClick={look.showAll}>Show all</button>
         {fill && <button type="button" onClick={fill.toggle}>{fill.filled ? "Leave the full window" : "Fill the window"}</button>}
+        {buttons}
       </div>
       <div
         className="graph" ref={frame} role="group" aria-label="Diagram. The arrow keys move it." tabIndex={0}

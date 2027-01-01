@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Choices, Problem, StepChanges, StepValues } from "./api";
 import { OtherSettings } from "./AgentFields";
-import type { Editing } from "./edit";
+import type { Editing, Turn } from "./edit";
 import { mistakesIn, ownProblems, Notes, TextField } from "./Field";
 import { useFill } from "./fill";
 import { asStep, marks } from "./flow";
@@ -41,6 +41,23 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
     setFocus(null);
   }, [focus]);
 
+  const turn = (to: Turn | null) => {
+    if (!to) return;
+    to.run();
+    if (to.step !== null) setSelected(to.step);
+  };
+  useUndoKeys(() => turn(editing.undo), () => turn(editing.redo));
+  const undoing = (["undo", "redo"] as const).map((which) => {
+    const [to, word] = [editing[which], which === "undo" ? "Undo" : "Redo"];
+    const does = to ? `${word}: ${to.did}` : `Nothing to ${which}`;
+    // Not disabled, as the last press would take the keyboard focus away
+    return (
+      <button key={which} type="button" aria-disabled={!to} aria-label={to ? does : word} title={does} onClick={() => turn(to)}>
+        {word}
+      </button>
+    );
+  });
+
   const problems = byStep(mistakesIn(editing, "nodes"), steps);
   const inSteps = new Set([...problems.values()].flat());
   const overall = ownProblems(editing).filter(({ setting }) => setting === "steps" || setting?.startsWith("nodes"))
@@ -75,13 +92,14 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
             <button type="button" onClick={() => change(steps)}>Continue without them</button>
           </div>
         )}
+        {(locked || !steps.length) && <div className="buttons small">{undoing}</div>}
         <Notes id="notes-steps" locked={locked} problems={missing.length || locked ? [] : overall} />
         {!locked && (
           <div ref={look} className="look">
             {steps.length > 0 && (
               <Graph
                 steps={plain}
-                shown={shown} selected={step?.id} chosenStep={step?.id} fill={fill}
+                shown={shown} selected={step?.id} chosenStep={step?.id} fill={fill} buttons={undoing}
                 onSelect={(id) => { setSelected(id); fill.bring(); }}
               />
             )}
@@ -137,4 +155,22 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
       )}
     </>
   );
+}
+
+const TYPED = "textarea, select, input:not([type=checkbox], [type=radio], [type=button])";
+
+/** Ctrl or Cmd with Z, unless the browser has text of its own to undo. */
+function useUndoKeys(undo: () => void, redo: () => void) {
+  const latest = useRef({ undo, redo });
+  latest.current = { undo, redo };
+  useEffect(() => {
+    const press = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "z" || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+      if (event.target instanceof Element && event.target.matches(TYPED)) return;
+      event.preventDefault();
+      latest.current[event.shiftKey ? "redo" : "undo"]();
+    };
+    addEventListener("keydown", press);
+    return () => removeEventListener("keydown", press);
+  }, []);
 }

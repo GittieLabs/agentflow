@@ -55,7 +55,7 @@ button {
 }
 button.primary { color: var(--on-strong); background: var(--run); border-color: var(--run); }
 button.plain { background: none; border-color: transparent; padding-inline: 0.25rem; text-decoration: underline; }
-button:disabled { opacity: 0.55; cursor: default; }
+button:disabled, button[aria-disabled=true] { opacity: 0.55; cursor: default; }
 label { display: block; font-weight: 650; margin-bottom: 0.25rem; }
 input, textarea, select {
   font: inherit; color: inherit; width: 100%; padding: 0.55rem 0.7rem;

@@ -341,3 +341,78 @@ test.each([[true, "group"], [false, "turn"]])("changes that 0.18.0 kept in the t
   const made = open(withSteps(STEPS.map((each) => ({ ...each, when: parallel ? "turn" : "group" }))));
   await waitFor(() => expect(last(made)).toEqual({ steps: { changed: { draft: { when } } } }));
 });
+
+test("every change can be undone, and done again", async () => {
+  const made = open();
+  const name = await field("Step name");
+  expect(button("Undo").getAttribute("aria-disabled")).toBe("true");
+  for (const typed of ["d", "dr", "outline"]) type(name, typed);
+  await userEvent.click((await list()).getByRole("button", { name: "Add a step after cut" }));
+  await userEvent.click(button("Delete step"));
+  await userEvent.click(button("Delete step-1"));
+  type(await field("Description"), "New");
+  const sent = { description: "New", steps: { changed: { draft: { id: "outline" }, cut: { inputs: [output("outline")] } } } };
+  await waitFor(() => expect(last(made)).toEqual(sent));
+  for (const did of ["change the description", "delete step-1", "add step-1", "rename draft to outline"]) await userEvent.click(button(`Undo: ${did}`));
+  await waitFor(() => expect(last(made)).toEqual({}));
+  expect(document.activeElement).toBe(button("Undo"));
+  await pick("draft");
+  expect(screen.getByText("No changes yet.")).toBeTruthy();
+  for (const did of ["rename draft to outline", "add step-1", "delete step-1", "change the description"]) await userEvent.click(button(`Redo: ${did}`));
+  await waitFor(() => expect(last(made)).toEqual(sent));
+});
+
+test("undo shows the step that it changed", async () => {
+  open();
+  await pick("save");
+  await userEvent.click(button("Delete step"));
+  await pick("draft");
+  await userEvent.click(button("Undo: delete save"));
+  expect((await field("Step name")).value).toBe("save");
+  await userEvent.click(button("Redo: delete save"));
+  expect((await field("Step name")).value).toBe("cut");
+});
+
+test("the keys for undo leave text boxes to the browser", async () => {
+  const made = open();
+  const name = await field("Step name");
+  type(name, "outline");
+  await userEvent.keyboard("{Control>}z{/Control}");
+  expect(name.value).toBe("outline");
+  (await field("In turn")).focus();
+  await userEvent.keyboard("{Meta>}z{/Meta}");
+  expect(name.value).toBe("draft");
+  await userEvent.keyboard("{Control>}{Shift>}Z{/Shift}{/Control}");
+  expect(name.value).toBe("outline");
+  await waitFor(() => expect(last(made).steps.changed.draft).toEqual({ id: "outline" }));
+});
+
+test("a deleted last step can still be brought back", async () => {
+  open(withSteps([STEPS[0]!]));
+  await field("Step name");
+  await userEvent.click(button("Delete step"));
+  await userEvent.click(button("Undo: delete draft"));
+  expect((await field("Step name")).value).toBe("draft");
+});
+
+test("nothing can be undone into another version of the file", async () => {
+  let opened: object = OPENED;
+  let status = 200;
+  open({
+    "POST /api/edit/open": () => ({ body: opened }),
+    "POST /api/edit/preview": () => (status === 409 ? { status, body: { code: "changed", message: "It changed." } } : { body: PREVIEW }),
+  });
+  type(await field("Step name"), "outline");
+  opened = { ...OPENED, hash: "h2" };
+  status = 409;
+  type(await field("Description"), "New");
+  const apply = await screen.findByRole("button", { name: "Apply my changes to the new version" });
+  expect(button("Undo").getAttribute("aria-disabled")).toBe("true");
+  status = 200;
+  await userEvent.click(apply);
+  await waitFor(() => expect(screen.queryByText("Apply my changes to the new version")).toBeNull());
+  expect(button("Undo").getAttribute("aria-disabled")).toBe("true");
+  type(await field("Description"), "Newer");
+  await userEvent.click(button("Undo: change the description"));
+  expect((await field("Description")).value).toBe("New");
+});
