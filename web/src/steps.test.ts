@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Source, StepValues } from "./api";
 import {
   addStep, allReady, applyChanges, connect, converted, disconnect, canFollow, changesFrom, earlier, FIRST_STEP, gone, handlersAfter, isFirst, lostSources,
-  output, pass, rebase, result, removeStep, renameStep, setNext, updateStep, type EditedStep, whyNot,
+  ITEM, output, pass, rebase, result, removeStep, renameStep, setNext, updateStep, type EditedStep, whyNot,
 } from "./steps";
 
 const RUN = { name: "message", value: "", step: "__initial__", artifact: null };
@@ -263,6 +263,13 @@ describe("connecting", () => {
     expect(whyNot(steps, "join", "draft")).toBe("draft already leads to join, so join can't lead back to draft.");
     expect(whyNot(steps, "facts", "facts")).toBe("A step can't lead to itself.");
     expect(whyNot(steps, "draft", "join")).toBe("");
+  });
+
+  it("gives a step that repeats for each item what it had before its line was taken away", () => {
+    for (const inputs of [[], [output(ITEM)]]) {
+      const steps = open([step("a", ["b"]), step("b", [], null, { inputs, repeats: { ...result("a", "items"), name: "" } })]);
+      expect(connect(disconnect(steps, "a", "b"), "a", "b")).toEqual(steps);
+    }
   });
 
   it("passes its output, a named result or nothing, in the same place and with the same name", () => {

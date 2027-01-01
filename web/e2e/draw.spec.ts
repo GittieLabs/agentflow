@@ -1,5 +1,5 @@
 import { expect, test, type CDPSession, type Page } from "@playwright/test";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const fileOf = (name: string) => join(process.env.E2E_FOLDER!, "context/workflows", `${name}.workflow.md`);
@@ -249,4 +249,160 @@ test("the Delete key removes what is chosen, and asks if something uses it", asy
   await expect(graph(page).getByRole("button")).toHaveCount(1);
   await button(page, "Undo: delete draft").click();
   await expect(graph(page).getByRole("button")).toHaveCount(2);
+});
+
+/** Tab until something has the focus, as someone without a mouse would. */
+async function tabTo(page: Page, target: ReturnType<typeof button>) {
+  await expect(target).toBeVisible();
+  for (let press = 0; press < 150; press++) {
+    if (await target.evaluate((element) => element === document.activeElement)) return;
+    await page.keyboard.press("Tab");
+  }
+  throw new Error(`The keyboard can't reach ${target}`);
+}
+
+/** draft, then facts and style at the same time, then join. */
+const built = new Map<string, string>();
+test.describe.serial("the same workflow, built three ways", () => {
+  for (const way of ["mouse", "touch", "keyboard"] as const) {
+    test.describe(way, () => {
+      test.use({ hasTouch: way === "touch" });
+      test(`with ${way}`, async ({ page }) => {
+        test.setTimeout(60_000);
+        await page.goto("/#token=browser-test-token");
+        await expect(page.getByRole("heading", { name: "Choose what to run" })).toBeVisible();
+        await page.goto("/#/new/workflow");
+        const keys = way === "keyboard";
+        const at = async (target: ReturnType<typeof box>) => {
+          await target.evaluate((element) => element.scrollIntoView({ block: "center" }));
+          return middle(target);
+        };
+        const press = async (target: ReturnType<typeof box>) => {
+          await expect(target).toBeEnabled();
+          if (keys) {
+            await tabTo(page, target);
+            await page.keyboard.press("Enter");
+            return;
+          }
+          const { x, y } = await at(target);
+          await (way === "mouse" ? page.mouse.click(x, y) : page.touchscreen.tap(x, y));
+        };
+        const write = async (label: string, text: string) => {
+          const into = page.getByLabel(label, { exact: true });
+          await (keys ? tabTo(page, into) : into.focus());
+          await page.keyboard.press("ControlOrMeta+a");
+          await page.keyboard.type(text);
+        };
+        /** From the list that is open now. */
+        const choose = async (agent: string, name: string) => {
+          await expect(page.getByRole("searchbox")).toBeFocused();
+          await page.keyboard.type(agent);
+          await press(page.getByRole("list", { name: "What it can do" }).getByRole("button").first());
+          await expect(page.getByLabel("Step name")).toBeFocused();
+          await write("Step name", name);
+        };
+        const listed = (name: string) => page.getByRole("list", { name: "Steps" }).getByRole("button", { name: new RegExp(`^${name} `) });
+        const plus = (name: string) => graph(page).getByTitle(`Add a step after ${name}`, { exact: true });
+
+        await write("Name", `Built by ${way}`);
+        await write("Step name", "draft");
+        if (keys) {
+          await tabTo(page, page.getByLabel("What it does"));
+          await page.keyboard.type("writer");
+        } else await page.getByLabel("What it does").selectOption({ label: "writer" });
+
+        await press(keys ? button(page, "Add a step to follow this") : plus("draft"));
+        await choose("spare", "facts");
+        if (keys) {
+          await press(listed("draft"));
+          await press(button(page, "Add another step to follow this"));
+        } else if (way === "mouse") {
+          const from = await at(dot(page, "draft"));
+          await page.mouse.move(from.x, from.y);
+          await page.mouse.down();
+          const to = await empty(page);
+          await page.mouse.move(to.x, to.y, { steps: 6 });
+          await page.mouse.up();
+        } else await press(plus("draft"));
+        await choose("spare", "style");
+        if (keys) {
+          await press(listed("facts"));
+          await press(button(page, "Add a step to follow this"));
+        } else await press(plus("facts"));
+        await choose("editor", "join");
+        if (keys) {
+          await press(listed("style"));
+          await tabTo(page, page.getByLabel("join", { exact: true }));
+          await page.keyboard.press("Space");
+        } else if (way === "mouse") {
+          const from = await at(dot(page, "style"));
+          const to = await middle(box(page, "join"));
+          await page.mouse.move(from.x, from.y);
+          await page.mouse.down();
+          await page.mouse.move(to.x, to.y, { steps: 6 });
+          await page.mouse.up();
+        } else {
+          await press(dot(page, "style"));
+          await press(box(page, "join"));
+        }
+        await expect(said(page)).toHaveText("join now receives the output of facts and style.");
+
+        await press(button(page, "Review and save"));
+        await press(page.getByRole("region", { name: "What will change" }).getByRole("button", { name: "Save" }));
+        await expect(page).toHaveURL(new RegExp(`#/workflow/Built%20by%20${way}$`));
+        const text = readFileSync(fileOf(`built-by-${way}`), "utf8").replace(`Built by ${way}`, "Built");
+        for (const part of ["facts: facts.text", "style: style.text", "message: draft.text"]) expect(text).toContain(part);
+        built.set(way, text);
+        expect(text).toBe(built.get("mouse"));
+
+        if (way !== "mouse") return;
+        await page.getByLabel("Message").fill("tea");
+        const topic = page.getByLabel("topic");
+        if (await topic.count()) await topic.fill("tea");
+        await button(page, "Run").click();
+        await expect(page.getByRole("region", { name: "Answer" })).toContainText("Finished", { timeout: 15_000 });
+        const id = page.url().split("/").at(-1)!;
+        const { steps } = JSON.parse(readFileSync(join(process.env.E2E_FOLDER!, ".agentflow/runs", id, "run.json"), "utf8"));
+        expect(steps.draft.input).toContain("tea");
+        for (const [step, from] of [["facts", "draft"], ["style", "draft"], ["join", "facts"], ["join", "style"]] as const) {
+          expect(steps[step].input, `${step} receives ${from}`).toContain(steps[from].output);
+        }
+      });
+    });
+  }
+});
+
+test("undoing every kind of change leaves the file as it was", async ({ page }) => {
+  const lines = [
+    "{id: draft, agent: writer, next: [facts, style]}  # The start", "{id: facts, agent: writer, inputs: {message: draft.text}, next: join}",
+    "{id: style, agent: writer, inputs: {message: draft.text}, next: join}", '{id: join, agent: writer, inputs: {a: facts.text, b: "Be kind"}}',
+  ];
+  await open(page, "undone", lines);
+  const before = readFileSync(fileOf("undone"), "utf8");
+  const choose = (name: string) => page.getByRole("list", { name: "Steps" }).getByRole("button", { name: new RegExp(`^${name} `) }).click();
+  await choose("join");
+  await button(page, "From style: only sets the order").click();
+  await page.getByLabel("Its output").check();
+  await page.getByLabel("A named result").check();
+  await page.getByLabel("Name of the result").pressSequentially("title");
+  await button(page, "Remove this connection").click();
+  await page.getByRole("textbox", { name: "Text" }).fill("Be brief");
+  await choose("facts");
+  await page.getByLabel("Step name").fill("checks");
+  await page.getByLabel("As soon as it's ready").check();
+  await page.getByLabel("Stop the run").check();
+  await button(page, "Delete step").click();
+  await button(page, "Delete checks").click();
+  await button(page, "Add a step after draft").click();
+  await page.getByRole("list", { name: "What it can do" }).getByRole("button", { name: /^poet/ }).click();
+  await page.getByLabel("Description").fill("New");
+  await expect(button(page, "Review and save")).toBeEnabled();
+  let undone = 0;
+  for (; await undo(page).getAttribute("aria-disabled") !== "true"; undone++) await undo(page).click();
+  expect(undone).toBe(11);
+  await expect(page.getByText("No changes yet.")).toBeVisible();
+  await expect(button(page, "Review and save")).toBeDisabled();
+  expect(readFileSync(fileOf("undone"), "utf8")).toBe(before);
+  await page.reload();
+  await expect(page.getByText("No changes yet.")).toBeVisible(); // Nothing was kept in the tab either
 });

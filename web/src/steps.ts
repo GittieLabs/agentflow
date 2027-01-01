@@ -161,7 +161,9 @@ export function whyNot(steps: EditedStep[], from: string, to: string): string {
 export function connect(steps: EditedStep[], from: string, to: string, passes = true): EditedStep[] {
   const [start, end] = [from, to].map((id) => steps.find((step) => step.id === id));
   if (!start || !end || start.next.includes(to) || !canFollow(steps, from).includes(to)) return steps;
-  const received = passes && end.repeats?.step !== from ? withInputs(steps, to, (inputs) => receive(inputs, from)) : steps;
+  // A step that repeats for each item in its list has it already, but can't have the run's message any more
+  const received = passes ? withInputs(steps, to, (inputs) => (
+    end.repeats?.step === from ? stopReceiving(inputs, RUN) : receive(inputs, from))) : steps;
   return setNext(received, from, [...start.next, to]);
 }
 

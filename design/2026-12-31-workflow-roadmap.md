@@ -18,7 +18,7 @@ supports. The page gains features in an order where each release is useful alone
 | `async` steps | Yes | 0.19.0 | 0.19.0 |
 | Stop or carry on after a failure | Yes | No | 0.18.0 |
 | Approve a tool | Yes | Yes | 0.17.0, on the agent |
-| Draw steps and connections | Not needed | | No |
+| Draw steps and connections | Not needed | | 0.20.0 |
 | Agents that return lists or named values | No. Only Python functions can | | |
 | Choose a path (routing) | **Not inside a workflow.** Rules and a model can choose an agent for a message, but only from Python | | |
 | Pause for a person | Only to approve a tool | | |
@@ -106,8 +106,8 @@ Canvas controls: zoom, show all, fill the window, and an overview map for large 
 **Why first:** no engine changes, completes today's engine, and settles how things look before they can be drawn.
 
 ### 0.20.0: Draw it
-Drag from one step to another to connect them, drop a line to remove it, add a step from a palette or from **+** on a
-line, and undo. Connecting also passes the output, and the line's form says what is passed. The layout stays automatic,
+Drag from one step to another to connect them, press a line to change or remove it, add a step from **+** on a line or
+beside a step, and undo. Connecting also passes the output, and the line's form says what is passed. The layout stays automatic,
 so files need no positions. Everything still works from the keyboard and the forms.
 **Why second:** it edits the same changes that 0.18.0 already sends, so the risk is only in the page.
 
