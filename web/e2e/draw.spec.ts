@@ -78,7 +78,7 @@ for (const kind of ["mouse", "touch"] as const) {
     };
     const up = async (page: Page) => {
       if (kind === "mouse") return page.mouse.up();
-      await page.waitForTimeout(100); // Resting on the step, not swiping past it
+      await page.waitForTimeout(100); // Resting on the step. After a swipe, Chromium on Linux ignores the next tap, on any page
       await touch("touchEnd");
     };
     const drag = async (page: Page, from: Point, to: Point) => {
