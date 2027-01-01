@@ -8,6 +8,7 @@ import { usePolling } from "./live";
 import { Actions, addressOf, SameName, UsedBy } from "./Manage";
 import { inShort } from "./Returns";
 import { inWords } from "./steps";
+import { TryTool } from "./TryTool";
 
 const KIND = { web: "Web service", python: "Python function", project: "Added by project.py" };
 const PLACE = { query: "After the ?", header: "As a header", body: "In the message sent" };
@@ -58,6 +59,12 @@ export function ToolView({ project, name, onDeleted }: Props) {
       )}
       {target.kind === "web" && (
         <Actions project={project} kind="tool" name={target.address} label={target.label} onDeleted={() => onDeleted()} />
+      )}
+      {page && !broken && (target.kind !== "web" || page.calls) && (
+        <TryTool
+          inputs={page.inputs ?? []} service={page.service} what={{ name: target.address }}
+          changes={page.calls !== null && !page.calls.startsWith("GET ")}
+        />
       )}
       <section className="used-by">
         <h3>Used by</h3>

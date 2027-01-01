@@ -394,6 +394,16 @@ button.step { pointer-events: all; } /* React Flow turns this off for steps that
 .results .markdown ol > li { display: list-item; padding: 0; background: none; }
 .results .markdown ol > li::before { content: none; }
 
+/* Trying a tool */
+.try-tool { display: grid; gap: 1rem; max-width: 52rem; grid-template-columns: minmax(0, 1fr); padding-top: 1.25rem; border-top: 1px solid var(--edge); }
+.try-tool > p:empty, .answered .said:empty { min-height: 0; margin-top: -1rem; }
+.answered { display: grid; gap: 0.5rem; grid-template-columns: minmax(0, 1fr); }
+.answered pre { padding: 0.75rem 1rem; max-height: 24rem; overflow-y: auto; background: var(--plate); border-radius: 4px; }
+.parts-found { background: var(--plate); border-radius: 4px; padding: 0.4rem 1rem; }
+.parts-found li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1rem; padding-block: 0.3rem; min-height: 2.6rem; overflow-wrap: anywhere; }
+.parts-found .found { flex: 1 1 12rem; }
+.parts-found button { min-height: 2rem; padding: 0.1rem 0.8rem; font-size: 0.875rem; max-width: 100%; }
+.parts-found .chosen { color: var(--on-strong); background: var(--done); border-color: var(--done); }
 .tool-title { display: grid; gap: 0.35rem; }
 .tool-title p { display: flex; flex-wrap: wrap; gap: 0 1rem; overflow-wrap: anywhere; }
 .tool-title h2 { overflow-wrap: anywhere; }

@@ -8,6 +8,7 @@ import { allOf, findAt } from "./find";
 import { Versions } from "./Manage";
 import { Review } from "./Review";
 import { ToolFields } from "./ToolFields";
+import { TryEdit } from "./TryTool";
 import { WorkflowFields } from "./WorkflowFields";
 
 interface Props {
@@ -116,6 +117,7 @@ export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
       </form>
       {problem && <div className="notice bad" role="alert"><p>{problem.message}</p><ProblemList problems={problem.problems} /></div>}
       <ProblemList problems={elsewhere(editing)} />
+      {kind === "tool" && start.source !== "version" && <TryEdit editing={editing} />}
       {review}
     </section>
   );

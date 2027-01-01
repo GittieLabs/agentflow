@@ -64,7 +64,7 @@ test("the fields, in order", async () => {
   expect(names).toEqual([
     "What it's called", "Agents know it as", "What it does", "Address", "What it needs", "Always send", "Key", "Gives back", "Ask before each use", "More",
   ]);
-  expect(screen.queryByRole("button", { name: "Try it" })).toBeNull(); // Runs are for agents and workflows
+  expect(screen.getAllByRole("button", { name: "Try it" })).toHaveLength(1); // Only the one that calls the service. Runs are for agents and workflows
 });
 
 test("what agents know it as follows its label until someone changes it", async () => {
