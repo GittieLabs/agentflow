@@ -234,6 +234,15 @@ figcaption { margin-bottom: 0.4rem; overflow-wrap: anywhere; }
 .returns label:not(.tick) { display: block; margin-bottom: 0.25rem; font-weight: 650; cursor: default; }
 .returns .parts { display: grid; gap: 1.25rem; padding-left: 1rem; border-left: 4px solid var(--edge); }
 .returns .parts li { padding: 0; }
+.address { display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: 0 0.75rem; }
+.editor .field > .address + button { margin: 0.75rem 0.75rem 0 0; }
+.editor .field > button + button { margin-right: 0.75rem; }
+.returns > p:empty { display: none; }
+.returns .each { flex: 1 1 100%; display: grid; gap: 0.75rem; }
+.editor details summary { cursor: pointer; font-weight: 650; min-height: 1.5rem; }
+.editor > form > details > summary { font-size: 1.125rem; font-weight: 700; }
+.more { display: grid; gap: 1rem; margin-top: 0.75rem; max-width: 24rem; }
+.says { display: grid; gap: 0.35rem; font-weight: 650; }
 .step-form .above > div { flex: 1; }
 .tick { display: flex; gap: 0.7rem; align-items: start; margin: 0; font-weight: 400; cursor: pointer; overflow-wrap: anywhere; }
 .choices { display: grid; gap: 0.6rem; }
@@ -444,6 +453,7 @@ button.step { pointer-events: all; } /* React Flow turns this off for steps that
   .page > main { padding: 1rem 1rem 3rem; min-height: 100vh; } /* Room to scroll to it while it loads */
   .steps { grid-template-columns: minmax(0, 1fr); }
   .returns .above > .move { margin-top: 0; }
+  .address { grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
   .editor dl > div { grid-template-columns: minmax(0, 1fr); }
   h2 { font-size: 1.4rem; }
 }

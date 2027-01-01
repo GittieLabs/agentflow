@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { asApiError, call, type Choices, type EditKind, type EditStart, type Problem, type Project } from "./api";
-import { AgentFields, Body } from "./AgentFields";
+import { AgentFields, Body, OtherSettings } from "./AgentFields";
 import { ProblemList } from "./App";
 import { keptAt, useEdit, type Editing } from "./edit";
 import { fieldId, mistakesIn, TextField } from "./Field";
 import { allOf, findAt } from "./find";
 import { Versions } from "./Manage";
 import { Review } from "./Review";
+import { ToolFields } from "./ToolFields";
 import { WorkflowFields } from "./WorkflowFields";
 
 interface Props {
@@ -26,7 +27,7 @@ const FIELDS = {
   tool: ["label", "name", "body", "method", "address", "inputs", "always", "keys", "take", "approval", "seconds", "send"],
 };
 
-/** A form for an agent, shared text or a workflow. */
+/** A form for an agent, shared text, a workflow or a tool. */
 export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
   const [at] = useState(() => (start.source === "file" ? keptAt(project, kind, start.name) : location.hash));
   const editing = useEdit(kind, start, at);
@@ -34,13 +35,13 @@ export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
   const [failed, setFailed] = useState("");
   const { opened, problem, conflict, preview } = editing;
   useEffect(() => {
-    if (kind !== "text") {
+    if (kind === "agent" || kind === "workflow") {
       call<Choices>("/api/edit/choices").then(setChoices, (error) => setFailed(asApiError(error).message));
     }
   }, [kind]);
 
   const shared = start.source === "file" && !!opened?.same_name.length;
-  const ready = opened !== null && (kind === "text" || choices !== null);
+  const ready = opened !== null && (kind === "text" || kind === "tool" || choices !== null);
   useEffect(() => {
     if (!shared || !ready) return; // Its name is what has to change
     const name = document.getElementById(fieldId("name"));
@@ -108,8 +109,10 @@ export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
       )}
       <form onSubmit={(event) => event.preventDefault()}>
         {kind === "agent" && <AgentFields editing={editing} choices={choices!} />}
+        {kind === "tool" && <ToolFields editing={editing} isNew={start.source === "new"} />}
         {kind === "text" && <TextFields editing={editing} />}
         {kind === "workflow" && <WorkflowFields editing={editing} choices={choices!} agents={project.agents} />}
+        {kind === "tool" && <OtherSettings values={opened.others} />}
       </form>
       {problem && <div className="notice bad" role="alert"><p>{problem.message}</p><ProblemList problems={problem.problems} /></div>}
       <ProblemList problems={elsewhere(editing)} />

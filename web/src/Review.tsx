@@ -43,6 +43,9 @@ export function Review({ editing, whole, noTry, onSaved, onStarted }: Props) {
         <section aria-labelledby="will-change">
           <h3 id="will-change" tabIndex={-1} ref={heading}>What will change</h3>
           {preview.files.map((file) => <FileLines key={file.file} {...file} />)}
+          {!!preview.says?.length && (
+            <ul className="notice says" aria-label="Before you save">{preview.says.map((each) => <li key={each}>{each}</li>)}</ul>
+          )}
           <button className="primary" onClick={save}>Save</button>
         </section>
       )}
@@ -56,9 +59,9 @@ export function Review({ editing, whole, noTry, onSaved, onStarted }: Props) {
         <p role="status">{status}</p>
         {noTry && <p className="quiet">{noTry}</p>}
         <div className="buttons">
-          <button disabled={!ready || !preview?.tries.length} aria-expanded={panel === "try"} onClick={() => setPanel(panel === "try" ? null : "try")}>
+          {editing.kind !== "tool" && <button disabled={!ready || !preview?.tries.length} aria-expanded={panel === "try"} onClick={() => setPanel(panel === "try" ? null : "try")}>
             Try it
-          </button>
+          </button>}
           <button
             className="primary" disabled={!ready || nothing} aria-expanded={panel === "save"}
             onClick={() => setPanel(panel === "save" ? null : "save")}

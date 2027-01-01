@@ -110,11 +110,12 @@ export function useEdit(kind: EditKind, start: EditStart, address: string): Edit
         const { steps: _, ...others } = changes!;
         changes = moved.changes ? { ...others, steps: moved.changes } : others;
       }
-      if (changes?.returns) {
+      for (const field of ["returns", "inputs"]) {
+        if (!changes?.[field]) continue;
         // One that isn't in this file any more is a new one here
-        const names = ((found.values.returns ?? []) as ResultValues[]).map(({ name }) => name);
-        const returns = (changes.returns as ResultValues[]).map((row) => (row.was !== null && !names.includes(row.was) ? { ...row, was: null } : row));
-        changes = { ...changes, returns };
+        const names = ((found.values[field] ?? []) as ResultValues[]).map(({ name }) => name);
+        const rows = (changes[field] as ResultValues[]).map((row) => (row.was !== null && !names.includes(row.was) ? { ...row, was: null } : row));
+        changes = { ...changes, [field]: rows };
       }
       setNotes(moved?.notes ?? []);
       // Changes continue from the file they were made to, unless told to move to this one

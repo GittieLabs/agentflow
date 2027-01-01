@@ -218,7 +218,7 @@ function SharedText({ editing, choices }: { editing: Editing; choices: Choices }
 }
 
 /** Anything but a number is sent as it is, and the answer says what is wrong with it. */
-function toLimit(typed: string): number | string | null {
+export function toLimit(typed: string): number | string | null {
   const text = typed.trim();
   return !text ? null : /^\d{1,15}(\.\d+)?$/.test(text) ? Number(text) : text;
 }

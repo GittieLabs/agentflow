@@ -302,8 +302,18 @@ interface Control {
 }
 
 /** A control with its label, and the mistakes at its place. */
-export function At({ editing, path, label, children }: { editing: Editing; path: string; label: string; children: (control: Control) => ReactNode }) {
-  const problems = mistakesIn(editing, path.split(".")[0]!).filter(({ setting }) => setting === path);
+export function At({ editing, path, label, instead, children }: {
+  editing: Editing;
+  path: string;
+  label: string;
+  /** What is wrong that only the page knows, which comes first. */
+  instead?: Problem;
+  children: (control: Control) => ReactNode;
+}) {
+  const field = path.split(".")[0]!;
+  // What is wrong with all of a row is at its name
+  const isHere = (setting: string | null) => setting === path || (field !== "returns" && `${setting}.name` === path);
+  const problems = instead ? [instead] : mistakesIn(editing, field).filter(({ setting }) => isHere(setting));
   const notes = `notes-${path}`;
   const wrong = problems.some(({ severity }) => severity === "error") || undefined;
   return (

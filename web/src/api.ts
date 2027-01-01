@@ -392,6 +392,8 @@ export interface Preview {
   blocked: boolean;
   /** What the edit can be tried with: agents, or the workflow. */
   tries: { name: string; variables: string[] }[];
+  /** What to know before saving. */
+  says?: string[];
 }
 
 export class ApiError extends Error {
