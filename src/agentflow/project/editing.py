@@ -55,7 +55,7 @@ from agentflow.project.tool_form import (
     wrong_rows,
 )
 from agentflow.results import INPUTS, RESULTS, Results, Words, name_problem, read_results, rows_of, setting_of
-from agentflow.tools.web_service import NOTHING_SAID, names_in
+from agentflow.tools.web_service import KEY_IN_TEXT, NOTHING_SAID, names_in
 from agentflow.workflow.node import is_plain_text
 
 if TYPE_CHECKING:
@@ -1166,7 +1166,7 @@ def _at_rows(
     """Say where the problems of a tool's file are in the form."""
     return [
         problem if problem.file != file
-        else replace(problem, setting="body") if problem.message == NOTHING_SAID
+        else replace(problem, setting="body") if problem.message in (NOTHING_SAID, KEY_IN_TEXT)
         else replace(problem, setting=place_of(problem.setting, values)) if problem.setting
         else problem
         for problem in problems

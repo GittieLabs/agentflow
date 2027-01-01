@@ -256,3 +256,53 @@ def test_keys_that_cant_be_used(value, message):
 
 def test_a_key_that_can_be_used():
     assert key_problems(read(), {"WEATHER_API_KEY": "abcd1234"}) == []
+
+
+RANDOM = "9f8e7d6c5b4a39281706f5e4d3c2b1a0"
+
+
+def keys_found(settings, about="Looks it up."):
+    """Where something looks like a key."""
+    try:
+        read_tool("x", {"address": "https://x.example/a", **settings}, about)
+    except ValidationError as exc:
+        return [".".join(map(str, e["loc"])) for e in exc.errors() if "looks like a key" in e["msg"]]
+    return []
+
+
+@pytest.mark.parametrize("name", [
+    "api_token", "subscription-key", "access_key", "client_secret", "auth", "sig", "apiKey", "accessToken", "X-RapidAPI-Key",
+    "Ocp-Apim-Subscription-Key", "X-Auth-Token", "PRIVATE-TOKEN", "Cookie", "X-Subscription-Token", "Proxy-Authorization", "pwd", "x-goog-signature",
+])
+@pytest.mark.parametrize("where", ["query", "headers"])
+def test_keys_under_other_names(name, where):
+    assert keys_found({"always": {where: {name: "abc"}}}) == [f"always.{where}.{name}"]
+
+
+@pytest.mark.parametrize("settings, place", [
+    ({"always": {"headers": {"X-Custom": RANDOM}}}, "always.headers.X-Custom"),
+    ({"always": {"query": {"project_key": RANDOM}}}, "always.query.project_key"),
+    ({"always": {"query": {"q": "hf_abcdefghijklmnop"}}}, "always.query.q"),
+    ({"keys": [{"variable": "A_KEY", "header": "X", "before": f"Bearer {RANDOM}"}]}, "keys.0.before"),
+    ({"label": f"Mine {'sk-' + RANDOM}"}, "label"),
+    ({"inputs": {"a": {"kind": "text", "about": f"Use (sk-{RANDOM})"}}}, "inputs.a.about"),
+    ({"inputs": {"a": {"kind": "choice", "choices": [f"sk-{RANDOM}", "b"]}}}, "inputs.a.choices"),
+    ({"address": "https://x.example/bot123456789:AAE-abcdefghijklmnopqrstuvwxyz01234/send"}, "address"),
+])
+def test_keys_in_other_settings(settings, place):
+    assert keys_found(settings) == [place]
+
+
+def test_a_key_in_what_a_tool_does():
+    assert keys_found({}, f"Use sk-{RANDOM} for this.") == [""]
+
+
+@pytest.mark.parametrize("always", [
+    {"query": {"sort_key": "created_at", "max_tokens": 200, "author": "a", "keyword": "tea", "monkey": "b", "session": 5,
+               "playlist": "PL0123456789abcdefghij0123456789ab", "token_type": "bearer"}},
+    {"headers": {"Accept": "application/vnd.github.v3+json", "X-GitHub-Api-Version": "2022-11-28", "Notion-Version": "2022-06-28",
+                 "User-Agent": "Mozilla/5.0 (Macintosh) AppleWebKit/537.36"}},
+])
+def test_what_is_not_a_key(always):
+    assert keys_found({"always": always}) == []
+

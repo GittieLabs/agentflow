@@ -31,17 +31,26 @@ LONGEST_WAIT = 300
 _IN_ADDRESS = re.compile(r"\{([^{}]*)\}")
 _VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,99}")
 _HEADER = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
-_KEY_NAMES = {
-    "authorization", "apikey", "xapikey", "token", "accesstoken", "secret", "password",
-}
-_MAYBE_KEY_NAMES = {"key", "appid"}  # Only if the value looks like one too
-_KEY_STARTS = re.compile(r"(^|\s)(sk-|sk_|ghp_|github_pat_|xox[a-z]-|AKIA|AIza|eyJ)\S{8,}")
+# Kept the same as web/src/address.ts. What a name ends with, and what comes before "key"
+_KEY_ENDS = (
+    "authorization", "apikey", "accesskey", "token", "secret", "password", "signature", "cookie",
+    "credential", "credentials",
+)
+_KEY_WORDS = {"auth", "pwd", "sig"}
+_BEFORE_KEY = {"api", "access", "app", "auth", "private", "secret", "subscription"}
+_WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
+_KEY_STARTS = re.compile(
+    r"(?<![A-Za-z0-9])((sk-|sk_|ghp_|gho_|github_pat_|glpat-|hf_|xox[a-z]-|AKIA|AIza|eyJ)\S{8,}"
+    r"|(bot)?\d{6,}:[\w-]{30,})"
+)
+_RANDOM = re.compile(r"(?=[\w+=]{0,60}[A-Za-z])(?=(?:[A-Za-z_+=]{0,60}\d){3})[A-Za-z0-9_+=]{20,}")
 _OUR_HEADERS = {
     "host", "content-length", "transfer-encoding", "connection", "accept-encoding", "upgrade",
     "expect", "te",
 }
 _LOOKS_LIKE_A_KEY = ("This looks like a key.", "Put it in .env, and its variable's name under keys.")
 NOTHING_SAID = "Nothing says what this tool does."  # Where its text should be
+KEY_IN_TEXT = "What this tool does has something that looks like a key in it."
 _NOT_TEXT = ("This isn't text.", "Put quotes around it.")
 _REQUIRED = ("This setting is required.", "Add it.")
 _LINE_BREAK = ("This has a line break in it.", "Remove it.")
@@ -136,11 +145,15 @@ def names_in(address: str) -> list[str]:
 
 def looks_like_a_key(name: str, value: Any) -> bool:
     """Whether something that is always sent is probably a key."""
-    plain = re.sub(r"[-_]", "", name).lower()
     text = str(value)
-    return plain in _KEY_NAMES or bool(_KEY_STARTS.search(text)) or (
-        plain in _MAYBE_KEY_NAMES and len(text) >= 16 and " " not in text
-    )
+    words = [word.lower() for word in _WORDS.findall(name)] or [""]
+    if words[-1].endswith(_KEY_ENDS) or words[-1] in _KEY_WORDS or _KEY_STARTS.search(text):
+        return True
+    if words[-1] == "key" and _BEFORE_KEY.intersection(words[:-1]):
+        return True
+    if words in (["key"], ["appid"]):
+        return len(text) >= 16 and " " not in text
+    return "key" in words and bool(_RANDOM.search(text))
 
 
 def key_problems(tool: WebTool, env: Mapping[str, str]) -> list[tuple[str, str, str]]:
@@ -207,6 +220,7 @@ class _Reader:
             self.add((), (NOTHING_SAID,
                           "Write it below the settings. The model reads it."))
         self.check_sent_once(inputs, always, keys, send)
+        self.check_texts(about)
         if self.mistakes.found:
             return None
         return WebTool(
@@ -214,6 +228,18 @@ class _Reader:
             inputs=inputs, always=always, keys=tuple(keys), take=take, send=send,
             approval=approval, seconds=seconds,
         )
+
+    def check_texts(self, about: str) -> None:
+        """Find keys in what people write about a tool."""
+        if _KEY_STARTS.search(about):
+            self.add((), (KEY_IN_TEXT, _LOOKS_LIKE_A_KEY[1]))
+        given = self.settings.get("inputs")
+        for place, value in [
+            (("label",), self.settings.get("label")), *_texts(given, ("inputs",)),
+            *_texts(self.settings.get("take"), ("take",)),
+        ]:
+            if isinstance(value, str) and _KEY_STARTS.search(value):
+                self.add(place, _LOOKS_LIKE_A_KEY)
 
     def check_names(self, given: Mapping[Any, Any], known: tuple[str, ...], place: _At) -> None:
         for name in map(str, given):
@@ -345,6 +371,8 @@ class _Reader:
         body = self.sent(
             given, "body", "Remove send: form, or write it without them." if send == "form" else None)
         for name, value in headers.items():
+            if _RANDOM.search(as_sent(value)):
+                self.add(("always", "headers", name), _LOOKS_LIKE_A_KEY)
             self.check_header(("always", "headers", name), name, value)
         if body and method in ("GET", "DELETE"):
             self.add(("always", "body"), _no_message(method))
@@ -429,7 +457,7 @@ class _Reader:
             self.add((*place, "before"), _NOT_TEXT)
         elif text and query:
             self.add((*place, "before"), ("Only a header can have text before the key.", "Remove it."))
-        elif looks_like_a_key("before", text):
+        elif looks_like_a_key("before", text) or _RANDOM.search(text):
             self.add((*place, "before"), _LOOKS_LIKE_A_KEY)
         elif text and not text.isascii() or not text.isprintable():
             self.add((*place, "before"), ("A header can't have accents or symbols.",
@@ -589,6 +617,15 @@ def as_sent(value: Any) -> str:
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
     return str(value)
+
+
+def _texts(value: Any, place: _At) -> list[tuple[_At, Any]]:
+    """Return each value inside some settings. Those of a list are all at its own place."""
+    if isinstance(value, Mapping):
+        return [found for name, each in value.items() for found in _texts(each, (*place, str(name)))]
+    if isinstance(value, list):
+        return [(place, " ".join(map(str, value)))]
+    return [(place, value)]
 
 
 def _paths(values: Mapping[str, Any], inside: _At = ()) -> list[_At]:

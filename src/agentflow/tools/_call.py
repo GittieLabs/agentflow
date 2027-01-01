@@ -370,10 +370,21 @@ def _forms(values: Any) -> re.Pattern[str] | None:
         return None
     # Longest first, as one may be inside another. Codes such as %2F can also be written small
     longest = sorted(forms, key=len, reverse=True)
-    return re.compile("|".join(
-        re.sub(r"%[0-9A-F]{2}", lambda found: f"(?i:{found[0]})", re.escape(form))
-        for form in longest
-    ))
+    return re.compile("|".join([
+        *(re.sub(r"%[0-9A-F]{2}", lambda found: f"(?i:{found[0]})", re.escape(form))
+          for form in longest),
+        *("".join(map(_in_any_code, value)) for value in sorted(filter(None, values), key=len, reverse=True)),
+    ]))
+
+
+def _in_any_code(char: str) -> str:
+    """Return a pattern for one character of a key, as some services write only a few in codes."""
+    # At most 4, or a long run of backslashes would take very long to search
+    units = char.encode("utf-16-be").hex()
+    json_code = "".join(rf"\\{{1,4}}u{units[at:at + 4]}" for at in range(0, len(units), 4))
+    percent = "".join(f"%{byte:02x}" for byte in char.encode())
+    return (rf"(?:\\{{0,4}}{re.escape(char)}|(?i:{json_code}|&#0*{ord(char)};|&#x0*{ord(char):x};|{percent})"
+            rf"|{re.escape(html.escape(char))})")
 
 
 # ── Addresses ────────────────────────────────────────────────────────────────

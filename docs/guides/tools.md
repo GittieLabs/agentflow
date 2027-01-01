@@ -42,7 +42,8 @@ In the tool, press **Add a key**, and copy the rest from the service's documenta
 | `Authorization: Bearer YOUR_KEY` | as a header | `Authorization` | `Bearer ` with a space after it |
 | `?appid=YOUR_KEY` | after the ? | `appid` | |
 
-If you paste an address with a key in it, the form drops the key and asks for its variable's name.
+If you paste an address with a key after the `?`, the form drops what looks like a key and asks for its variable's name. It can't recognise
+every key, so look at **Always send** before you save.
 
 The tool's page says whether the key is set. The key itself is never in the tool's file, on the page or in a run, and it is removed from
 what the service answers before the model reads it. So a key needs at least 8 characters: hiding a shorter one would blank out ordinary

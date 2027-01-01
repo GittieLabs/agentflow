@@ -37,3 +37,13 @@ test("numbers and yes or no in a message are kept as they are, and can be text",
     expect(typedFrom(value)).toBe(typed);
   }
 });
+
+test("keys under other names aren't kept either, and what only sounds like one is", () => {
+  const random = "9f8e7d6c5b4a39281706f5e4d3c2b1a0";
+  for (const pair of ["api_token=a1", "subscription-key=zz", "apiKey=a", "client_secret=a", "sig=a", `project_key=${random}`, "q=hf_abcdefghijklmnop"]) {
+    expect(splitAddress(`https://x.example/a?${pair}`)).toMatchObject({ always: [], keys: [pair.split("=")[0]] });
+  }
+  for (const pair of ["sort_key=created_at", "max_tokens=200", "token_type=bearer", "monkey=b", "session=5"]) {
+    expect(splitAddress(`https://x.example/a?${pair}`)).toMatchObject({ always: [pair.split("=")], keys: [] });
+  }
+});

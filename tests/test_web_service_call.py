@@ -408,6 +408,14 @@ async def test_a_key_across_the_cut(service):
     assert "demo" not in (await made(service, keys=KEYED).try_it({})).text
 
 
+@pytest.mark.parametrize("status", [200, 401])
+@pytest.mark.parametrize("coded", ["\\u002B", "\\u002b", "\\\\u002B", "&#43;", "&#x2B;", "&#x2b;", "%2b"])
+async def test_a_key_with_only_some_of_it_in_codes(coded, status, service):
+    service.answer = (status, {}, '{"error": "Invalid key abcDEF%s123/xyz=="}' % coded)
+    called = await made(service, keys=KEYED, key="abcDEF+123/xyz==").try_it({})
+    assert "abcDEF" not in json.dumps(called.__dict__) and "[hidden]" in called.text
+
+
 @pytest.mark.parametrize("key, message", [
     (KEY + "\n", "A_KEY has a space or line break at its start or end. Correct it in .env, then restart."),
     ("", "A_KEY isn't set. Add it to .env, then restart."),
@@ -440,3 +448,11 @@ def test_this_computer_can_be_called_from_a_container_in_orbstack():
     assert _call.may_be_called("0.250.250.254") and _call.is_private("0.250.250.254")
     assert not _call.may_be_called("0.250.250.253")
     assert not _call.may_be_called("0.0.0.0")
+
+
+def test_hiding_keys_in_a_long_answer_is_quick():
+    forms = _call._forms(["abcDEF+123/xyz==", "\\\\aaaa9999"])
+    began = time.monotonic()
+    for text in ("\\" * 200_000, "a" * 200_000, "abcDEF" * 32_000):
+        assert forms.sub("", text) == text
+    assert time.monotonic() - began < 5
