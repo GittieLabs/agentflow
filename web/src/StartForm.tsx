@@ -1,0 +1,82 @@
+import { useRef, useState, type FormEvent } from "react";
+import { asApiError, call, type ApiError, type Draft, type Kind, type Project } from "./api";
+import { ProblemList } from "./App";
+import { Graph } from "./Graph";
+
+interface Props {
+  project: Project;
+  kind: Kind;
+  name: string;
+  /** What to start with, when running something again. */
+  draft: Draft | null;
+  onStarted: (id: string) => void;
+}
+
+export function StartForm({ project, kind, name, draft, onStarted }: Props) {
+  const [message, setMessage] = useState(draft?.message ?? "");
+  const [values, setValues] = useState<Record<string, string>>(draft?.variables ?? {});
+  const [problem, setProblem] = useState<ApiError | null>(null);
+  const [starting, setStarting] = useState(false);
+  const busy = useRef(false); // Changes at once, so a second press can't start another run
+
+  const target = (kind === "workflow" ? project.workflows : project.agents).find((t) => t.name === name);
+  if (!target) {
+    return (
+      <section>
+        <h2>There is no {kind} called “{name}”</h2>
+        <p>It may have been renamed or deleted, or its file may have a mistake in it.</p>
+        <ProblemList problems={project.problems} />
+      </section>
+    );
+  }
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy.current) return;
+    busy.current = true;
+    setStarting(true);
+    setProblem(null);
+    const variables = Object.fromEntries(target.variables.map((key) => [key, values[key] ?? ""]));
+    try {
+      onStarted((await call<{ id: string }>("/api/runs", { kind, target: name, message, variables })).id);
+    } catch (error) {
+      setProblem(asApiError(error));
+      // Not after starting: the form stays for a moment, and could be pressed again
+      busy.current = false;
+      setStarting(false);
+    }
+  };
+  const blocked = project.problems.some((found) => found.severity === "error");
+  return (
+    <section>
+      <h2>{target.name}</h2>
+      {target.description && <p>{target.description}</p>}
+      {target.graph.length > 1 && <Graph steps={target.graph} />}
+      <form className="start" onSubmit={submit}>
+        <div>
+          <label htmlFor="message">Message</label>
+          <textarea id="message" rows={5} required value={message} onChange={(e) => setMessage(e.target.value)} />
+        </div>
+        {target.variables.map((key) => (
+          <div key={key}>
+            <label htmlFor={`value-${key}`}>{key}</label>
+            <input
+              id={`value-${key}`} required value={values[key] ?? ""} autoComplete="off"
+              onChange={(e) => setValues({ ...values, [key]: e.target.value })}
+            />
+          </div>
+        ))}
+        {problem && (
+          <div role="alert" className="notice bad">
+            <p>{problem.message}</p>
+            <ProblemList problems={problem.problems} />
+          </div>
+        )}
+        {blocked
+          ? <p className="notice bad">Correct the errors below to run this. This page updates by itself.</p>
+          : <button className="primary" disabled={starting}>Run</button>}
+      </form>
+      <ProblemList problems={project.problems} />
+    </section>
+  );
+}

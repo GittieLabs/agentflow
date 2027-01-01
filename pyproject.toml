@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "gittielabs-agentflow"
-version = "0.14.0"
+version = "0.15.0"
 description = "Context engineering framework for multi-agent systems"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -54,14 +54,19 @@ lancedb = ["lancedb>=0.20.0,<1.0.0", "pyarrow>=14.0.0,<20.0.0"]
 chroma = ["chromadb>=1.0.0,<2.0.0"]
 orchestration = ["anthropic>=0.42.0"]
 telemetry = ["langfuse>=4.0"]
-all = ["gittielabs-agentflow[anthropic,openai,google,s3,vector,lancedb,chroma,orchestration,telemetry]"]
+serve = ["starlette>=1.0,<2", "uvicorn>=0.30"]
+all = ["gittielabs-agentflow[anthropic,openai,google,s3,vector,lancedb,chroma,orchestration,telemetry,serve]"]
 dev = [
+    "gittielabs-agentflow[serve]",
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
     "ruff==0.15.5",
     "mkdocs>=1.6",
     "mkdocs-material>=9.5",
 ]
+
+[tool.hatch.build]
+artifacts = ["src/agentflow/server/static/"]  # Built from web/, and ignored by git
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/agentflow"]

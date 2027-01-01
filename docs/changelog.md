@@ -2,6 +2,26 @@
 
 All notable changes to AgentFlow are documented here.
 
+## 0.15.0
+
+See the [Using a Project in Your Browser](guides/browser.md) guide.
+
+### Added
+
+- **`agentflow serve`** opens a project in your browser, to start runs, watch each step, approve or deny
+  tools, stop runs and read past ones. It needs the new `serve` extra.
+- **Docker.** `agentflow init` also creates a `Dockerfile` and `compose.yaml`, so `docker compose up --build`
+  runs the project. `agentflow init --docker` adds them to an existing project.
+- From Python: `Project.describe()` lists what a project can run, and `run.record` has a run's
+  progress so far.
+- Saved runs include their workflow's steps, so they look the same after the workflow changes.
+
+- Tool events have a unique `call`, which tells apart calls when a model uses the same `id` twice.
+
+### Changed
+
+- The `all` extra includes `serve`.
+
 ## 0.14.0
 
 See the [Projects and the Command Line](guides/projects.md) guide.

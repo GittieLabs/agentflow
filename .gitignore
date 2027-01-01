@@ -33,3 +33,9 @@ htmlcov/
 
 # Documentation build
 site/
+
+# Web page
+node_modules/
+src/agentflow/server/static/
+web/test-results/
+web/playwright-report/

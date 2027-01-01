@@ -13,91 +13,7 @@ from agentflow import Project, ProjectError, events
 from agentflow.project import models, project as project_module
 from agentflow.transcript import messages_from_json
 from agentflow.types import AgentResponse, ToolCall
-
-SECRET = "sk-very-secret-value"
-
-FILES = {
-    "agentflow.yaml": "name: Helper\nprovider: google\nmodel: gemini-x\n",
-    "tools/work.py": '''
-from agentflow import NodeOutput, handler, tool
-
-SENT = []
-
-@tool
-def search(query: str) -> str:
-    """Search."""
-    return f"found {query}"
-
-@tool(needs_approval=True)
-def send(to: str) -> str:
-    """Send."""
-    SENT.append(to)
-    return "sent"
-
-@handler
-def split(message, prior_outputs):
-    return NodeOutput(node_id="split", agent_id="", text=message,
-                      artifacts={"items": message.split(",")})
-
-@handler
-def broken(message, prior_outputs):
-    raise RuntimeError("it broke")
-''',
-    "context/agents/writer.prompt.md":
-        "---\nname: writer\ntools: [search]\ncontext_files: [shared/style.context.md]\n---\n"
-        "WRITER on {{date}} about {{topic}}.",
-    "context/agents/checker.prompt.md":
-        "---\nname: checker\ncontext_files: [shared/when.context.md]\n---\nCHECKER",
-    "context/agents/sender.prompt.md": "---\nname: sender\ntools: [send, search]\n---\nSENDER",
-    "context/shared/style.context.md": "STYLE {{topic}} {{date}}",
-    "context/shared/blog.context.md": "BLOG RULES",
-    "context/shared/formal.context.md": "FORMAL RULES",
-    "context/shared/when.context.md": "---\ntype: profile\nconditionalIncludes:\n"
-        "  - {if: \"'blog' in message\", include: shared/blog.context.md}\n"
-        "  - {if: \"tone == 'formal'\", include: shared/formal.context.md}\n---\n",
-}
-
-
-def workflow(name, *nodes):
-    return {f"context/workflows/{name}.workflow.md":
-            f"---\nname: {name}\nnodes:\n" + "".join(f"  - {{{n}}}\n" for n in nodes) + "---\n"}
-
-
-REPORT = workflow(
-    "report", "id: draft, agent: writer, next: check",
-    "id: check, agent: checker, inputs: {message: draft.text}",
-)
-
-
-class FakeModel:
-    """Answers with ``reply(system, message, round)``, and remembers what it was sent."""
-
-    def __init__(self, reply):
-        self.reply = reply
-        self.calls = []
-
-    async def chat(self, messages, system="", tools=None, **options):
-        asked = next(m.content for m in messages if m.role.value == "user")
-        rounds = sum(m.role.value == "assistant" for m in messages)
-        self.calls.append({"system": system, "message": asked, "messages": messages,
-                           "tools": [t["name"] for t in tools or []]})
-        answer = self.reply(system, asked, rounds)
-        if asyncio.iscoroutine(answer):
-            answer = await answer
-        if isinstance(answer, ToolCall):
-            answer = AgentResponse(text="", tool_calls=[answer], stop_reason="tool_use")
-        elif isinstance(answer, str):
-            answer = AgentResponse(text=answer, stop_reason="end_turn")
-        answer.usage = {"input_tokens": 10, "output_tokens": 2, "thinking_tokens": 1}
-        return answer
-
-    def sent_to(self, name):
-        return [call for call in self.calls if call["system"].startswith(name)]
-
-
-def plainly(system, message, rounds):
-    return f"{system.split()[0].lower()}({message})"
-
+from tests.pretend import FILES, REPORT, SECRET, FakeModel, plainly, workflow
 
 @pytest.fixture(autouse=True)
 def outside(monkeypatch):
@@ -629,3 +545,77 @@ async def test_problems_have_no_keys(make):
     })
     text = str(await project.check(setup=True))
     assert text.count("[hidden]") >= 2 and SECRET not in text
+
+
+# ── For the page ─────────────────────────────────────────────────────────────
+
+
+async def test_run_keeps_the_workflow_it_started_with(make, tmp_path):
+    started, carry_on = asyncio.Event(), asyncio.Event()
+
+    async def reply(system, message, rounds):
+        started.set()
+        await carry_on.wait()
+        return "ok"
+
+    project = make(workflow(
+        "w", "id: a, handler: split, next: [b, c]", "id: b, agent: writer, foreach: a.artifacts.items",
+        "id: c, agent: checker, inputs: {message: a.text}",
+    ), reply=reply)
+    async with project:
+        current = await project.start("w", "x")
+        await started.wait()
+        (tmp_path / "context/workflows/w.workflow.md").write_text(
+            "---\nname: w\nnodes:\n  - {id: other, agent: writer}\n---\n")
+        carry_on.set()
+        await current.wait()
+    assert project.runs.get(current.id).graph == [
+        {"id": "a", "agent": None, "handler": "split", "repeats": False, "next": ["b", "c"]},
+        {"id": "b", "agent": "writer", "handler": None, "repeats": True, "next": []},
+        {"id": "c", "agent": "checker", "handler": None, "repeats": False, "next": []},
+    ]
+
+
+async def test_graph_of_a_single_agent(make):
+    record = await run(make(), "writer", kind="agent")
+    assert [step["id"] for step in record.graph] == ["writer"]
+
+
+async def test_run_can_be_ended_as_interrupted(make):
+    async def reply(system, message, rounds):
+        await asyncio.sleep(60)
+
+    project = make(reply=reply)
+    async with project:
+        current = await project.start("report", "hi")
+        await asyncio.sleep(0.05)
+        await current.cancel(as_status="interrupted")
+        unstarted = await project.start("report", "hi")
+        await unstarted.cancel(as_status="interrupted")
+    assert project.runs.get(current.id).status == "interrupted"
+    assert project.runs.get(unstarted.id).status == "interrupted"
+
+
+async def test_version_rises_with_every_change(make):
+    seen = []
+    project = make()
+
+    async def on_event(event):
+        seen.append((current.version, event.type))
+
+    async with project:
+        current = await project.start("report", "hi", on_event=on_event)
+        keep = current._keep_output
+
+        def kept(output):
+            before = current.version
+            keep(output)
+            assert current.version > before
+            seen.append((current.version, "output"))
+
+        current._executor._on_output = kept
+        await current.wait()
+    versions = [version for version, _ in seen]
+    assert versions == sorted(set(versions))
+    assert current.version > versions[-1]  # The run ended
+    assert current.record.status == "completed"

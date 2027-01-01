@@ -73,7 +73,7 @@ Some of what events contain:
 | `NODE_COMPLETED` | `node`, `agent`, and `error`, which is `True` if the step failed |
 | `FOREACH_ITERATION` | `node`, `index`, `total`, `input`, `output` |
 | `LLM_CALL_COMPLETED` | `agent`, `node`, `model`, `usage`, `text`, `thinking`, `elapsed_ms` |
-| `TOOL_CALLED`, `TOOL_RESULT`, `TOOL_APPROVAL` | the tool call, and its `agent`, `node` and `session_id` |
+| `TOOL_CALLED`, `TOOL_RESULT`, `TOOL_APPROVAL` | the tool call, and its `agent`, `node` and `session_id`. `id` comes from the model, which can use one twice. `call` is unique |
 
 Events include prompts, replies and tool results. Consider that before logging them or sending them
 elsewhere.

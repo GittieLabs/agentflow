@@ -1,0 +1,119 @@
+"""Serves an example project whose model is pretend, for the browser tests."""
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+from agentflow import cli
+from agentflow.project import models, project
+from agentflow.types import AgentResponse, ToolCall
+
+TOKEN = "browser-test-token"
+AGENT = "---\nname: {name}\ndescription: {about}\ntools: [{tools}]\n---\n{name} {{{{topic}}}}"
+FILES = {
+    "agentflow.yaml": "name: Research helper\nprovider: anthropic\nmodel: pretend\n",
+    ".env": "ANTHROPIC_API_KEY=pretend-key-for-tests\n",
+    ".agentflow/token": TOKEN,
+    "tools/work.py": '''
+from typing import Annotated
+from agentflow import NodeOutput, handler, tool
+
+@tool(label="Search documents")
+def search(query: Annotated[str, "What to look for"]) -> str:
+    """Search."""
+    return f"Three documents mention {query}."
+
+@tool(needs_approval=True)
+def send_email(to: str, body: str) -> str:
+    """Send an email."""
+    return f"Sent to {to}"
+
+@handler
+def split(message, prior_outputs):
+    return NodeOutput(node_id="split", agent_id="", text=message,
+                      artifacts={"items": ["one", "two", "three"]})
+''',
+    "context/agents/writer.prompt.md":
+        "---\nname: writer\ndescription: Writes a first draft\ntools: [search]\n---\nwriter",
+    "context/agents/editor.prompt.md": "---\nname: editor\n---\neditor about {{topic}}",
+    "context/agents/sender.prompt.md": "---\nname: sender\ntools: [send_email]\n---\nsender",
+    "context/workflows/article.workflow.md": """---
+name: Article
+description: Drafts an article, then edits it
+nodes:
+  - {id: draft, agent: writer, next: edit}
+  - {id: edit, agent: editor, inputs: {message: draft.text}}
+---
+""",
+    "context/workflows/changing.workflow.md": """---
+name: Changing
+nodes:
+  - {id: draft, agent: writer, next: edit}
+  - {id: edit, agent: editor, inputs: {message: draft.text}}
+---
+""",
+    "context/workflows/news.workflow.md": """---
+name: Send the news
+nodes:
+  - {id: customers, agent: sender, mode: parallel}
+  - {id: partners, agent: sender, mode: parallel}
+---
+""",
+    "context/workflows/repeat.workflow.md": """---
+name: Each one
+nodes:
+  - {id: split, handler: split, next: write}
+  - {id: write, agent: writer, foreach: split.artifacts.items, inputs: {message: __loop__.text}, next: finish}
+  - {id: finish, agent: writer, inputs: {message: write.text}}
+---
+""",
+}
+
+
+class Pretend:
+    """Does what the message says: "slow", "fail", "busy", or answers."""
+
+    async def chat(self, messages, system="", **options):
+        asked = next(m.content for m in messages if m.role.value == "user")
+        rounds = sum(m.role.value == "assistant" for m in messages)
+        usage = {"input_tokens": 900, "output_tokens": 120}
+
+        def reply(text, *calls, thinking=""):
+            return AgentResponse(
+                text=text, tool_calls=list(calls), usage=usage, metadata={"thinking": thinking},
+                stop_reason="tool_use" if calls else "end_turn",
+            )
+
+        if "fail" in asked:
+            raise RuntimeError("The model is overloaded")
+        if "slow" in asked and not system.startswith("writer"):
+            await asyncio.sleep(600)
+        await asyncio.sleep(0.3 if "busy" not in asked else 0)
+        if system.startswith("sender") and rounds == 0:
+            return reply("", ToolCall("same", "send_email", {
+                "to": "team@example.com", "body": "Hello all,\nthe report is ready.\u202e"}))
+        if system.startswith("writer") and rounds == 0:
+            calls = [ToolCall(str(n), "search", {"query": asked[:40]})
+                     for n in range(1500 if "busy" in asked else 1)]
+            return reply("I'll look this up first.", *calls, thinking="The person wants facts.")
+        if system.startswith("editor"):
+            return reply(f"Final article.\n\n<b>Not bold</b> ![](http://evil.example/x.png)\n\n{asked}")
+        return reply(f"Finished: {asked}")
+
+
+def main() -> int:
+    folder = Path(os.environ.get("E2E_FOLDER") or tempfile.mkdtemp())
+    for name, text in FILES.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    models.is_installed = lambda provider_type: True
+    project.create_provider = lambda *args: Pretend()
+    return cli.main(["serve", "--project", str(folder), *sys.argv[1:]])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

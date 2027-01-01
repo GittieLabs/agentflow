@@ -22,6 +22,7 @@ AgentFlow is a framework-agnostic toolkit for building multi-agent workflows usi
 - **Session management** -- Scratchpads, multi-user history, and artifact storage
 - **Memory system** -- File-based and vector search (embedding-agnostic)
 - **Projects** -- Check and run a folder of agents with the `agentflow` command, with approvals and run history
+- **Browser page** -- Start, watch, approve and stop runs with `agentflow serve`, with or without Docker
 - **Tool registry** -- Local and HTTP tool dispatchers with structured `raw_result` in events
 - **Event-driven observability** -- EventBus with Langfuse telemetry (session, trace context, resource attributes)
 
@@ -50,8 +51,14 @@ agentflow check
 agentflow run article "The history of tea"
 ```
 
+To start runs, watch each step and approve tools in your browser, add the `serve` extra and run
+`agentflow serve`, or run `docker compose up --build`:
+
+![A run waiting for a person to approve an email](https://raw.githubusercontent.com/GittieLabs/agentflow/main/docs/images/browser-approval.png)
+
 Add Python functions to `tools/` with `@tool`, and agents and workflows to `context/`. See the
-[project guide](https://gittielabs.github.io/agentflow/guides/projects/).
+[project guide](https://gittielabs.github.io/agentflow/guides/projects/) and the
+[browser guide](https://gittielabs.github.io/agentflow/guides/browser/).
 
 ## Quick Start: Using the Library
 
@@ -179,6 +186,7 @@ See [Context Files](https://gittielabs.github.io/agentflow/concepts/context-file
 Full documentation is available at **[gittielabs.github.io/agentflow](https://gittielabs.github.io/agentflow/)**, including:
 
 - [Projects and the command line](https://gittielabs.github.io/agentflow/guides/projects/)
+- [Using a project in your browser](https://gittielabs.github.io/agentflow/guides/browser/)
 - [Installation & setup](https://gittielabs.github.io/agentflow/getting-started/installation/)
 - [Context file reference](https://gittielabs.github.io/agentflow/concepts/context-files/)
 - [Provider configuration](https://gittielabs.github.io/agentflow/concepts/providers/)

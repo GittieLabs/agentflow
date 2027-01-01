@@ -1,0 +1,197 @@
+"""What the page asks the server for."""
+from __future__ import annotations
+
+import json
+from collections.abc import Collection
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+from starlette.applications import Starlette
+from starlette.exceptions import HTTPException
+from starlette.middleware import Middleware
+from starlette.requests import Request
+from starlette.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
+
+from agentflow._threads import in_thread
+from agentflow.project import Project, ProjectError
+from agentflow.server.access import SIGN_IN, AccessControl, refusal
+from agentflow.server.live import LiveRun, LiveRuns, TooManyRuns
+from agentflow.server.stream import follow
+
+STATIC = Path(__file__).with_name("static")  # Built from web/
+LONGEST_BODY = 1_000_000
+LISTED = 50
+
+
+def create_app(project: Project, token: str, allowed_hosts: Collection[str] = ()) -> Starlette:
+    """Create the server's app for a project that is already open."""
+    page = (
+        Mount("/", StaticFiles(directory=STATIC, html=True))
+        if (STATIC / "index.html").exists() else Route("/", page_missing)
+    )
+    app = Starlette(
+        routes=[
+            Route(SIGN_IN, is_signed_in, methods=["GET"]),
+            Route(SIGN_IN, sign_in, methods=["POST"]),
+            Route("/api/project", describe),
+            Route("/api/runs", list_runs, methods=["GET"]),
+            Route("/api/runs", start_run, methods=["POST"]),
+            Route("/api/runs/{run_id}/stream", stream_run),
+            Route("/api/runs/{run_id}/stop", stop_run, methods=["POST"]),
+            Route(
+                "/api/runs/{run_id}/approvals/{approval_id}", answer_approval, methods=["POST"]
+            ),
+            Route("/api/{rest:path}", unknown_address, methods=["GET", "POST"]),
+            page,
+        ],
+        middleware=[Middleware(AccessControl, token=token, allowed_hosts=allowed_hosts)],
+        exception_handlers={HTTPException: _refused, ProjectError: _has_problems},
+    )
+    app.state.project = project
+    app.state.runs = LiveRuns(project)
+    app.state.closing = False  # Set to end open streams, which would hold up stopping
+    return app
+
+
+async def _refused(request: Request, exc: Exception) -> Response:
+    assert isinstance(exc, HTTPException)
+    message = "There is nothing at this address." if exc.status_code == 404 else exc.detail
+    return refusal(exc.status_code, message)
+
+
+async def _has_problems(request: Request, exc: Exception) -> Response:
+    assert isinstance(exc, ProjectError)
+    problems = [asdict(problem) for problem in exc.problems]
+    return JSONResponse({"message": "The project has problems.", "problems": problems}, 422)
+
+
+async def read_json(request: Request) -> dict[str, Any]:
+    """Return a request's body, or an empty dict if it isn't an object."""
+    body = b""
+    async for piece in request.stream():
+        body += piece
+        if len(body) > LONGEST_BODY:
+            raise HTTPException(413, "This is too long to send.")
+    try:
+        data = json.loads(body)
+    except ValueError as exc:
+        raise HTTPException(422, "The request couldn't be read.") from exc
+    return data if isinstance(data, dict) else {}
+
+
+async def unknown_address(request: Request) -> Response:
+    raise HTTPException(404)  # Rather than looking for a file with this name
+
+
+async def page_missing(request: Request) -> Response:
+    return PlainTextResponse(
+        "This copy of AgentFlow doesn't include the browser page. Install a released version:\n"
+        '  pip install "gittielabs-agentflow[serve]"\n'
+        "or, in a copy of the source, build it:\n"
+        "  cd web && npm ci --ignore-scripts && npm run build\n", 503,
+    )
+
+
+async def is_signed_in(request: Request) -> Response:
+    access: AccessControl = request.state.access
+    if access.is_signed_in(request.scope):
+        return Response(status_code=204)
+    return refusal(401, "Sign in with the link shown in the terminal.")
+
+
+async def sign_in(request: Request) -> Response:
+    access: AccessControl = request.state.access
+    if not access.is_token((await read_json(request)).get("token")):
+        return refusal(401, "That isn't the right token.")
+    response = Response(status_code=204)
+    access.sign_in(response)
+    return response
+
+
+async def describe(request: Request) -> Response:
+    project: Project = request.app.state.project
+    return JSONResponse(asdict(await in_thread(project.describe)))
+
+
+# ── Runs ─────────────────────────────────────────────────────────────────────
+
+
+def _find(request: Request) -> LiveRun | None:
+    """Return the run a request is about, or None if this server isn't running it."""
+    run_id = request.path_params["run_id"]
+    live = request.app.state.runs.get(run_id)
+    if live is None:
+        try:
+            request.app.state.project.runs.follow(run_id)
+        except KeyError as exc:
+            raise HTTPException(404) from exc
+    return live
+
+
+async def list_runs(request: Request) -> Response:
+    project: Project = request.app.state.project
+    live_runs: LiveRuns = request.app.state.runs
+    runs = []
+    for summary in await in_thread(project.runs.summaries, LISTED):
+        live = live_runs.get(summary.id)
+        runs.append({
+            **asdict(summary),
+            "message": _shorten(summary.message),
+            "waiting": len(live.approvals) if live else 0,
+        })
+    return JSONResponse({"runs": runs})
+
+
+def _shorten(text: str, length: int = 200) -> str:
+    return text if len(text) <= length else f"{text[:length - 1]}…"
+
+
+async def start_run(request: Request) -> Response:
+    body = await read_json(request)
+    kind, target, message = body.get("kind"), body.get("target"), body.get("message")
+    variables = body.get("variables", {})
+    if kind not in ("workflow", "agent") or not isinstance(target, str):
+        raise HTTPException(422, "Choose a workflow or an agent.")
+    if not isinstance(message, str) or not message.strip():
+        raise HTTPException(422, "Type a message first.")
+    if not isinstance(variables, dict) or not all(isinstance(v, str) for v in variables.values()):
+        raise HTTPException(422, "Every value must be text.")
+    live_runs: LiveRuns = request.app.state.runs
+    try:
+        run = await live_runs.start(kind, target, message, variables)
+    except TooManyRuns as exc:
+        return refusal(409, str(exc))
+    return JSONResponse({"id": run.id}, 201)
+
+
+async def stream_run(request: Request) -> Response:
+    state = request.app.state
+    live = _find(request)
+    after = request.headers.get("last-event-id") or request.query_params.get("after", "")
+    messages = follow(
+        state.project.runs, request.path_params["run_id"], live,
+        int(after) if after.isdecimal() and len(after) < 16 else 0, lambda: state.closing,
+    )
+    return StreamingResponse(messages, media_type="text/event-stream")
+
+
+async def stop_run(request: Request) -> Response:
+    live = _find(request)
+    if live is None or not live.is_running:
+        return refusal(409, "This run has ended, or was started somewhere else.")
+    await live.run.cancel()
+    return Response(status_code=202)
+
+
+async def answer_approval(request: Request) -> Response:
+    live = _find(request)
+    body = await read_json(request)
+    approved, reason = body.get("approved"), body.get("reason", "")
+    if not isinstance(approved, bool) or not isinstance(reason, str):
+        raise HTTPException(422, "Allow it or deny it.")
+    if live is None or not live.answer(request.path_params["approval_id"], approved, reason):
+        return refusal(409, "This was already answered, or the run has ended.")
+    return Response(status_code=204)

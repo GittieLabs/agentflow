@@ -4,6 +4,7 @@ from __future__ import annotations
 import difflib
 from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 
@@ -29,6 +30,15 @@ class ProjectError(Exception):
     def __init__(self, problems: list[Problem]) -> None:
         super().__init__("\n".join(str(problem) for problem in problems))
         self.problems = problems
+
+
+def not_permitted(path: Path) -> Problem:
+    """Explain a file that belongs to someone else."""
+    return Problem(
+        "error", f"There is no permission to use {path}.",
+        fix="Make sure that you own it. With Docker on Linux, set AGENTFLOW_UID and AGENTFLOW_GID "
+        "in .env to the numbers that `id -u` and `id -g` show.",
+    )
 
 
 def closest(name: str, known: Iterable[str]) -> str | None:

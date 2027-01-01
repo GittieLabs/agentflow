@@ -201,3 +201,121 @@ def test_saving_replaces_the_file_in_one_step(folder, store, monkeypatch):
     with pytest.raises(OSError):
         store.save(run)
     assert path.read_text() == before
+
+
+# ── For the page ─────────────────────────────────────────────────────────────
+
+
+def test_runs_saved_by_other_versions_can_be_read(folder, store):
+    run = record()
+    store.create(run)
+    path = folder / run.id / "run.json"
+    data = json.loads(path.read_text())
+    del data["graph"]
+    path.write_text(json.dumps({**data, "added_later": 1}))
+    assert store.get(run.id).graph == []
+
+
+def test_only_the_newest_runs_are_read(folder, store, monkeypatch):
+    runs = [record() for _ in range(5)]
+    for index, run in enumerate(runs):
+        run.id = f"2026010{index + 1}-000000-abcdef"
+        run.started_at = f"2026-01-0{index + 1}T00:00:00+00:00"
+        store.create(run)
+    (folder / "20260105-000000-abcdef" / "run.json").write_text("{")
+    opened = []
+    get = store.get
+    monkeypatch.setattr(store, "get", lambda run_id: opened.append(run_id) or get(run_id))
+    assert [run.id for run in store.list(limit=2)] == [runs[3].id, runs[2].id]
+    assert opened == [runs[4].id, runs[3].id, runs[2].id]
+    assert store.list(limit=0) == []
+
+
+def test_limit_keeps_the_newest_of_runs_started_in_the_same_second(store):
+    runs = [record() for _ in range(6)]
+    for index, run in enumerate(runs):
+        run.id = f"20260101-000000-{6 - index:06x}"
+        run.started_at = f"2026-01-01T00:00:00.{index}+00:00"
+        store.create(run)
+    assert [run.id for run in store.list(limit=2)] == [runs[5].id, runs[4].id]
+
+
+def test_following_returns_each_event_once(folder, store):
+    run = record()
+    store.create(run)
+    reader = store.follow(run.id)
+    assert reader.read() == []  # Nothing has been written yet
+    for number in range(3):
+        store.append_event(run.id, "x", {"number": number})
+    assert [event.seq for event in reader.read()] == [1, 2, 3]
+    assert reader.read() == []
+    store.append_event(run.id, "x", {"text": "é\u2028\u0085"})
+    assert [event.data for event in reader.read()] == [{"text": "é\u2028\u0085"}]
+    assert [event.seq for event in store.follow(run.id, after=2).read()] == [3, 4]
+
+
+def test_following_waits_for_the_rest_of_a_line(folder, store):
+    run = record()
+    store.create(run)
+    store.append_event(run.id, "x", {"text": "é"})
+    path = folder / run.id / "events.jsonl"
+    whole = path.read_bytes()
+    middle = whole.index("é".encode()) + 1  # Half way through a character
+    path.write_bytes(whole[:middle])
+    reader = store.follow(run.id)
+    assert reader.read() == []
+    path.write_bytes(whole)
+    assert [event.data for event in reader.read()] == [{"text": "é"}]
+
+
+def test_following_skips_a_damaged_line(folder, store):
+    run = record()
+    store.create(run)
+    store.append_event(run.id, "x", {})
+    with open(folder / run.id / "events.jsonl", "a") as file:
+        file.write("{\n")
+    store.append_event(run.id, "x", {})
+    assert [event.seq for event in store.follow(run.id).read()] == [1, 2]
+
+
+def test_following_an_unknown_run(store):
+    with pytest.raises(KeyError):
+        store.follow("20260101-000000-abcdef")
+
+
+def test_view_leaves_out_conversations_and_secrets(store):
+    run = record()
+    run.answer = SECRET
+    run.steps["a"] = {
+        "status": "running", "output": SECRET, "messages": "[]",
+        "iterations": [{"input": "i", "output": "o", "messages": "[]"}],
+    }
+    view = store.view(run)
+    assert view["id"] == run.id and view["answer"] == "[hidden]"
+    assert view["steps"]["a"] == {
+        "status": "running", "output": "[hidden]", "iterations": 1,  # What each did is in its events
+    }
+    run.status = "interrupted"
+    assert store.view(run)["steps"]["a"]["status"] == "cancelled"
+    assert run.steps["a"]["status"] == "running" and run.steps["a"]["messages"] == "[]"
+
+
+def test_summaries_read_finished_runs_once(folder, store):
+    done, going, lost = record(), record(), record()
+    for run in (done, going, lost):
+        store.create(run)
+    done.status, done.finished_at = "completed", "2026-01-01T00:00:00+00:00"
+    store.save(done)
+    path = folder / lost.id / "run.json"
+    old = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+    data = json.loads(path.read_text())
+    path.write_text(json.dumps({**data, "updated_at": old}))
+    found = {run.id: run.status for run in store.summaries()}
+    assert found == {done.id: "completed", going.id: "running", lost.id: "interrupted"}
+
+    (folder / done.id / "run.json").write_text("{")  # Not read again
+    going.status = "failed"
+    store.save(going)
+    store.save(lost)  # Its program was only paused
+    found = {run.id: run.status for run in store.summaries()}
+    assert found == {done.id: "completed", going.id: "failed", lost.id: "running"}

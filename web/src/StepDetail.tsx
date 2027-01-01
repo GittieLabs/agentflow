@@ -1,0 +1,126 @@
+import { memo, useState } from "react";
+import type { Step, StepRecord } from "./api";
+import { Markdown } from "./Markdown";
+import type { Item, Round, ToolItem } from "./run";
+import { asText, duration } from "./text";
+
+const AT_FIRST = 200;
+
+interface Props {
+  step: Step;
+  record?: StepRecord;
+  rounds: Round[];
+  words: string;
+  labels: Record<string, string>;
+}
+
+export function StepDetail({ step, record, rounds, words, labels }: Props) {
+  const [shown, setShown] = useState(AT_FIRST);
+  const all = rounds.flatMap((round, index) => rowsOf(round, index, step.repeats ? round.output : record?.output));
+  const items = all.slice(-shown);
+  const tokens = Object.values(record?.tokens ?? {}).reduce((sum, count) => sum + count, 0);
+  return (
+    <section className="detail" aria-label={step.id}>
+      <header>
+        <h3>{step.id}</h3>
+        <p>
+          {words}. {step.agent ? `Agent: ${step.agent}.` : `Handler: ${step.handler}.`}
+          {tokens > 0 && ` ${tokens.toLocaleString("en-US")} tokens.`}
+        </p>
+      </header>
+      {!record && <p className="quiet">This step hasn't started.</p>}
+      {record?.error && <p className="notice bad">{record.error}</p>}
+      {record?.input && <Text title="Input" text={record.input} open={!record.output} />}
+      {all.length > 0 && (
+        <div className="activity">
+          <h4>What it did</h4>
+          {all.length > shown && (
+            <button className="plain" onClick={() => setShown(shown + AT_FIRST)}>
+              Show earlier ({all.length - shown})
+            </button>
+          )}
+          <ol>
+            {items.map(({ key, index, item, text }, position) => (
+              <li key={key}>
+                {step.repeats && index !== items[position - 1]?.index && <h5>Item {index + 1}</h5>}
+                {item && <Activity item={item} label={item.kind === "tool" ? labels[item.tool] ?? item.tool : ""} />}
+                {text && <Text {...text} />}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+      {record?.output && <Text title="Output" text={record.output} open />}
+    </section>
+  );
+}
+
+interface Row {
+  key: string;
+  index: number;
+  item?: Item;
+  text?: { title: string; text: string };
+}
+
+/** What to show for one repetition: its input, what it did, and its output. */
+function rowsOf(round: Round, index: number, output?: string): Row[] {
+  let items = round.items;
+  const last = items.at(-1);
+  if (last?.kind === "said" && output && last.text.trim() === output.trim()) { // Shown as the output
+    items = [...items.slice(0, -1), ...(last.thinking ? [{ ...last, text: "" }] : [])];
+  }
+  return [
+    ...(round.input ? [{ key: `${index} in`, index, text: { title: "Input", text: round.input } }] : []),
+    ...items.map((item) => ({ key: String(item.seq), index, item })),
+    ...(round.output ? [{ key: `${index} out`, index, text: { title: "Output", text: round.output } }] : []),
+  ];
+}
+
+const Activity = memo(function Activity({ item, label }: { item: Item; label: string }) {
+  if (item.kind === "tool") return <Tool item={item} label={label} />;
+  if (item.kind === "limit") return <p className="quiet">Reached {item.limit}, so it answered with what it had.</p>;
+  return (
+    <>
+      {item.thinking && <Text title="Thinking" text={item.thinking} />}
+      {item.text && <Markdown text={item.text} />}
+    </>
+  );
+});
+
+function Tool({ item, label }: { item: ToolItem; label: string }) {
+  const denied = item.decision && !item.decision.approved;
+  let outcome = "running";
+  if (item.result !== undefined) outcome = denied ? "denied" : item.failed ? "failed" : "done";
+  return (
+    <details className={`tool ${outcome}`} open={outcome === "failed" || outcome === "denied"}>
+      <summary>
+        <strong>{label}</strong> <span className="preview">{preview(item.input)}</span>
+        <span className="outcome">
+          {outcome}{item.endedAt && item.endedAt !== item.startedAt && ` ${duration(item.startedAt, item.endedAt)}`}
+        </span>
+      </summary>
+      {item.decision && (
+        <p className="quiet">
+          {denied ? "You denied this" : "You allowed this"}{item.decision.reason && `: ${item.decision.reason}`}
+        </p>
+      )}
+      <h5>Given</h5>
+      <pre>{asText(item.input)}</pre>
+      {item.result !== undefined && <><h5>Returned</h5><pre>{item.result}</pre></>}
+    </details>
+  );
+}
+
+function preview(input: unknown): string {
+  const values = input && typeof input === "object" ? Object.values(input) : [input];
+  return values.map((value) => (typeof value === "string" ? value : JSON.stringify(value))).join(", ").slice(0, 120);
+}
+
+export function Text({ title, text, open = false }: { title: string; text: string; open?: boolean }) {
+  return (
+    <details open={open}>
+      <summary>{title}</summary>
+      <Markdown text={text} />
+    </details>
+  );
+}

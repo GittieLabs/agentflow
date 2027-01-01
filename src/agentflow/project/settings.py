@@ -10,7 +10,7 @@ import yaml
 from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from agentflow.project.problems import Problem, closest, listed
+from agentflow.project.problems import Problem, ProjectError, closest, listed, not_permitted
 
 SETTINGS_FILE = "agentflow.yaml"
 ProviderType = Literal["anthropic", "openai", "openai-responses", "google"]
@@ -100,7 +100,11 @@ def load_settings(folder: Path) -> tuple[ProjectSettings | None, list[Problem]]:
 
 def load_environment(folder: Path) -> dict[str, str]:
     """Return ``.env`` and the real environment together; the real one wins."""
-    values = dotenv_values(folder / ".env", interpolate=False)
+    path = folder / ".env"
+    try:
+        values = dotenv_values(path, interpolate=False)
+    except PermissionError as exc:
+        raise ProjectError([not_permitted(path)]) from exc
     return {**{k: v for k, v in values.items() if v is not None}, **os.environ}
 
 

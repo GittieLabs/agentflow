@@ -1,0 +1,211 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, expect, test } from "vitest";
+import { App } from "./App";
+import { arrange, stepState } from "./Graph";
+import { FakeEventSource, serve } from "./testing";
+import { visible } from "./text";
+
+const step = (id: string, next: string[] = [], repeats = false) => ({ id, agent: id, handler: null, repeats, next });
+const progress = (status: string, changes = {}) => ({ status, input: "in", output: "", error: null, iterations: 0, tokens: {}, ...changes });
+const RUN = {
+  id: "1", kind: "workflow", target: "report", message: "tea", variables: { topic: "x" }, status: "running",
+  started_at: new Date(Date.now() - 5000).toISOString(), updated_at: "", finished_at: null as string | null,
+  tokens: { input_tokens: 8000, output_tokens: 100 }, answer: "", error: null as string | null,
+  steps: { draft: progress("completed", { output: "first draft" }), check: progress("running") } as Record<string, any>,
+  graph: [step("draft", ["check"]), step("check")],
+};
+const approval = (id: string, input: object, changes = {}) => ({
+  id, tool: "send_email", label: "Send email", agent: "sender", node: "check", input, asked_at: "", ...changes,
+});
+let made: ReturnType<typeof serve>;
+let answers: Parameters<typeof serve>[0];
+beforeEach(() => {
+  answers = {
+    "GET /api/session": { status: 204 }, "GET /api/runs": { body: { runs: [] } },
+    "GET /api/project": { body: { name: "Helper", problems: [], restart_needed: [], agents: [], tool_labels: { search: "Search documents" },
+      workflows: [{ name: "report", description: "", variables: ["topic"], graph: RUN.graph }] } },
+  };
+});
+async function watch(run = {}, approvals: object[] = [], mine = true) {
+  history.replaceState(null, "", "/#/run/1");
+  made = serve(answers);
+  render(<App />);
+  await waitFor(() => expect(FakeEventSource.open).toHaveLength(1));
+  send("state", { run: { ...RUN, ...run }, approvals, mine });
+}
+const send = (type: string, data: unknown) => act(() => FakeEventSource.open[0]!.send(type, data));
+const ended = { status: "completed", finished_at: new Date().toISOString(), answer: "The **answer**" };
+
+test("a running run", async () => {
+  await watch();
+  const header = (await screen.findByRole("heading", { name: "report" })).closest("header")!;
+  expect(header.textContent).toContain("Running");
+  expect(header.textContent).toContain("8,100 tokens");
+  expect(header.textContent).toMatch(/[56]\.\ds/);
+  expect(screen.queryByRole("button", { name: "Run again" })).toBeNull();
+  answers["POST /api/runs/1/stop"] = { status: 202 };
+  await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+  expect(made.at(-1)!.slice(0, 2)).toEqual(["POST", "/api/runs/1/stop"]);
+  expect(screen.getByText(/tool that is already running may still finish/i)).toBeTruthy();
+});
+
+test("a run started in a terminal can't be stopped here", async () => {
+  await watch({}, [], false);
+  await screen.findByRole("heading", { name: "report" });
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  expect(screen.getByText(/started in a terminal/i)).toBeTruthy();
+});
+
+test("a finished run can be run again, after looking at the form", async () => {
+  await watch(ended);
+  expect((await screen.findByRole("region", { name: "Answer" })).textContent).toContain("The answer");
+  expect(document.querySelector(".answer strong")!.textContent).toBe("answer");
+  expect(FakeEventSource.open).toHaveLength(0); // Nothing more will come
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Run again" }));
+  expect(location.hash).toBe("#/workflow/report");
+  expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe("tea");
+  expect((screen.getByLabelText("topic") as HTMLInputElement).value).toBe("x");
+  expect(made.filter(([method]) => method === "POST")).toEqual([]);
+});
+
+test("text from a model is never treated as HTML", async () => {
+  const text = '<img src=x onerror="alert(1)">';
+  await watch({ ...ended, answer: text });
+  expect((await screen.findByRole("region", { name: "Answer" })).textContent).toContain(text);
+  expect(document.querySelector("img[src=x]")).toBeNull();
+});
+
+test("the running step is shown until a person picks one", async () => {
+  await watch();
+  const detail = await screen.findByRole("region", { name: "check" });
+  expect(detail.textContent).toContain("in");
+  const steps = screen.getByRole("list", { name: "Steps" });
+  await userEvent.click(within(steps).getByRole("button", { name: /draft/ }));
+  expect(screen.getByRole("region", { name: "draft" }).textContent).toContain("first draft");
+  send("state", { run: { ...RUN, ...ended }, approvals: [], mine: false });
+  expect(screen.getByRole("region", { name: "draft" })).toBeTruthy();
+});
+
+test("tools, replies and thinking of a step", async () => {
+  await watch();
+  await screen.findByRole("region", { name: "check" });
+  const at = (seconds: number) => `2026-01-01T00:00:0${seconds}.000Z`;
+  send("events", [
+    { seq: 1, time: at(1), type: "llm_call_completed", data: { node: "check", text: "Looking", thinking: "I should search" } },
+    { seq: 2, time: at(2), type: "tool_called", data: { node: "check", id: "1", tool: "search", input: { query: "Q4" } } },
+    { seq: 3, time: at(4), type: "tool_result", data: { node: "check", id: "1", tool: "search", result: "found it", is_error: false } },
+  ]);
+  const detail = screen.getByRole("region", { name: "check" });
+  for (const text of ["Looking", "I should search", "Search documents", "Q4", "found it", "2.0s"]) {
+    expect(detail.textContent).toContain(text);
+  }
+});
+
+test("each item of a repeated step", async () => {
+  const graph = [step("check", [], true)];
+  await watch({ graph, steps: { check: progress("running", { input: "", iterations: 2 }) } });
+  await screen.findByRole("region", { name: "check" });
+  send("events", [0, 1].map((index) => ({
+    seq: index + 1, time: "", type: "foreach_iteration",
+    data: { node: "check", index, total: 3, input: `given ${index};`, output: `made ${index};` },
+  })));
+  const detail = screen.getByRole("region", { name: "check" }).textContent!;
+  const order = ["Item 1", "given 0;", "made 0;", "Item 2", "given 1;", "made 1;"].map((text) => detail.indexOf(text));
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+  expect(order).not.toContain(-1);
+});
+
+test("a step's last reply isn't shown again above its output", async () => {
+  await watch({ steps: { check: progress("completed", { output: "The end" }) } });
+  await userEvent.click(within(await screen.findByRole("list", { name: "Steps" })).getByRole("button", { name: /check/ }));
+  send("events", ["Looking", "The end"].map((text, index) => ({
+    seq: index + 1, time: "", type: "llm_call_completed", data: { node: "check", text, thinking: `thought ${index}` },
+  })));
+  const detail = screen.getByRole("region", { name: "check" }).textContent!;
+  expect(detail.split("The end")).toHaveLength(2);
+  for (const text of ["Looking", "thought 0", "thought 1"]) expect(detail).toContain(text);
+});
+
+test("only the latest activity is shown at first", async () => {
+  await watch();
+  await screen.findByRole("region", { name: "check" });
+  send("events", Array.from({ length: 450 }, (_, index) => ({
+    seq: index + 1, time: "", type: "llm_call_completed", data: { node: "check", text: `reply ${index};`, thinking: "" },
+  })));
+  const detail = screen.getByRole("region", { name: "check" });
+  expect(detail.textContent).toContain("reply 449;");
+  expect(detail.textContent).not.toContain("reply 249;");
+  await userEvent.click(within(detail).getByRole("button", { name: /show earlier/i }));
+  expect(detail.textContent).toContain("reply 249;");
+});
+
+test("approvals of every step, answered one by one", async () => {
+  answers["POST /api/runs/1/approvals/a"] = { status: 204 };
+  answers["POST /api/runs/1/approvals/b"] = { status: 409, body: { message: "This was already answered, or the run has ended." } };
+  answers["GET /api/runs"] = { body: { runs: [{ ...RUN, waiting: 2 }] } };
+  await watch({}, [approval("a", { to: "x@example.com", count: 3 }), approval("b", {}, { node: "draft" })]);
+  const [first, second] = await screen.findAllByRole("article");
+  for (const text of ["Send email", "send_email", "sender", "check", "x@example.com", "3"]) expect(first!.textContent).toContain(text);
+  await waitFor(() => expect(document.title).toBe("(2) Approval needed, Helper"));
+  expect(document.activeElement === document.body).toBe(true); // Typing can't answer by accident
+
+  await userEvent.click(within(first!).getByRole("button", { name: "Deny" }));
+  await userEvent.type(within(first!).getByLabelText(/reason/i), "wrong person");
+  await userEvent.click(within(first!).getByRole("button", { name: "Deny" }));
+  expect(made.at(-1)).toEqual(["POST", "/api/runs/1/approvals/a", { approved: false, reason: "wrong person" }]);
+  expect((within(first!).getByRole("button", { name: "Allow" }) as HTMLButtonElement).disabled).toBe(true);
+
+  await userEvent.click(within(second!).getByRole("button", { name: "Allow" }));
+  expect(made.at(-1)![2]).toEqual({ approved: true, reason: "" });
+  expect(await within(second!).findByText(/already answered/i)).toBeTruthy();
+});
+
+test("hidden characters in an approval are shown", async () => {
+  await watch({}, [approval("a", { "t\u200bo": "abc\u202egpj.exe\nline two\u3164\u{e0041}" })]);
+  const text = (await screen.findByRole("article")).textContent;
+  for (const code of ["t\\u200bo", "abc\\u202egpj.exe", "\\u3164", "\\u{e0041}"]) expect(text).toContain(code);
+  expect(text).toContain("\nline two");
+  expect(visible("Ordinary — “text”, é, 日本語, ٣, \t.")).toBe("Ordinary — “text”, é, 日本語, ٣, \\u0009.");
+});
+
+test("a lost connection is mentioned until it returns", async () => {
+  await watch();
+  await screen.findByRole("heading", { name: "report" });
+  act(() => { FakeEventSource.open[0]!.readyState = 0; FakeEventSource.open[0]!.onerror!(); });
+  expect(screen.getByText(/reconnecting/i)).toBeTruthy();
+  act(() => FakeEventSource.open[0]!.onopen!());
+  expect(screen.queryByText(/reconnecting/i)).toBeNull();
+});
+
+test("a run that doesn't exist", async () => {
+  history.replaceState(null, "", "/#/run/1");
+  serve(answers); // The stream's address gives 404
+  render(<App />);
+  await waitFor(() => expect(FakeEventSource.open).toHaveLength(1));
+  act(() => { const source = FakeEventSource.open[0]!; source.close(); source.onerror!(); });
+  expect(await screen.findByText(/isn't here any more/i)).toBeTruthy();
+});
+
+test("steps are arranged left to right, in words as well as colour", () => {
+  const graph = [step("a", ["b", "c"]), step("b", ["d"]), step("c", ["d"]), step("d")];
+  const at = Object.fromEntries(arrange(graph).map(({ id, x, y }) => [id, { x, y }]));
+  expect(at.a!.x).toBeLessThan(at.b!.x);
+  expect(at.b!.x).toBeLessThan(at.d!.x);
+  expect(at.b!.y).not.toBe(at.c!.y);
+
+  const run = { ...RUN, steps: { a: progress("running", { iterations: 2 }) } } as any;
+  const repeated = step("a", [], true);
+  expect(stepState(run, repeated, [], 8)).toEqual({ state: "running", words: "Running, 3 of 8" });
+  expect(stepState(run, repeated, [approval("x", {}, { node: "a" })] as any, 8).words).toBe("Needs approval, 3 of 8");
+  expect(stepState(run, step("b"), []).words).toBe("Waiting");
+  expect(stepState({ ...run, status: "failed" }, step("b"), []).words).toBe("Not run");
+  expect(stepState({ ...RUN, steps: { a: progress("failed") } } as any, step("a"), []).words).toBe("Failed");
+});
+
+test("runs saved before graphs were kept still show their steps", async () => {
+  await watch({ ...ended, graph: [] });
+  const steps = await screen.findByRole("list", { name: "Steps" });
+  expect(within(steps).getAllByRole("button")).toHaveLength(2);
+});

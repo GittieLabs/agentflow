@@ -71,6 +71,7 @@ nav:
       - Events & Telemetry: concepts/events.md
   - Guides:
       - Projects and the Command Line: guides/projects.md
+      - Using a Project in Your Browser: guides/browser.md
       - Multi-Agent Pipeline: guides/multi-agent-pipeline.md
       - Foreach Workflow (Resumes): guides/foreach-workflow.md
       - Agentic Loop: guides/agentic-loop.md

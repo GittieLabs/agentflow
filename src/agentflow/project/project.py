@@ -9,14 +9,14 @@ from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from types import TracebackType
-from typing import Any
+from typing import Any, Literal
 
 from agentflow.agent.context import ContextAssembler
 from agentflow.agent.runtime import AgentExecutor
 from agentflow.agent.tool_runner import ToolApproval, ToolApprovalRequest, ToolApprover
 from agentflow.config.loader import ConfigLoader
 from agentflow.config.resolver import ContextResolver
-from agentflow.config.schemas import AgentConfig, WorkflowConfig, WorkflowNode
+from agentflow.config.schemas import AgentConfig, WorkflowConfig
 from agentflow.events import (
     ALL_EVENTS,
     ERROR,
@@ -26,10 +26,17 @@ from agentflow.events import (
     NODE_STARTED,
     EventBus,
 )
-from agentflow.project.checks import check_project
+from agentflow.project.checks import ProjectChecker, inspect_project
+from agentflow.project.describe import (
+    ProjectDescription,
+    agent_target,
+    graph_of,
+    single_step,
+    workflow_target,
+)
 from agentflow.project.models import choose_model, create_provider
 from agentflow.project.problems import Problem, ProjectError, closest, listed
-from agentflow.project.python_files import SETUP_FILE, ProjectSetup, load_python
+from agentflow.project.python_files import SETUP_FILE, ProjectSetup, hash_files, load_python
 from agentflow.project.runs import RunEvent, RunKind, RunRecord, RunStore, now, secret_values
 from agentflow.project.settings import ProjectSettings, load_environment, load_settings
 from agentflow.protocols import LLMProvider
@@ -116,7 +123,7 @@ class Project:
         return info.label if info else name
 
     async def check(
-        self, setup: bool = False, variables: Collection[str] = ()
+        self, setup: bool = False, variables: Collection[str] = (), running: bool = False
     ) -> list[Problem]:
         """Return the project's problems, errors first.
 
@@ -124,33 +131,58 @@ class Project:
             variables: Names that will be given values when running.
             setup: Run ``project.py`` too, to know what it adds. It may connect
                 to real systems.
+            running: Be as strict as when starting a run. A missing key is then an error.
         """
         if not setup or self._setup is not None:
-            return self._check(variables=variables)[1]
+            return self._check(running, variables)[1]
         try:
             async with self:
-                return self._check(variables=variables)[1]
+                return self._check(running, variables)[1]
         except ProjectError as exc:
-            return [*exc.problems, *self._check(variables=variables)[1]]
+            return [*exc.problems, *self._check(running, variables)[1]]
+
+    def describe(self) -> ProjectDescription:
+        """Return what can be run, and what is stopping it, from the files as they are now."""
+        settings, problems, found = self._inspect(running=True, variables=None)
+        now_on_disk, loaded = hash_files(self.folder), self._python.hashes
+        description = ProjectDescription(
+            name=settings.name if settings else self.folder.name,
+            problems=problems,
+            tool_labels={info.name: info.label for info in self._python.tools.values()},
+            restart_needed=sorted(
+                name for name in {*now_on_disk, *loaded}
+                if now_on_disk.get(name) != loaded.get(name)
+            ),
+        )
+        if found is not None:
+            description.workflows = [workflow_target(found, w) for w in found.workflows.values()]
+            description.agents = [agent_target(found, name) for name in found.agents]
+        return description
 
     def _check(
-        self, running: bool = False, variables: Collection[str] = ()
+        self, running: bool = False, variables: Collection[str] | None = ()
     ) -> tuple[ProjectSettings | None, list[Problem]]:
+        return self._inspect(running, variables)[:2]
+
+    def _inspect(
+        self, running: bool, variables: Collection[str] | None
+    ) -> tuple[ProjectSettings | None, list[Problem], ProjectChecker | None]:
         settings, problems = load_settings(self.folder)
         if settings is None and not (self.folder / "context").is_dir():
-            return None, self._hide([*problems, *self._python.problems])
+            return None, self._hide([*problems, *self._python.problems]), None
         if settings is not None:
             # Providers may use keys whose names don't show that they are keys
             names = {p.api_key_env for p in settings.providers.values() if p.api_key_env}
             self.runs.add_secrets(secret_values(self._env, names))
         opened = self._setup
-        return settings, self._hide(problems + check_project(
+        found = inspect_project(
             self.folder, settings, self._python, self._env,
             running=running,
             extra_tools=opened.tool_names if opened else None,
             extra_handlers=set(opened.handlers) if opened else None,
             variables=variables,
-        ))
+        )
+        return settings, self._hide(problems + found.problems), found
 
     def _hide(self, problems: list[Problem]) -> list[Problem]:
         """Hide secrets, which an error raised by a project's code may contain."""
@@ -204,10 +236,10 @@ class Project:
         if kind == "workflow":
             workflow = loader.get_workflow(target)[0]
         else:
-            step = WorkflowNode(id=target, agent=target, on_error="abort")
-            workflow = WorkflowConfig(name=target, nodes=[step])
+            workflow = single_step(target)
 
         record = RunRecord.new(kind=kind, target=target, message=message, variables=variables)
+        record.graph = graph_of(workflow)
         agents = _Agents(self, settings, loader, workflow, record, approve or _nobody_to_ask)
         run = Run(record, self.runs, workflow, agents, self._setup.handlers, on_event)
         self.runs.create(record)
@@ -344,10 +376,17 @@ class Run:
         )
         self._task: asyncio.Task[None] | None = None
         self._cancelling = False
+        self._cancelled_as: Literal["cancelled", "interrupted"] = "cancelled"
+        self.version = 0  # Rises with every change to the record or events
 
     @property
     def id(self) -> str:
         return self._record.id
+
+    @property
+    def record(self) -> RunRecord:
+        """What is known so far."""
+        return self._record
 
     async def wait(self) -> RunRecord:
         """Wait for the run to end. Giving up waiting doesn't stop it."""
@@ -357,17 +396,23 @@ class Run:
             self._task.result()  # Raises if the record couldn't be saved
         return self._record
 
-    async def cancel(self) -> RunRecord:
+    async def cancel(
+        self, as_status: Literal["cancelled", "interrupted"] = "cancelled"
+    ) -> RunRecord:
         """Stop the run, and wait until it has stopped.
 
         A tool that isn't ``async`` can't be interrupted, and finishes on its own.
+
+        Args:
+            as_status: "interrupted" if nobody chose to stop this run.
         """
         if self._task is not None and not self._task.done() and not self._cancelling:
             self._cancelling = True
+            self._cancelled_as = as_status
             self._task.cancel()
         record = await self.wait()
         if record.status == "running":  # Cancelled before it had begun
-            self._end("cancelled")
+            self._end(self._cancelled_as)
         return record
 
     def _begin(self, on_end: Callable[[Run], None]) -> None:
@@ -381,7 +426,7 @@ class Run:
                 self._record.message, self._record.id, self._agents.variables
             )
         except asyncio.CancelledError:
-            self._end("cancelled")
+            self._end(self._cancelled_as)
         except WorkflowNodeError as exc:
             only = self._record.kind == "agent"
             cause = exc.original
@@ -413,6 +458,7 @@ class Run:
         for step in self._record.steps.values():
             if step["status"] == "running":
                 step["status"] = "cancelled"
+        self.version += 1
         self._runs.save(self._record)
 
     async def _keep_fresh(self) -> None:
@@ -432,6 +478,7 @@ class Run:
         """Record an event of this run, then pass it on."""
         self._update_steps(event_type, data)
         event = self._runs.append_event(self._record.id, event_type, data)
+        self.version += 1
         if self._on_event is not None:
             await self._on_event(event)
 
@@ -468,6 +515,7 @@ class Run:
         step["messages"] = _conversation(output.messages)
         for kept, iteration in zip(step["iterations"], output.iterations):
             kept["messages"] = _conversation(iteration.messages)
+        self.version += 1
         self._save()
 
 

@@ -36,7 +36,7 @@ LOOP_NAMES = frozenset({"loop_item", "loop_index", "loop_total", "loop_prior_res
 _LOOP_STEPS = ("__loop__", "__loop_accumulator__")
 
 
-def check_project(
+def inspect_project(
     folder: Path,
     settings: ProjectSettings | None,
     python: PythonFiles,
@@ -45,26 +45,34 @@ def check_project(
     running: bool,
     extra_tools: Collection[str] | None,
     extra_handlers: Collection[str] | None,
-    variables: Collection[str] = (),
-) -> list[Problem]:
-    """Return a project's problems, errors first.
+    variables: Collection[str] | None = (),
+) -> ProjectChecker:
+    """Read a project's files and find its problems, errors first.
 
     Args:
         running: Whether a run is about to start. A missing key is then an error.
         extra_tools: Tools added by ``project.py``, or None if it wasn't run.
         extra_handlers: The same for handlers.
-        variables: Names given with ``--var``.
+        variables: Names given with ``--var``, or None if a person will be asked for them.
     """
-    checker = _Checker(folder, settings or ProjectSettings(name=""), python)
+    checker = ProjectChecker(folder, settings or ProjectSettings(name=""), python)
     checker.setup_not_run = python.setup is not None and extra_tools is None
     checker.tools |= set(extra_tools or ())
     checker.handlers |= set(extra_handlers or ())
-    checker.filled_in = ALWAYS_FILLED_IN | set(variables)
+    checker.filled_in = None if variables is None else ALWAYS_FILLED_IN | set(variables)
     checker.check(settings, env, running)
-    return sorted(checker.problems, key=lambda problem: problem.severity != "error")
+    checker.problems.sort(key=lambda problem: problem.severity != "error")
+    return checker
 
 
-class _Checker:
+def check_project(*args: Any, **options: Any) -> list[Problem]:
+    """Like ``inspect_project``, returning only the problems."""
+    return inspect_project(*args, **options).problems
+
+
+class ProjectChecker:
+    """What was found in a project's files."""
+
     def __init__(self, folder: Path, settings: ProjectSettings, python: PythonFiles) -> None:
         self.folder = folder
         self.root = folder / settings.context
@@ -73,8 +81,9 @@ class _Checker:
         self.tools = set(python.tools)
         self.handlers = set(python.handlers)
         self.setup_not_run = False
-        self.filled_in: Collection[str] = ALWAYS_FILLED_IN
+        self.filled_in: Collection[str] | None = ALWAYS_FILLED_IN
         self.agents: dict[str, tuple[str, AgentConfig, str]] = {}  # name: file, config, prompt
+        self.workflows: dict[str, WorkflowConfig] = {}
         self.broken: set[str] = set()  # Agents and context files that exist but have errors
         self.context: dict[str, str] = {}  # Text by the name agents use for it
         self.profiles: dict[str, ContextProfile] = {}
@@ -217,6 +226,7 @@ class _Checker:
                     file, "name", "Rename one of them.",
                 )
             files.setdefault(config.name, file)
+            self.workflows.setdefault(config.name, config)
             repeated |= {node.agent for node in config.nodes if node.foreach and node.agent}
             self.check_steps(file, config)
         return repeated
@@ -368,19 +378,11 @@ class _Checker:
     def check_prompt(
         self, file: str, config: AgentConfig, prompt: str, repeated: Collection[str]
     ) -> None:
-        texts = [prompt]
-        waiting, included = list(config.context_files), set()
-        while waiting:
-            name = waiting.pop()
-            if name in included:
-                continue
-            included.add(name)
-            texts.append(self.context.get(name, ""))
-            if profile := self.profiles.get(name):
-                waiting += profile.includes
-                waiting += [n for c in profile.conditional_includes for n in c.include_list()]
-        used = {name for text in texts for name in PromptTemplate(text).variables()}
-        unfilled = used - set(self.filled_in)
+        unfilled = self.names_used(config, prompt)
+        if self.filled_in is None:
+            unfilled &= LOOP_NAMES
+        else:
+            unfilled -= set(self.filled_in)
         if config.name in repeated:
             unfilled -= LOOP_NAMES
         for name in sorted(unfilled):
@@ -392,6 +394,21 @@ class _Checker:
                 f"Nothing fills in {{{{{name}}}}}, so the model would see it as written.",
                 file, None, fix,
             )
+
+    def names_used(self, config: AgentConfig, prompt: str) -> set[str]:
+        """Return every ``{{name}}`` an agent's prompt might contain."""
+        texts = [prompt]
+        waiting, included = list(config.context_files), set()
+        while waiting:
+            name = waiting.pop()
+            if name in included:
+                continue
+            included.add(name)
+            texts.append(self.context.get(name, ""))
+            if profile := self.profiles.get(name):
+                waiting += profile.includes
+                waiting += [n for c in profile.conditional_includes for n in c.include_list()]
+        return {name for text in texts for name in PromptTemplate(text).variables()}
 
     # ── The rest ─────────────────────────────────────────────────────────────
 

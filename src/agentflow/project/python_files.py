@@ -1,6 +1,7 @@
 """Loading a project's own Python: ``tools/`` and ``project.py``."""
 from __future__ import annotations
 
+import hashlib
 import importlib
 import inspect
 import sys
@@ -41,6 +42,7 @@ class PythonFiles:
     handlers: dict[str, HandlerInfo] = field(default_factory=dict)
     setup: Callable[[ProjectSetup], AbstractAsyncContextManager[Any]] | None = None
     problems: list[Problem] = field(default_factory=list)
+    hashes: dict[str, str] = field(default_factory=dict)  # Of the files as they were loaded
 
 
 class ProjectSetup:
@@ -102,7 +104,7 @@ def load_python(folder: Path) -> PythonFiles:
         package.__path__ = [str(folder / "tools")]
         sys.modules["tools"] = package
 
-    found = PythonFiles()
+    found = PythonFiles(hashes=hash_files(folder))
     sources: dict[tuple[str, str], str] = {}
     for path in sorted((folder / "tools").glob("*.py")):
         if path.name.startswith("_"):
@@ -145,6 +147,18 @@ def load_python(folder: Path) -> PythonFiles:
                 "error", "This file has no usable setup function.", SETUP_FILE, fix=_SETUP_FIX
             ))
     return found
+
+
+def hash_files(folder: Path) -> dict[str, str]:
+    """Hash the files that are read only once, when a project is created."""
+    hashes = {}
+    for path in (*(folder / "tools").rglob("*.py"), folder / SETUP_FILE, folder / ".env"):
+        try:
+            content = path.read_bytes()
+        except OSError:
+            continue
+        hashes[path.relative_to(folder).as_posix()] = hashlib.sha256(content).hexdigest()
+    return hashes
 
 
 def _forget_loaded_project() -> None:

@@ -1,0 +1,116 @@
+import { useEffect, useState } from "react";
+import { asApiError, call, runPath, type Draft, type Project, type Step } from "./api";
+import { Approvals } from "./Approvals";
+import { Graph, stepState } from "./Graph";
+import { useNow, useRun } from "./live";
+import { Markdown } from "./Markdown";
+import { StepDetail } from "./StepDetail";
+import { duration, STATUS_WORDS } from "./text";
+
+interface Props {
+  id: string;
+  project: Project;
+  onRunAgain: (draft: Draft) => void;
+  onChanged: () => void;
+  onSignedOut: () => void;
+}
+
+export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Props) {
+  const { state, activity, totals, connection } = useRun(id, onSignedOut);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [stopping, setStopping] = useState(false);
+  const [problem, setProblem] = useState("");
+  const running = state?.run.status === "running";
+  const now = useNow(running);
+  const waiting = state?.approvals.length ?? 0;
+
+  const status = state?.run.status;
+  useEffect(() => {
+    if (status) onChanged();
+  }, [status, waiting, onChanged]);
+
+  if (connection === "missing") {
+    return <section><h2>This run isn't here any more</h2><p>Its files may have been deleted.</p></section>;
+  }
+  if (!state) return <p>{connection === "lost" ? "Reconnecting…" : "Loading…"}</p>;
+
+  const { run, approvals, mine } = state;
+  // Runs saved by 0.14.0 don't have a graph
+  const steps: Step[] = run.graph.length ? run.graph : Object.keys(run.steps).map((name) => (
+    { id: name, agent: name, handler: null, repeats: false, next: [] }
+  ));
+  const shown = Object.fromEntries(
+    steps.map((step) => [step.id, stepState(run, step, approvals, totals[step.id])]),
+  );
+  const active = steps.find(({ id: name }) => ["running", "held"].includes(shown[name]!.state));
+  const failed = steps.find(({ id: name }) => shown[name]!.state === "failed");
+  const step = steps.find(({ id: name }) => name === picked)
+    ?? active ?? failed ?? steps.findLast(({ id: name }) => run.steps[name]) ?? steps[0];
+  const tokens = Object.values(run.tokens).reduce((sum, count) => sum + count, 0);
+
+  const stop = async () => {
+    setStopping(true);
+    setProblem("");
+    try {
+      await call(runPath(id, "stop"), {});
+    } catch (error) {
+      setStopping(false);
+      setProblem(asApiError(error).message);
+    }
+  };
+  return (
+    <section className="run">
+      <header>
+        <div>
+          <h2>{run.target}</h2>
+          <p>
+            <span className={`state ${waiting ? "held" : run.status}`}>
+              {waiting ? "Waiting for your approval" : STATUS_WORDS[run.status]}
+            </span>
+            <span>{duration(run.started_at, run.finished_at ?? now)}</span>
+            <span>{tokens.toLocaleString("en-US")} tokens</span>
+          </p>
+        </div>
+        {running && mine && <button onClick={stop} disabled={stopping}>Stop</button>}
+        {!running && (
+          <button onClick={() => onRunAgain({ ...run })}>Run again</button>
+        )}
+      </header>
+      {connection === "lost" && <p className="notice" role="status">Connection lost. Reconnecting…</p>}
+      {running && stopping && <p className="notice">Stopping. A tool that is already running may still finish.</p>}
+      {running && !mine && (
+        <p className="notice">This was started in a terminal, so stop it and answer its questions there.</p>
+      )}
+      {problem && <p className="notice bad" role="alert">{problem}</p>}
+      <Approvals runId={id} approvals={approvals} />
+      {run.error && <p className="notice bad">{run.error}</p>}
+      <p className="asked">{run.message}</p>
+      {Object.entries(run.variables).length > 0 && (
+        <p className="quiet">{Object.entries(run.variables).map(([key, value]) => `${key}: ${value}`).join(", ")}</p>
+      )}
+      {steps.length > 1 && (
+        <Graph steps={steps} shown={shown} selected={step?.id} onSelect={setPicked} />
+      )}
+      {run.answer && (
+        <section aria-label="Answer" className="answer"><h3>Answer</h3><Markdown text={run.answer} original /></section>
+      )}
+      <div className="steps">
+        <ol aria-label="Steps">
+          {steps.map(({ id: name }) => (
+            <li key={name}>
+              <button aria-pressed={name === step?.id} onClick={() => setPicked(name)}>
+                {name} <span className={`state ${shown[name]!.state}`}>{shown[name]!.words}</span>
+              </button>
+            </li>
+          ))}
+        </ol>
+        {step && (
+          <StepDetail
+            key={step.id} step={step} record={run.steps[step.id]} rounds={activity[step.id] ?? []}
+            words={shown[step.id]!.words} labels={project.tool_labels}
+          />
+        )}
+      </div>
+    </section>
+  );
+}
