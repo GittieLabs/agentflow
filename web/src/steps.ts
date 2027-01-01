@@ -7,7 +7,7 @@ export type EditedStep = StepValues & { was: string | null };
 export const RUN = "__initial__";
 export const ITEM = "__loop__";
 export const SO_FAR = "__loop_accumulator__";
-const FIELDS = ["id", "agent", "handler", "inputs", "repeats", "next", "parallel", "stops_run"] as const;
+const FIELDS = ["id", "agent", "handler", "inputs", "repeats", "next", "when", "stops_run"] as const;
 
 const source = (step: string, name: string, value: string, artifact: string | null = null): Source =>
   ({ name, value, step, artifact });
@@ -18,7 +18,7 @@ export const result = (step: string, artifact: string, name = "message") =>
 export const theRunsMessage = source(RUN, "message", "");
 
 const BLANK: Omit<EditedStep, "id"> = {
-  agent: null, handler: null, inputs: [theRunsMessage], repeats: null, next: [], parallel: false,
+  agent: null, handler: null, inputs: [theRunsMessage], repeats: null, next: [], when: "ready",
   stops_run: true, // Otherwise a later step could take an error for an answer
   others: {}, was: null,
 };
@@ -187,12 +187,25 @@ function renameAll(steps: EditedStep[], names: Map<string, string>): EditedStep[
   }));
 }
 
+/** Start some steps as soon as they're ready. */
+export const allReady = (steps: EditedStep[], ids: string[]): EditedStep[] =>
+  steps.map((step) => (ids.includes(step.id) ? { ...step, when: "ready" } : step));
+
+/** Steps, or changes to one, that version 0.18.0 kept in the tab. It only knew whether a step ran with its group. */
+export function converted<Values extends object>(older: Values): Values {
+  const { mode, ...others } = ("others" in older ? older.others : {}) as StepValues["others"];
+  const isReady = mode === "async";
+  return Object.fromEntries(Object.entries(older).map(([name, value]) => (
+    name === "parallel" ? ["when", value ? "group" : isReady ? "ready" : "turn"]
+      : name === "others" && isReady ? [name, others] : [name, value]))) as Values;
+}
+
 // ── When someone else has changed the file ───────────────────────────────────
 
 /** Settings that only make sense together, and how to speak of them. */
 const TOGETHER: [(typeof FIELDS)[number][], (id: string) => string][] = [
   [["agent", "handler"], (id) => `what ${id} does`], [["inputs"], (id) => `what ${id} receives`],
-  [["repeats"], (id) => `what ${id} repeats for`], [["parallel"], (id) => `when ${id} runs`],
+  [["repeats"], (id) => `what ${id} repeats for`], [["when"], (id) => `when ${id} runs`],
   [["stops_run"], (id) => `what happens if ${id} fails`],
 ];
 

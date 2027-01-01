@@ -10,7 +10,7 @@ import { applyChanges, output, result, type EditedStep } from "./steps";
 const RUN = { name: "message", value: "", step: "__initial__", artifact: null };
 const text = (value: string, name = "message"): Source => ({ name, value, step: null, artifact: null });
 const step = (id: string, next: string[], inputs: Source[], more: Partial<StepValues> = {}): StepValues => ({
-  id, agent: "writer", handler: null, inputs, repeats: null, next, parallel: false, stops_run: false, others: {}, ...more,
+  id, agent: "writer", handler: null, inputs, repeats: null, next, when: "turn", stops_run: false, others: {}, ...more,
 });
 const CHOICES = {
   handlers: [{ name: "split", label: "Split", description: "", lists: ["items", "rest"] }], agents: ["writer"],

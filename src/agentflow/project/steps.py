@@ -10,6 +10,7 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from agentflow.project.describe import WHEN
 from agentflow.project.details import Source, source_of
 from agentflow.project.settings_text import CantEdit
 from agentflow.workflow.node import is_plain_text
@@ -17,10 +18,11 @@ from agentflow.workflow.node import is_plain_text
 __all__ = ["SETTINGS", "Source", "StepProblem", "StepValues", "apply_steps", "steps_of"]
 
 STEP_FIELDS = (
-    "id", "agent", "handler", "inputs", "repeats", "next", "parallel", "stops_run",
+    "id", "agent", "handler", "inputs", "repeats", "next", "when", "stops_run",
 )
-SETTINGS = {"repeats": "foreach", "parallel": "mode", "stops_run": "on_error"}  # Others match
+SETTINGS = {"repeats": "foreach", "when": "mode", "stops_run": "on_error"}  # Others match
 _WITH_A_FIELD = ("id", "agent", "handler", "inputs", "foreach", "next")
+_MODES = {when: mode for mode, when in WHEN.items() if mode != "sync"}  # It needs no setting
 _UNUSED = "inputs that aren't used"
 _NAME = re.compile(r"[^\W_][\w-]{0,59}")
 _LIST_NAME = "Give the name of the list that the step makes, without full stops."
@@ -39,7 +41,7 @@ class StepValues:
     inputs: list[Source]
     repeats: Source | None
     next: list[str]
-    parallel: bool
+    when: str  # One of WHEN
     stops_run: bool
     others: dict[str, Any] = field(default_factory=dict)  # Settings that have no field
 
@@ -84,8 +86,10 @@ def _step_of(node: dict[Any, Any], is_first: bool) -> StepValues:
         str(name): value for name, value in node.items()
         if name not in (*_WITH_A_FIELD, "mode", "on_error", "onError")
     }
-    if node.get("mode", "sync") not in ("sync", "parallel"):
-        others["mode"] = node["mode"]
+    mode = node.get("mode", "sync")
+    when = WHEN.get(mode) if isinstance(mode, str) else None
+    if when is None:
+        others["mode"] = mode
     given = node.get("inputs")
     inputs = given if isinstance(given, dict) else {}
     if "message" in inputs and len(inputs) > 1:
@@ -98,7 +102,7 @@ def _step_of(node: dict[Any, Any], is_first: bool) -> StepValues:
         handler=_text(node.get("handler")),
         inputs=sources or ([Source("message", "", "__initial__")] if is_first else []),
         repeats=source_of("", str(repeats)) if repeats else None,
-        next=_next(node), parallel=node.get("mode") == "parallel",
+        next=_next(node), when=when or "turn",
         stops_run=node.get(_on_error(node)) == "abort", others=others,
     )
 
@@ -274,6 +278,11 @@ def _check_switch(setting: str) -> Callable[[StepValues, Any, Refuse], None]:
     return check
 
 
+def _check_when(now: StepValues, value: Any, refuse: Refuse) -> None:
+    if value not in list(WHEN.values()):
+        raise _Wrong("mode", _UNREADABLE)
+
+
 def _check_repeats(now: StepValues, value: Any, refuse: Refuse) -> None:
     if value is None:
         return
@@ -345,7 +354,7 @@ def _check_text(setting: str, value: Any, refuse: Refuse) -> None:
 _CHECKS: dict[str, Callable[[StepValues, Any, Refuse], None]] = {
     "id": _check_name, "agent": _check_does("agent"), "handler": _check_does("handler"),
     "inputs": _check_inputs, "repeats": _check_repeats, "next": _check_next,
-    "parallel": _check_switch("mode"), "stops_run": _check_switch("on_error"),
+    "when": _check_when, "stops_run": _check_switch("on_error"),
 }
 
 
@@ -377,8 +386,8 @@ def _changed(node: dict[Any, Any], now: StepValues, new: Mapping[str, Any]) -> d
         put(other, None)
     if "repeats" in differs:
         put("foreach", differs["repeats"] and differs["repeats"]["value"])
-    if "parallel" in differs:
-        put("mode", "parallel" if differs["parallel"] else None)
+    if "when" in differs:
+        put("mode", _MODES.get(differs["when"]))
     if "inputs" in differs:
         put("inputs", _inputs(now, differs["inputs"]))
     if "next" in differs:

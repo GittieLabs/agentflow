@@ -167,7 +167,7 @@ export interface StepValues {
   inputs: Source[];
   repeats: Source | null;
   next: string[];
-  parallel: boolean;
+  when: When;
   stops_run: boolean;
   /** Settings that have no field. */
   others: Values;

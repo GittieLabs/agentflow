@@ -148,6 +148,25 @@ test("changes to steps can be put onto a file that was changed elsewhere", async
   expect(text).toContain("on_error: abort");
 });
 
+test("the diagram is drawn in its place from the start", async ({ page }) => {
+  await page.addInitScript(() => {
+    const seen = new Set<number>();
+    Object.assign(window, { seen });
+    const look = () => {
+      const graph = document.querySelector(".graph");
+      const box = graph?.querySelector("button.step");
+      if (box) seen.add(Math.round(box.getBoundingClientRect().y - graph!.getBoundingClientRect().y));
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  await page.goto("/#/edit/workflow/Article");
+  await page.reload();
+  await expect(page.locator(".graph button.step").first()).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => [...(window as unknown as { seen: Set<number> }).seen])).toHaveLength(1);
+});
+
 test("the diagram can't be dragged out of sight, and can be made taller", async ({ page }) => {
   await page.goto("/#/edit/workflow/Inserting");
   const graph = page.locator(".graph");
@@ -171,7 +190,6 @@ test("the diagram can't be dragged out of sight, and can be made taller", async 
     const after = await place();
     expect(Math.abs(after.x - before.x), `dragged by ${by.x}, ${by.y}`).toBeLessThan(3);
     expect(Math.abs(after.y - before.y), `dragged by ${by.x}, ${by.y}`).toBeLessThan(3);
-    if (process.env.WHY) console.log(JSON.stringify([by, before, after]));
   }
   const frame = (await graph.boundingBox())!;
 

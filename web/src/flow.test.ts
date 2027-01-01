@@ -62,7 +62,7 @@ describe("a step", () => {
   });
   it("is the same from the editor", () => {
     const [edited] = applyChanges([{
-      id: "b", agent: "w", handler: null, next: [], stops_run: true, others: {}, parallel: true,
+      id: "b", agent: "w", handler: null, next: [], stops_run: true, others: {}, when: "group",
       inputs: [output("a"), { name: "rules", value: "Secret", step: null, artifact: null }], repeats: result("a", "items", ""),
     }], null);
     expect(asStep(edited!)).toEqual(step("b", [], {

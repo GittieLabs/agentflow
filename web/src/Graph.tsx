@@ -132,7 +132,6 @@ function Diagram({ steps, shown, selected, onSelect, fill }: Props) {
       data: { points, label: "", at: points[0]! },
     });
   }
-  const look = useLooking(frame, { width, height });
   const fitting = Math.min(height + 4 * EDGE, 420);
   const set = useRef("");
   useLayoutEffect(() => {
@@ -140,6 +139,7 @@ function Diagram({ steps, shown, selected, onSelect, fill }: Props) {
     if (style.height !== set.current) return; // A person has chosen another
     style.height = set.current = `${fitting}px`;
   }, [fitting]);
+  const look = useLooking(frame, { width, height });
   return (
     <div className="diagram">
       <div className="buttons small">
@@ -157,12 +157,12 @@ function Diagram({ steps, shown, selected, onSelect, fill }: Props) {
           look.move(...by);
         }}
       >
-        <ReactFlow
-          nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES}
+        {look.start && <ReactFlow
+          nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES} defaultViewport={look.start}
           translateExtent={look.extent} minZoom={ZOOM.least} maxZoom={ZOOM.most}
           nodesDraggable={false} nodesConnectable={false} nodesFocusable={false} edgesFocusable={false} disableKeyboardA11y
           elementsSelectable={false} zoomOnScroll={false} preventScrolling={false} zoomOnDoubleClick={false}
-        />
+        />}
       </div>
       <div className="below">
         <Key
@@ -190,10 +190,15 @@ function Key({ passes, order, farther }: { passes: boolean; order: boolean; fart
   );
 }
 
+const NO_SPACE = { width: 0, height: 0 };
+
 /** Looking around a diagram: buttons above it, and a map when some of it is out of view. */
 function useLooking(element: RefObject<HTMLElement | null>, size: { width: number; height: number }) {
   const { setViewport, getViewport } = useReactFlow();
-  const [frame, setFrame] = useState({ width: 0, height: 0 }); // Until it has been measured
+  const [measured, setFrame] = useState<{ width: number; height: number }>();
+  const frame = measured ?? NO_SPACE;
+  // Before anything is drawn, so that it is in its place from the start
+  useLayoutEffect(() => setFrame({ width: element.current!.clientWidth, height: element.current!.clientHeight }), [element]);
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry!.contentRect;
@@ -210,6 +215,7 @@ function useLooking(element: RefObject<HTMLElement | null>, size: { width: numbe
   // Too small to read is only for those who ask to see all of it
   useEffect(() => show(ZOOM.readable), [show]);
   return {
+    start: measured && fit(size, frame, ZOOM.readable),
     extent: frame.width ? reach(view.zoom, size, frame) : undefined,
     partly: frame.width > 0 && !inView(view, size, frame),
     showAll: () => show(ZOOM.least),

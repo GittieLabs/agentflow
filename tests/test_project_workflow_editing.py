@@ -86,7 +86,7 @@ def test_a_step_holding_a_key_is_locked_and_hidden(make):
     sent = [{"name": "message", "value": "Use [hidden] here", "step": None}]
     assert [s for s, _ in errors(change(editor, **steps(changed={"a": {"inputs": sent}})))] == [
         "nodes.a.inputs"]
-    assert not change(editor, **steps(changed={"b": {"parallel": True}})).blocked
+    assert not change(editor, **steps(changed={"b": {"when": "group"}})).blocked
     for value in (f"Use {SECRET}", "Use [hidden]"):
         sent = [{"name": "message", "value": value, "step": None}]
         assert [s for s, _ in errors(change(editor, **steps(changed={"b": {"inputs": sent}})))] == [
@@ -99,14 +99,14 @@ def test_a_step_holding_a_key_is_locked_and_hidden(make):
 def test_only_the_changed_step_changes(make, tmp_path):
     editor = make({REPORT_FILE: COMMENTED})
     before = everything(tmp_path)
-    found = change(editor, **steps(changed={"check": {"parallel": True}}))
+    found = change(editor, **steps(changed={"check": {"when": "group"}}))
     assert shown(found.files[0]) == [
         ("removed", "  - {id: check, agent: checker, inputs: {message: draft.text}}"),
         ("added", "  - {id: check, agent: checker, inputs: {message: draft.text}, mode: parallel}"),
     ]
     assert not found.blocked and [(t.name, t.variables) for t in found.tries] == [("report", ["topic"])]
     assert everything(tmp_path) == before
-    change_it = edit(editor, "workflow", "report", **steps(changed={"check": {"parallel": True}}))
+    change_it = edit(editor, "workflow", "report", **steps(changed={"check": {"when": "group"}}))
     assert editor.save(change_it) == "report"
     assert (tmp_path / REPORT_FILE).read_text() == COMMENTED.replace(
         "draft.text}}", "draft.text}, mode: parallel}")
@@ -146,9 +146,9 @@ def test_mistakes_that_stop_saving(make, tmp_path, sent, setting):
 
 def test_old_mistakes_in_other_steps_do_not(make):
     editor = make(workflow("report", "id: a, agent: gone", "id: b, agent: writer"))
-    found = change(editor, **steps(changed={"b": {"parallel": True}}))
+    found = change(editor, **steps(changed={"b": {"when": "group"}}))
     assert not found.blocked and [place for place, _ in errors(found)] == ["nodes.a.agent"]
-    assert change(editor, **steps(changed={"a": {"parallel": True}})).blocked
+    assert change(editor, **steps(changed={"a": {"when": "group"}})).blocked
     assert not change(editor, **steps(changed={"a": {"agent": "writer"}})).blocked
     # A mistake that could only be found once another was fixed
     editor = make(workflow("report", "id: a, agent: writer, next: gone",
@@ -159,12 +159,12 @@ def test_old_mistakes_in_other_steps_do_not(make):
 
 @pytest.mark.parametrize("nodes, sent", [
     (["id: a, agent: writer, next: b", "id: b, agent: writer, next: a"],
-     steps(changed={"b": {"next": []}, "a": {"parallel": True}})),
+     steps(changed={"b": {"next": []}, "a": {"when": "group"}})),
     (["id: a, agent: gone"], steps(changed={"a": {"agent": "writer"}})),
     (["id: a, agent: writer, next: b", "id: b, agent: writer, inputs: 5"],
      steps(changed={"b": {"inputs": [{**OUTPUT, "value": "a.text", "step": "a"}]}})),
     (["id: a"], steps(changed={"a": {"handler": "split"}})),
-    (["id: a, agent: writer, mode: fast"], steps(changed={"a": {"parallel": True}})),
+    (["id: a, agent: writer, mode: fast"], steps(changed={"a": {"when": "group"}})),
 ])
 def test_broken_workflows_can_be_repaired(make, nodes, sent):
     editor = make(workflow("report", *nodes))

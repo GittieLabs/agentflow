@@ -112,6 +112,7 @@ export function WorkflowFields({ editing, choices }: { editing: Editing; choices
                   key={`${step.was ?? "new"} ${step.was === null ? shownIndex : ""}`} // Not its name, which can be typed here
                   step={step} steps={steps} choices={choices} problems={problems.get(step.id)!}
                   locked={editing.opened!.locked}
+                  grouped={base.some(({ id, when }) => id === step.was && when === "group")}
                   onChange={change} onRenamed={setSelected} onAddAfter={(how) => add(step.id, how)}
                   onDelete={() => {
                     change(removeStep(steps, step.id));

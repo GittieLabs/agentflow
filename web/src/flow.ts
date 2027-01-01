@@ -71,8 +71,7 @@ export function marks(steps: Step[], id: string): string[] {
 const from = ({ step, artifact }: From): From => ({ step, artifact });
 
 /** A step being edited, as the diagram takes it. */
-export const asStep = ({ id, agent, handler, repeats, next, inputs, parallel, others }: EditedStep): Step => ({
-  id, agent, handler, next, repeats: repeats !== null, repeats_for: repeats && from(repeats),
-  when: parallel ? "group" : others.mode === "async" ? "ready" : "turn",
+export const asStep = ({ id, agent, handler, repeats, next, inputs, when }: EditedStep): Step => ({
+  id, agent, handler, next, when, repeats: repeats !== null, repeats_for: repeats && from(repeats),
   inputs: inputs.map((source) => ({ name: source.name, ...from(source) })),
 });

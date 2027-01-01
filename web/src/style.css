@@ -195,6 +195,7 @@ figcaption { margin-bottom: 0.4rem; overflow-wrap: anywhere; }
 .step-form .above { gap: 1rem; }
 .step-form .above > div { flex: 1; }
 .tick { display: flex; gap: 0.7rem; align-items: start; margin: 0; font-weight: 400; cursor: pointer; overflow-wrap: anywhere; }
+.choices { display: grid; gap: 0.6rem; }
 .tick .quiet { display: block; }
 .tick input { width: 1.15rem; height: 1.15rem; margin: 0.2rem 0 0; flex: none; accent-color: var(--run); }
 
