@@ -747,8 +747,8 @@ class Project:
             raise ProjectError(errors)
         if found.top_level() is None:
             raise ProjectError([Problem(
-                "error", "This project has no domains, so there is nothing to choose from.",
-                fix="Make a domain first, and say which agents and workflows belong to it.")])
+                "error", "This project has no domains.",
+                fix="Make one first. It says which agents and workflows can be chosen.")])
         return settings, problems, found
 
     def _cannot_run(
