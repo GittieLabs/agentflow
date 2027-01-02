@@ -53,6 +53,7 @@ from agentflow.project.settings_text import (
     new_file,
     read_settings,
 )
+from agentflow.project.choice_values import rule_values
 from agentflow.project.steps import SETTINGS, StepProblem, apply_steps, steps_of
 from agentflow.project.tools import ToolKind, tools_of
 from agentflow.project.tool_form import (
@@ -1156,6 +1157,7 @@ class Editor:
                     (("foreach",), node.get("foreach")),
                     *((("inputs", key), value) for key, value in (
                         inputs.items() if isinstance(inputs, dict) else ())),
+                    *rule_values(node),
                 ]:
                     if not isinstance(reference, str) or is_plain_text(reference):
                         continue

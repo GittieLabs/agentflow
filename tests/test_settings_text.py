@@ -531,8 +531,7 @@ def test_blocks_that_stay_keep_their_lines():
     assert check_blocks(BLOCKS, keys=[{"variable": "B_KEY", "header": "X-Key"}]) == BLOCKS.replace(
         "A_KEY", "B_KEY")
     assert check_blocks(BLOCKS, keys=[*KEYS, {"variable": "B", "query": "k"}]) == BLOCKS.replace(
-        "  - variable: A_KEY  # from them\n    header: X-Key\n",
-        "  - variable: A_KEY\n    header: X-Key\n  - variable: B\n    query: k\n")
+        "    header: X-Key\n", "    header: X-Key\n  - variable: B\n    query: k\n")
     assert check_blocks(BLOCKS, take={"b": "a.b"}) == BLOCKS.replace(
         "take: a.b  # only this", "take:  # only this\n  b: a.b")
     assert check_blocks(BLOCKS, take="c") == BLOCKS.replace("a.b", "c")

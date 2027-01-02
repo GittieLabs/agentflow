@@ -10,6 +10,15 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from agentflow.project.choice_values import (
+    can_read_choice,
+    choice_of,
+    is_same_choice,
+    leads_to,
+    others_of,
+    put_choice,
+    wrong_in,
+)
 from agentflow.project.describe import WHEN
 from agentflow.project.details import Source, source_of
 from agentflow.project.settings_text import CantEdit
@@ -18,10 +27,11 @@ from agentflow.workflow.node import is_plain_text
 __all__ = ["SETTINGS", "Source", "StepProblem", "StepValues", "apply_steps", "steps_of"]
 
 STEP_FIELDS = (
-    "id", "agent", "handler", "inputs", "repeats", "next", "when", "stops_run",
+    "id", "agent", "handler", "inputs", "repeats", "next", "when", "stops_run", "choice",
 )
-SETTINGS = {"repeats": "foreach", "when": "mode", "stops_run": "on_error"}  # Others match
+SETTINGS = {"repeats": "foreach", "when": "mode", "stops_run": "on_error", "choice": "choose"}  # Others match
 _WITH_A_FIELD = ("id", "agent", "handler", "inputs", "foreach", "next")
+_OF_A_CHOICE = ("choose", "paths", "otherwise")
 _MODES = {when: mode for mode, when in WHEN.items() if mode != "sync"}  # It needs no setting
 _UNUSED = "inputs that aren't used"
 _NAME = re.compile(r"[^\W_][\w-]{0,59}")
@@ -44,6 +54,7 @@ class StepValues:
     when: str  # One of WHEN
     stops_run: bool
     others: dict[str, Any] = field(default_factory=dict)  # Settings that have no field
+    choice: dict[str, Any] | None = None  # Of a choice: see choice_values
 
 
 class StepProblem(Exception):
@@ -82,6 +93,13 @@ def steps_of(nodes: Any) -> list[StepValues]:
 
 
 def _step_of(node: dict[Any, Any], is_first: bool) -> StepValues:
+    if choice := choice_of(node):
+        unknown = {str(name): value for name, value in node.items() if name not in ("id", *_OF_A_CHOICE)}
+        return StepValues(
+            id=str(node.get("id", "")), agent=None, handler=None, inputs=[], repeats=None,
+            next=leads_to(choice), when="ready", stops_run=True,
+            others={**unknown, **others_of(node)}, choice=choice,
+        )
     others = {
         str(name): value for name, value in node.items()
         if name not in (*_WITH_A_FIELD, "mode", "on_error", "onError")
@@ -112,6 +130,8 @@ def _text(value: Any) -> str | None:
 
 
 def _next(node: dict[Any, Any]) -> list[str]:
+    if choice := choice_of(node):
+        return leads_to(choice)
     found = node.get("next")
     return [str(name) for name in (found if isinstance(found, list) else [found] if found else [])]
 
@@ -203,6 +223,8 @@ def _read(changes: Mapping[str, Any]) -> tuple[dict[str, Any], list[dict[str, An
 def _problems(now: StepValues, new: Mapping[str, Any], refuse: Refuse) -> list[tuple[str, str]]:
     """Return what is wrong with a step's new values, by setting."""
     problems = []
+    if "choice" in new or now.choice:
+        return _choice_problems(now, new, refuse)
     for name in STEP_FIELDS:
         if name in new and not _is_same(now, name, new[name]):
             try:
@@ -211,6 +233,29 @@ def _problems(now: StepValues, new: Mapping[str, Any], refuse: Refuse) -> list[t
                 problems.append((exc.setting, exc.message))
     if not problems and {"agent", "handler"} & set(new) and not any(_does(now, new)):
         problems.append(("agent", "Choose an agent or a Python function."))
+    return problems
+
+
+def _choice_problems(
+    now: StepValues, new: Mapping[str, Any], refuse: Refuse
+) -> list[tuple[str, str]]:
+    """Return what is wrong with a choice. It has no other fields than its name."""
+    is_new = now.id == "\n"
+    choice = new.get("choice", now.choice)
+    odd = not is_new and any(
+        name in new and not _is_same(now, name, new[name])
+        for name in STEP_FIELDS if name not in ("id", "choice", "next")
+    )
+    if odd or not (is_new or now.choice) or not can_read_choice(choice, now.choice):
+        return [("choose", _UNREADABLE)]
+    problems = []
+    if "id" in new and new["id"] != now.id:
+        try:
+            _check_name(now, new["id"], refuse)
+        except _Wrong as exc:
+            problems.append((exc.setting, exc.message))
+    if "choice" in new and not is_same_choice(now.choice, choice):
+        problems += wrong_in(now.choice, choice, refuse)
     return problems
 
 
@@ -377,6 +422,12 @@ def _changed(node: dict[Any, Any], now: StepValues, new: Mapping[str, Any]) -> d
     }
     if "id" in differs:
         put("id", differs["id"])
+    if "choice" in new:
+        if not is_same_choice(now.choice, new["choice"]):
+            put_choice(node, now.choice, new["choice"])
+        return node
+    if now.choice:
+        return node
     if "agent" in differs or "handler" in differs:
         agent, handler = _does(now, new)
         does, other = ("agent", "handler") if agent else ("handler", "agent")
