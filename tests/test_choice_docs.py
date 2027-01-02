@@ -6,6 +6,7 @@ import pytest
 
 from agentflow.cli import main
 from agentflow.config.choices import TESTS
+from agentflow.project import models
 
 DOCS = Path(__file__).parent.parent / "docs"
 TEXT = (DOCS / "concepts/workflows.md").read_text()
@@ -28,7 +29,8 @@ def project(tmp_path):
     return tmp_path
 
 
-def test_the_example_has_no_mistakes(project, capsys):
+def test_the_example_has_no_mistakes(project, capsys, monkeypatch):
+    monkeypatch.setattr(models, "is_installed", lambda provider_type: True)
     main(["check", "--project", str(project)])
     said = capsys.readouterr().out
     assert "error " not in said and "warning " not in said, said
