@@ -85,6 +85,7 @@ class RouterConfig(BaseModel):
     routing_rules: list[RoutingRule] = Field(default_factory=list, alias="routingRules")
     fallback: str = "default"
     llm_fallback: bool = Field(default=True, alias="llmFallback")
+    router_model: str | None = Field(default=None, alias="routerModel")  # Only used by projects
 
     model_config = {"populate_by_name": True}
 
@@ -254,6 +255,8 @@ class DomainConfig(BaseModel):
     agents: list[str] = Field(default_factory=list)
     workflows: list[str] = Field(default_factory=list)
     context_files: list[str] = Field(default_factory=list, alias="contextFiles")
+    routing_rules: list[RoutingRule] = Field(  # Only used by projects
+        default_factory=list, alias="routingRules")
     fallback: str = ""
 
     model_config = {"populate_by_name": True}

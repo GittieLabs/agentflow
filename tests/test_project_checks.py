@@ -308,12 +308,11 @@ def test_loop_names_only_work_in_repeated_steps(check):
 def test_files_and_settings_the_runner_does_not_use(check):
     problems = check({
         "context/router.prompt.md": "---\nfallback: x\n---\n",
-        "context/domains/d.domain.md": "---\nname: d\n---\n",
         "context/agents/writer.memory.md": "---\nagent: writer\n---\n",
         WRITER: agent("tool_definitions: [{name: search}]"),
     })
     assert {(p.severity, p.file) for p in problems} == {
-        ("warning", "context/router.prompt.md"), ("warning", "context/domains/d.domain.md"),
+        ("warning", "context/router.prompt.md"),
         ("warning", "context/agents/writer.memory.md"), ("warning", WRITER),
     }
 

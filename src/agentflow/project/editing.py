@@ -1,4 +1,4 @@
-"""Changing a project's agents, shared text, workflows, tools and servers, for people who don't edit files.
+"""Changing what a project is made of, for people who don't edit files.
 
 An edit is some changed fields, and what to start from. It is turned into new
 file contents in memory, and the whole project is checked with those in place.
@@ -35,6 +35,20 @@ from agentflow.project.chosen_tools import (
 )
 from agentflow.project.config_files import ConfigFiles
 from agentflow.project.describe import workflow_target
+from agentflow.project.domain_form import (
+    DOMAIN_FIELDS,
+    ROUTER_FIELDS,
+    ROUTER_NAME,
+    are_members,
+    are_rules,
+    both,
+    field_of,
+    fields_from,
+    is_rules,
+    wrong_rules,
+)
+from agentflow.project.domain_form import settings_from as domain_settings
+from agentflow.project.domains import NO_MODEL, ROUTER_FILE
 from agentflow.project.git import GitFile
 from agentflow.project.models import choose_model, key_problem, package_problem
 from agentflow.project.problems import Problem
@@ -83,7 +97,7 @@ from agentflow.workflow.node import is_plain_text
 if TYPE_CHECKING:
     from agentflow.project.project import Project
 
-EditKind = Literal["agent", "text", "workflow", "tool", "server"]
+EditKind = Literal["agent", "text", "workflow", "tool", "server", "domain", "router"]
 LIMITS = ("max_tokens", "max_tool_rounds", "max_total_tokens", "max_seconds")
 LISTS = ("tools", "require_approval", "context_files")
 _TOOL_LISTS = ("tools", "require_approval", "requireApproval")
@@ -96,11 +110,12 @@ RUNS_TO_LEARN_FROM = 50
 _AGENT_ENDING, _TEXT_ENDING = ".prompt.md", ".context.md"
 _FIELDS: dict[EditKind, tuple[str, ...]] = {
     "agent": AGENT_FIELDS, "text": TEXT_FIELDS, "workflow": WORKFLOW_FIELDS,
-    "tool": TOOL_FIELDS, "server": SERVER_FIELDS,
+    "tool": TOOL_FIELDS, "server": SERVER_FIELDS, "domain": DOMAIN_FIELDS, "router": ROUTER_FIELDS,
 }
 _PLACES = {
     "agent": ("agents", _AGENT_ENDING), "workflow": ("workflows", ".workflow.md"),
     "tool": ("tools", ".tool.md"), "server": ("tools", ".server.md"),
+    "domain": ("domains", ".domain.md"),
 }
 _AGENT_NAME = re.compile(r"[^\W_][\w -]{0,59}")
 _TEXT_NAME = re.compile(r"[^\W_][\w-]{0,59}")
@@ -130,7 +145,7 @@ class Start:
 
 @dataclass(frozen=True)
 class Edit:
-    """Changes to one agent, shared text, workflow, tool or server. None means going back to the default."""
+    """Changes to one thing that has a file. None means going back to the default."""
 
     kind: EditKind
     start: Start
@@ -142,14 +157,14 @@ class Edit:
 class Use:
     """Something that uses what is being edited."""
 
-    kind: Literal["workflow", "agent", "text"]
+    kind: Literal["workflow", "agent", "text", "domain", "router"]
     name: str
     file: str
 
 
 @dataclass(frozen=True)
 class Editable:
-    """An agent, shared text, workflow, tool or server, as its file has it, with secrets hidden."""
+    """Something that has a file, as it is there, with secrets hidden."""
 
     kind: EditKind
     name: str
@@ -223,6 +238,8 @@ class Choices:
     agents: list[str]
     handlers: list[HandlerChoice]
     results: dict[str, list[NamedResult]] = field(default_factory=dict)  # By agent
+    workflows: list[str] = field(default_factory=list)
+    domains: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -252,6 +269,7 @@ class Preview:
     blocked: bool  # Whether the problems stop it from being saved
     tries: list[Tryable]
     says: list[str] = field(default_factory=list)  # To read before saving
+    asks: bool = False  # Whether it can be seen where a message would go with it
 
 
 @dataclass
@@ -335,6 +353,8 @@ class Editor:
             problems = found.server_problems_in(file, name or "")
         if kind in ("tool", "server"):
             problems = _at_rows(problems, file, values)
+        if kind in ("domain", "router"):
+            problems = [replace(each, setting=field_of(each.setting)) for each in problems]
         return Editable(
             kind=kind, name=name or "", file=file,
             hash=opened.hash,
@@ -405,6 +425,8 @@ class Editor:
                 name: _named(config.returns) or []
                 for name, (_, config, _) in found.agents.items() if not self._holds_a_key(name)
             },
+            workflows=sorted(name for name in found.workflow_files if not self._holds_a_key(name)),
+            domains=sorted(name for name in found.domain_files if not self._holds_a_key(name)),
         ))
 
     def _lists_made(self) -> dict[str, set[str]]:
@@ -523,6 +545,8 @@ class Editor:
 
     def _open(self, found: ProjectChecker, kind: EditKind, start: Start) -> _Opened:
         if start.source == "new":
+            if kind == "router" and found.router_files:  # There can only be one
+                raise Changed
             return _Opened(None, None, "", None)
         if kind == "server" and start.source == "copy":  # Two would differ in nothing but their names
             raise NotThere(start.name)
@@ -602,7 +626,12 @@ class Editor:
                 settings, body = parse_prompt_string(opened.text)
             except Exception:  # Whatever is wrong with it, it can still be shown
                 return {}, {}, dict.fromkeys(names, why), opened.text
-        if kind == "text":
+        wrong: dict[str, str] = {}
+        if kind in ("domain", "router"):
+            values, others, unclear = fields_from(kind, settings)
+            values["body"] = body
+            wrong = dict.fromkeys(unclear, BY_HAND)
+        elif kind == "text":
             name = opened.path.name.removesuffix(_TEXT_ENDING) if opened.path else ""
             values, others = {"name": name, "body": body}, settings
             if settings.get("type") == "profile":
@@ -613,7 +642,6 @@ class Editor:
             values = {name: settings[name] for name in names if name in settings}
             others = {name: value for name, value in settings.items() if name not in names}
             values["body"] = body
-        wrong = {}
         if kind in ("tool", "server"):
             rows, wrong = values_of(values)
             values |= rows
@@ -632,7 +660,7 @@ class Editor:
         }
         if wrong:
             locked = {**wrong, **locked}
-            values |= {name: [] for name in wrong}
+            values |= {name: [] for name in wrong if name not in values or kind not in ("domain", "router")}
         if kind == "tool" and is_server_tool(settings):
             locked |= {name: _SERVERS_WORDS for name in (*TOOL_FIELDS, "server", "tool", "schema")
                        if name not in _FROM_A_SERVER and name not in locked}
@@ -741,6 +769,15 @@ class Editor:
         if left and opened.name:
             problems += self._now_used(before, edit.kind, opened.name, left)
         says = []
+        asks = False
+        if edit.kind in ("domain", "router"):
+            problems = [
+                replace(each, setting=field_of(each.setting)) if each.file == before.show(path) else each
+                for each in problems]
+            stops = [each for each in after.problems_for_asking() if each.severity == "error"]
+            asks = after.top_level() is not None and not blocked and not stops
+        if renamed and opened.name and not left and edit.kind in ("agent", "workflow", "domain"):
+            problems += _mentions_in_asking(after, edit.kind, opened.name)
         if edit.kind == "server":
             values = {**self._fields("server", _Opened(path, None, text, None))[0], **changes}
             problems = [
@@ -758,7 +795,7 @@ class Editor:
             Preview(
                 name=name, files=self._shown(before, planned),
                 problems=self._project._hide(problems), blocked=bool(blocked),
-                tries=tries, says=says,
+                tries=tries, says=says, asks=asks,
             ),
             planned, files,
         )
@@ -789,6 +826,12 @@ class Editor:
                 if not mistakes:
                     changes[name] = value
                 continue
+            elif name in ("members", "rules", "ask_a_model"):
+                shaped = {
+                    "members": are_members, "ask_a_model": lambda value: isinstance(value, bool),
+                    "rules": lambda value: are_rules(value, values["rules"]),
+                }[name](value)
+                wrong = None if shaped else NOT_READ
             elif name == "steps":
                 steps, wrong_steps = self._steps(found, opened, value, locked)
                 problems += wrong_steps
@@ -825,7 +868,11 @@ class Editor:
                 changes[name] = value
         if _is_as_kept(edit):
             return {}  # Whatever is wrong with it, they can have it back
-        if opened.current is None and not (changes.get("name") or values.get("name")):
+        if edit.kind in ("domain", "router") and unreadable is None:
+            problems += [
+                _mistake(place, why, found, opened.path)
+                for place, why in self._wrong_places(found, edit.kind, values, changes)]
+        if edit.kind != "router" and opened.current is None and not (changes.get("name") or values.get("name")):
             if not any(problem.setting == "name" for problem in problems):
                 problems.append(_mistake("name", "Give it a name.", found, None))
         if unreadable is not None:
@@ -833,6 +880,44 @@ class Editor:
         if problems:
             raise _Refused(*problems)
         return changes
+
+    def _wrong_places(
+        self, found: ProjectChecker, kind: EditKind, now: Mapping[str, Any], changes: Mapping[str, Any]
+    ) -> Iterator[tuple[str, str]]:
+        """Yield what names something that isn't there. Old mistakes don't stop other changes."""
+        known = {"agent": found.agent_files, "workflow": found.workflow_files}
+        had, has = now.get("members") or [], changes.get("members", now.get("members")) or []
+        pairs = [(each["kind"], each["name"]) for each in has]
+        gone = next((each for each in has if each not in had and each["name"] not in known[each["kind"]]), None)
+        if "members" in changes and (why := self._not_allowed([each["name"] for each in has])):
+            yield "members", why
+        elif gone:
+            yield "members", f"There is no {gone['kind']} called '{gone['name']}'."
+        elif "members" in changes and len(set(pairs)) < len(pairs):
+            yield "members", "This is chosen twice."
+        elif "members" in changes and not has:
+            yield "members", "This domain has nothing in it."
+        for text in changes.get("context_files") or ():
+            if text not in (now.get("context_files") or ()) and text not in self._text_names(found):
+                yield "context_files", f"There is no shared text called '{text}'."
+                break
+        if name := changes.get("fallback"):
+            kinds = [each for each, names in known.items() if name in names]
+            here = [each for each, member in pairs if member == name]
+            if not kinds:
+                yield "fallback", f"There is no agent or workflow called '{name}'."
+            elif len(here or kinds) > 1:
+                yield "fallback", both(name)
+        if "rules" in changes or "members" in changes:
+            domains = list(found.domain_files)
+            rows = changes.get("rules", now.get("rules")) or []
+            for place, why in wrong_rules(
+                rows, now.get("rules") or [],
+                [name for _, name in pairs] if kind == "domain" else domains,
+                [each["name"] for each in had] if kind == "domain" else domains,
+                "in this domain" if kind == "domain" else "a domain", self._not_allowed,
+            ):
+                yield f"rules.{place}", why
 
     def _steps(
         self, found: ProjectChecker, opened: _Opened, changes: Any, locked: Mapping[str, str]
@@ -986,6 +1071,8 @@ class Editor:
                         found, None))
             return _text_key(found.root, path), path
 
+        if edit.kind == "router":
+            return ROUTER_NAME, found.root / ROUTER_FILE
         path = opened.path
         if opened.is_program and opened.name and path:
             return opened.name, path
@@ -1185,7 +1272,7 @@ class Editor:
     def _uses(
         self, found: ProjectChecker, kind: EditKind, name: str
     ) -> tuple[list[tuple[Use, Path, list[SettingPath]]], list[str]]:
-        """Find what refers to something by name. Nothing in a project can use a workflow.
+        """Find what refers to something by name.
 
         Returns:
             What uses it, with the settings that do, and files that mention it, or
@@ -1238,7 +1325,11 @@ class Editor:
         elif kind == "text":
             look("agent", found.files.matching("agents", f"*{_AGENT_ENDING}"))
             look("text", [found.context_path(other) for other in sorted(self._text_names(found))])
+        if kind in ("agent", "workflow", "text", "domain"):
+            self._asking_uses(found, kind, name, uses, in_the_way)
         for path in found.unused_files():
+            if path.name == ROUTER_FILE and kind in ("agent", "workflow", "domain"):
+                continue  # Looked at above, as it is understood
             try:
                 mentioned = any(_places(found.files.read(path)[0], name))
             except Exception:
@@ -1246,6 +1337,52 @@ class Editor:
             if mentioned:
                 in_the_way.append(found.show(path))
         return uses, in_the_way
+
+    def _asking_uses(
+        self, found: ProjectChecker, kind: EditKind, name: str,
+        uses: list[tuple[Use, Path, list[SettingPath]]], in_the_way: list[str],
+    ) -> None:
+        """Add the domains, and what says where messages go first, that refer to something."""
+        everywhere = {"agent"} if name in found.agent_files else set()
+        everywhere |= {"workflow"} if name in found.workflow_files else set()
+        for path in found.asking.paths():
+            file = found.show(path)
+            is_router = path.name == ROUTER_FILE
+            try:
+                settings = found.files.read(path)[0]
+            except Exception:  # Whatever is wrong with it, it may use this name
+                if name in _read(path):
+                    in_the_way.append(file)
+                continue
+            places: list[SettingPath] = []
+            members = {each for each, setting in (("agent", "agents"), ("workflow", "workflows"))
+                       if isinstance(settings.get(setting), list) and name in settings[setting]}
+            for place in _places(settings, name):
+                field = field_of(str(place[0]))
+                if field == "members":
+                    meant = {"agent" if place[0] == "agents" else "workflow"}
+                elif field == "context_files":
+                    meant = {"text"}
+                elif field == "fallback":
+                    meant = members or everywhere
+                elif field == "rules" and place[-1] in ("routeTo", "route_to"):
+                    meant = members or everywhere if not is_router else (
+                        {"domain"} if name in found.domain_files else everywhere)
+                elif field in ("name", "description", "router_model"):
+                    continue
+                else:  # Only an application knows what it means
+                    in_the_way.append(file)
+                    break
+                if kind in meant and len(meant) > 1:
+                    in_the_way.append(file)
+                    break
+                if kind in meant:
+                    places.append(place)
+            else:
+                if places:
+                    uses.append((
+                        Use("router", ROUTER_NAME, file) if is_router
+                        else Use("domain", name_of(path, settings), file), path, places))
 
     def _blocking(
         self, before: ProjectChecker, after: ProjectChecker, opened: _Opened, edit: Edit,
@@ -1260,14 +1397,17 @@ class Editor:
             "workflow": file in before.sound_workflows,
             "tool": before.tools_by_file.get(file) is not None,
             "server": opened.is_program or before.servers_by_file.get(file) is not None,
+            "domain": opened.name in before.domains, "router": before.asking.router is not None,
         }[edit.kind]
         blocking = []
         for problem in after.problems:
-            if problem.severity != "error" or problem.message == NOT_INSTALLED:
+            if problem.severity != "error" or problem.message in (NOT_INSTALLED, NO_MODEL):
                 continue  # Nothing in a project's files can put that right
             new = _same_problem(problem) not in known
             setting = (problem.setting or "").split(".")[0]
             setting = "require_approval" if setting == "requireApproval" else setting
+            if edit.kind in ("domain", "router"):
+                setting = field_of(setting) or ""
             if problem.file != file:
                 stops = new
             elif _is_as_kept(edit):
@@ -1306,8 +1446,10 @@ class Editor:
 def _files(found: ProjectChecker, kind: EditKind) -> dict[str, list[str]]:
     """Return the files that define each agent, workflow or tool."""
     if kind != "tool":
-        return {"agent": found.agent_files, "server": found.server_files}.get(
-            kind, found.workflow_files)
+        return {
+            "agent": found.agent_files, "server": found.server_files, "domain": found.domain_files,
+            "router": found.router_files,
+        }.get(kind, found.workflow_files)
     # Two tools can't have the same name, whatever kind they are
     files = {**{name: [SETUP_FILE] for name in found.from_setup},
              **{name: [file] for name, file in found.python_tools.items()}}
@@ -1331,11 +1473,27 @@ def _at_rows(
 
 def _mentions(found: ProjectChecker, old: str) -> list[Problem]:
     """Find instructions with a tool's old name in them. Changing prose isn't safe."""
-    name = re.compile(rf"(?<![\w-]){re.escape(old)}(?![\w-])")
+    name = _as_a_word(old)
     return [
         Problem("warning", f"{agent}'s instructions mention {old}. Change that by hand.", file)
         for agent, (file, _, prompt) in found.agents.items() if name.search(prompt)
     ]
+
+
+def _mentions_in_asking(found: ProjectChecker, kind: EditKind, old: str) -> list[Problem]:
+    """Find what tells a model where messages go, with an old name in it."""
+    name = _as_a_word(old)
+    problems = []
+    for domain, (file, text) in found.asking.instructions().items():
+        if name.search(text) and (kind != "domain" or domain is None):
+            whose = f"{domain}'s instructions" if domain else "The instructions in Where messages go"
+            problems.append(Problem(
+                "warning", f"{whose} mention {old}. If that means this one, change it by hand.", file))
+    return problems
+
+
+def _as_a_word(name: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<![\w-]){re.escape(name)}(?![\w-])")
 
 
 def _says(
@@ -1421,6 +1579,8 @@ def _apply(edit: Edit, opened: _Opened, changes: Mapping[str, Any]) -> str:
         return opened.text
     if edit.kind in ("tool", "server"):
         return _apply_to_tool(edit, opened, changes)
+    if edit.kind in ("domain", "router"):
+        return _apply_to_domain(edit, opened, changes)
     settings = {
         name: value for name, value in changes.items() if name not in ("body", "steps", "returns")
     }
@@ -1475,6 +1635,19 @@ def _apply_to_tool(edit: Edit, opened: _Opened, changes: Mapping[str, Any]) -> s
         new = blocks["always"]
         blocks["always"] = {**{name: new[name] for name in now.get("always") or () if name in new}, **new}
     return change_blocks(text, blocks)
+
+
+def _apply_to_domain(edit: Edit, opened: _Opened, changes: Mapping[str, Any]) -> str:
+    if edit.start.source == "new":
+        chosen = {name: value for name, value in domain_settings(changes, {}).items() if value is not None}
+        return new_file(chosen, changes.get("body") or "", spread=True)
+    _plain(opened.text)
+    settings = domain_settings(changes, read_settings(opened.text)[0])
+    text = change(opened.text, {
+        (name,): REMOVE if value is None else value
+        for name, value in settings.items() if not is_rules(name)
+    }, changes.get("body"))
+    return change_blocks(text, {name: value for name, value in settings.items() if is_rules(name)})
 
 
 def _address_renamed(address: Any, rows: list[dict[str, Any]]) -> dict[str, str]:

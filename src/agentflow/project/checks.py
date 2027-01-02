@@ -16,8 +16,18 @@ from typing import Any, Literal, TypeVar
 from pydantic import AliasChoices, BaseModel, ValidationError
 
 from agentflow.agent.prompt import PromptTemplate
-from agentflow.config.schemas import AgentConfig, ContextProfile, WorkflowConfig, WorkflowNode
+from agentflow.config.schemas import (
+    AgentConfig,
+    ContextProfile,
+    DomainConfig,
+    RouterConfig,
+    RoutingRule,
+    WorkflowConfig,
+    WorkflowNode,
+)
+from agentflow.project.asking import Level
 from agentflow.project.config_files import ConfigFiles
+from agentflow.project.domains import ROUTER_FILE, Domains
 from agentflow.project.models import choose_model, key_problem, package_problem
 from agentflow.project.paths import all_before, can_run_without, covering, rule_problem
 from agentflow.project.problems import Problem, closest, listed, suggest
@@ -105,7 +115,7 @@ class UsedFile:
     """A config file that an agent or workflow uses."""
 
     file: str
-    kind: Literal["workflow", "agent", "text", "tool", "server"]
+    kind: Literal["workflow", "agent", "text", "tool", "server", "domain", "router"]
     name: str
     maybe: bool = False  # Whether it is only used on a condition
 
@@ -158,6 +168,7 @@ class ProjectChecker:
         self.broken: set[str] = set()  # Agents and context files that exist but have errors
         self.context: dict[str, str] = {}  # Text by the name agents use for it
         self.profiles: dict[str, ContextProfile] = {}
+        self.asking = Domains(self)
 
     def check(self, settings: ProjectSettings | None, env: Mapping[str, str], running: bool) -> None:
         if not self.root.is_dir():
@@ -177,6 +188,7 @@ class ProjectChecker:
             self.check_params(file, config)
             self.check_context(file, config)
             self.check_prompt(file, config, prompt, repeated)
+        self.asking.read()
         self.report_unused()
         if settings is not None:
             self.check_models(settings, env, running)
@@ -223,12 +235,14 @@ class ProjectChecker:
     ) -> None:
         """Report settings that would be silently ignored."""
         known = _setting_names(kind)
+        # Applications that read these may have settings of their own
+        shared = kind in (DomainConfig, RouterConfig, RoutingRule)
         for name in map(str, meta):
             if name in known:
                 continue
             match = closest(name, known)
             if match:
-                self.error(
+                (self.warn if shared else self.error)(
                     f"'{name}' isn't a setting, so it would be ignored.", file, inside + name,
                     f"Did you mean '{match}'?",
                 )
@@ -754,7 +768,11 @@ class ProjectChecker:
                 file, None, fix,
             )
 
-    def texts_used(self, config: AgentConfig) -> dict[str, bool]:
+    def texts_of(self, domain: str | None) -> dict[str, bool]:
+        """Return the context files that come with a domain."""
+        return self.texts_used(self.domains[domain]) if domain else {}
+
+    def texts_used(self, config: AgentConfig | DomainConfig) -> dict[str, bool]:
         """Return every context file an agent might include, and whether only on a condition."""
         found: dict[str, bool] = {}
 
@@ -771,9 +789,16 @@ class ProjectChecker:
         include(config.context_files, False)
         return found
 
-    def names_used(self, config: AgentConfig, prompt: str) -> set[str]:
-        """Return every ``{{name}}`` an agent's prompt might contain."""
-        texts = [prompt, *(self.context.get(name, "") for name in self.texts_used(config))]
+    def names_used(
+        self, config: AgentConfig, prompt: str, domain: str | None = None
+    ) -> set[str]:
+        """Return every ``{{name}}`` an agent's prompt might contain.
+
+        Args:
+            domain: The one that it is reached through, whose shared text it then gets too.
+        """
+        used = [*self.texts_used(config), *self.texts_of(domain)]
+        texts = [prompt, *(self.context.get(name, "") for name in used)]
         return {name for text in texts for name in PromptTemplate(text).variables()}
 
     # ── The rest ─────────────────────────────────────────────────────────────
@@ -781,8 +806,7 @@ class ProjectChecker:
     def unused_files(self) -> list[Path]:
         """Return the config files that only other applications use."""
         return sorted([
-            *self.files.matching("", "router.prompt.md"),
-            *self.files.matching("domains", "*.domain.md"),
+            *([] if self.asking.files else self.files.matching("", ROUTER_FILE)),
             *self.files.matching("agents", "*.memory.md"),
         ])
 
@@ -803,6 +827,7 @@ class ProjectChecker:
                 self.error(chosen.message, file, chosen.setting, chosen.fix or "")
             else:
                 providers.add(chosen[0])
+        providers |= self.asking.providers
         packages, keys = {}, {}
         for name in sorted(providers):
             found = self.model_problems[name] = []
@@ -812,6 +837,49 @@ class ProjectChecker:
                 problem = replace(problem, severity="error" if running else "warning")
                 found.append(keys.setdefault(problem.setting, problem))
         self.problems += [*packages.values(), *keys.values()]
+
+    # ── Asking ───────────────────────────────────────────────────────────────
+
+    @property
+    def domains(self) -> dict[str, DomainConfig]:
+        """Those that can be used, by name."""
+        return self.asking.domains
+
+    @property
+    def domain_files(self) -> dict[str, list[str]]:
+        return self.asking.files
+
+    @property
+    def router_files(self) -> dict[str, list[str]]:
+        """The file that says where messages go first, if there is one."""
+        return {"router": [self.show(path) for path in paths]} if (
+            paths := self.files.matching("", ROUTER_FILE)) else {}
+
+    def top_level(self) -> Level | None:
+        """Return the domains that a message can go to, or None if there are none."""
+        return self.asking.level(None)
+
+    def level_in(self, domain: str) -> Level:
+        """Return what a message can go to in a domain."""
+        level = self.asking.level(domain)
+        assert level is not None
+        return level
+
+    def files_for_asking(self, domain: str | None) -> list[UsedFile]:
+        """Return the files that choosing uses, and the shared text of the chosen domain."""
+        used = [UsedFile(self.asking.router_file, "router", "router")] if self.asking.router_file else []
+        if domain:
+            used += [UsedFile(file, "domain", domain) for file in self.domain_files[domain]]
+        return used + [
+            UsedFile(self.show(self.context_path(text)), "text", text, maybe)
+            for text, maybe in self.texts_of(domain).items() if text in self.context]
+
+    def problems_for_asking(self) -> list[Problem]:
+        """Return the problems that matter to choosing where a message goes."""
+        matter = [*self.for_everything, *self.asking.problems]
+        for provider in self.asking.providers:
+            matter += self.model_problems.get(provider, ())
+        return [problem for problem in self.problems if problem in matter]
 
     # ── What a run needs ─────────────────────────────────────────────────────
 
@@ -885,7 +953,7 @@ class ProjectChecker:
         """Find something that has a file by its name, or by its file if others have the same name.
 
         Args:
-            kind: "agent", "workflow", "tool" or "server".
+            kind: "agent", "workflow", "tool", "server", "domain" or "router".
 
         Returns:
             Its name, and the files that define it, which is more than one if a name is shared.
@@ -895,7 +963,7 @@ class ProjectChecker:
         """
         known = {
             "agent": self.agent_files, "workflow": self.workflow_files, "tool": self.tool_files,
-            "server": self.server_files,
+            "server": self.server_files, "domain": self.domain_files, "router": self.router_files,
         }[kind]
         if address in known:
             return address, known[address]

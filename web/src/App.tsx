@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { asApiError, call, type Draft, type EditKind, type EditStart, type GitFile, type Project, type RunSummary } from "./api";
+import { Ask } from "./Ask";
 import { CommitPage } from "./Commit";
+import { DomainView } from "./DomainView";
 import { Editor } from "./Editor";
 import { allOf, findAt } from "./find";
 import { usePolling } from "./live";
@@ -16,14 +18,15 @@ import { ToolView } from "./ToolView";
 type Place =
   | { page: EditKind | "run"; name: string }
   | { page: "edit"; kind: EditKind; start: EditStart }
-  | { page: "commit" | "new tool" }
+  | { page: "commit" | "new tool" | "ask" }
   | null;
 
-const KINDS = "agent|text|workflow|tool|server"; // What can be changed here
+const KINDS = "agent|text|workflow|tool|server|domain|router"; // What can be changed here
 const [MADE, PAGE, KIND] = [`^#/new/(${KINDS})(?:/web)?$`, `^#/(${KINDS}|run|edit|copy|restore)/(.+)$`, `^(${KINDS})/(.+)$`].map((text) => new RegExp(text)) as [RegExp, RegExp, RegExp];
 
 function readPlace(): Place {
   if (location.hash === "#/commit") return { page: "commit" };
+  if (location.hash === "#/ask") return { page: "ask" };
   if (location.hash === "#/new/tool") return { page: "new tool" };
   const made = MADE.exec(location.hash);
   if (made) return { page: "edit", kind: made[1] as EditKind, start: { source: "new" } };
@@ -74,7 +77,7 @@ export function App() {
       const [found, listed] = await Promise.all([
         call<Project>("/api/project"), call<{ runs: RunSummary[] }>("/api/runs"),
       ]);
-      setProject({ ...found, tools: found.tools ?? [], servers: found.servers ?? [] });
+      setProject({ ...found, tools: found.tools ?? [], servers: found.servers ?? [], domains: found.domains ?? [], asking: found.asking ?? null });
       setRuns(listed.runs);
       setOffline("");
     } catch (error) {
@@ -106,6 +109,11 @@ export function App() {
 
   const runAgain = (again: Draft) => {
     setDraft(again);
+    if (again.kind === "ask") {
+      location.hash = "#/ask";
+      setPlace({ page: "ask" });
+      return;
+    }
     location.hash = `#/${again.kind}/${encodeURIComponent(again.target)}`;
     setPlace({ page: again.kind, name: again.target });
   };
@@ -143,6 +151,8 @@ export function App() {
         {place?.page === "text" && <TextPage key={place.name} project={project} name={place.name} onDeleted={deleted} />}
         {place?.page === "tool" && <ToolView key={place.name} project={project} name={place.name} onDeleted={deleted} />}
         {place?.page === "server" && <ServerView key={place.name} project={project} name={place.name} onDeleted={deleted} />}
+        {place?.page === "domain" && <DomainView key={place.name} project={project} name={place.name} onDeleted={deleted} />}
+        {place?.page === "ask" && <Ask key={draft?.kind === "ask" ? "again" : "ask"} project={project} draft={draft?.kind === "ask" ? draft : null} onStarted={started} onDeleted={() => deleted("#/ask")} />}
         {place?.page === "edit" && (project.editing
           ? <section><h2>Editing is off</h2><EditingOff why={project.editing} /></section>
           : (
@@ -169,10 +179,11 @@ export function App() {
 
 /** Whether what a page shows has a version that Git doesn't have yet. */
 function isUncommitted(project: Project, place: Place): boolean {
-  if (!place || !("name" in place) || place.page === "run") return false;
+  const isWaiting = (git?: GitFile | null) => git?.state === "changed" || git?.state === "new";
+  if (place?.page === "ask") return isWaiting(project.asking?.git);
+  if (!place || !("name" in place) || place.page === "run" || place.page === "router") return false;
   const all = place.page === "text" ? project.texts : allOf(project, place.page);
-  const state = findAt<{ name: string; file: string; git?: GitFile | null }>(all, place.name)?.git?.state;
-  return state === "changed" || state === "new";
+  return isWaiting(findAt<{ name: string; file: string; git?: GitFile | null }>(all, place.name)?.git);
 }
 
 function Welcome({ project }: { project: Project }) {
@@ -185,6 +196,12 @@ function Welcome({ project }: { project: Project }) {
           ? "Pick a workflow or an agent from the list, or open a past run to see what it did."
           : "Make an agent with “New agent”, then join agents together with “New workflow”. Files added to context/agents appear here too."}
       </p>
+      {project.domains.length > 0 && (
+        <>
+          <p>Or send a message, and the right agent or workflow answers it.</p>
+          <div className="buttons"><a className="button" href="#/ask">Ask something</a></div>
+        </>
+      )}
       <ProblemList problems={project.problems} />
     </section>
   );

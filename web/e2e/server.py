@@ -15,6 +15,9 @@ from agentflow import cli
 from agentflow.project import models, project
 from agentflow.types import AgentResponse, ToolCall
 
+sys.path.insert(0, str(Path(__file__).parents[2] / "tests"))
+import asking_example  # noqa: E402
+
 TOKEN = "browser-test-token"
 AGENT = "---\nname: {name}\ndescription: {about}\ntools: [{tools}]\n---\n{name} {{{{topic}}}}"
 FILES = {
@@ -173,6 +176,13 @@ nodes:
 }
 
 
+# Two domains
+SHOP = {
+    **asking_example.EXAMPLE,
+    "agentflow.yaml": "name: Shop\nprovider: anthropic\nmodel: pretend\n",
+    **{name: FILES[name] for name in (".env", ".agentflow/token")},
+}
+EMPTY = {"context/.keep": "", **{name: text for name, text in SHOP.items() if not name.startswith("context/")}}
 ABOUT = ["Plans", "Drafts", "Checks", "Shortens", "Translates", "Illustrates", "Summarises", "Publishes"]
 TOPICS = ["news articles", "product pages", "release notes", "interviews and long features"]
 
@@ -310,6 +320,17 @@ class Catalog(BaseHTTPRequestHandler):
         self.reply(200, {"jsonrpc": "2.0", "id": asked["id"], **answer})
 
 
+def choice(places: list[str], asked: str) -> dict:
+    """Where a message goes: the place whose word is in it."""
+    words = {"cost": ("sales", "quote"), "broken": ("support", "repair"), "back": ("support", "refund"), "twice": ("support", "refund")}
+    for word, names in words.items():
+        found = [place for place in places if word in asked and place in names]
+        if found:
+            because = "It is about a payment that went wrong." if word == "twice" else f"It says <b>{word}</b>."
+            return {"because": because, "goes_to": found[0]}
+    return {"because": "It is about something else.", "goes_to": places[-1]}
+
+
 class Pretend:
     """Does what the message says: "slow", "fail", "busy", or answers."""
 
@@ -329,6 +350,8 @@ class Pretend:
         if "slow" in asked and not system.startswith("writer"):
             await asyncio.sleep(600)
         await asyncio.sleep(0.3 if "busy" not in asked else 0)
+        if answer_form and "goes_to" in answer_form["properties"]:
+            return reply(json.dumps(choice(answer_form["properties"]["goes_to"]["enum"], asked)))
         if answer_form:
             answer = filled(answer_form, "")
             if system.startswith("sorter"):
@@ -351,10 +374,12 @@ class Pretend:
 
 
 def main() -> int:
-    is_large = "--large" in sys.argv
-    options = [word for word in sys.argv[1:] if word != "--large"]
-    folder = Path(os.environ.get("E2E_LARGE" if is_large else "E2E_FOLDER") or tempfile.mkdtemp())
-    for name, text in (large() if is_large else FILES).items():
+    projects = {"--large": large(), "--shop": SHOP, "--empty": EMPTY}
+    which = next((word for word in sys.argv[1:] if word in projects), "")
+    is_large = which == "--large"
+    options = [word for word in sys.argv[1:] if word not in projects]
+    folder = Path(os.environ.get(f"E2E_{which[2:].upper() or 'FOLDER'}") or tempfile.mkdtemp())
+    for name, text in projects.get(which, FILES).items():
         path = folder / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)

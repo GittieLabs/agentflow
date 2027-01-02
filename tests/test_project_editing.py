@@ -285,10 +285,9 @@ def test_renaming_shared_text_moves_it_and_updates_profiles(make):
 
 
 @pytest.mark.parametrize("file, text", [
-    ("context/router.prompt.md", "---\nroutingRules:\n  - {if: a, routeTo: writer}\n---\n"),
-    ("context/domains/x.domain.md", "---\nname: x\nagents: [writer]\n---\n"),
+    ("context/domains/x.domain.md", "---\nname: x\nagents: [writer\n---\n"),
     ("context/agents/writer.memory.md", "---\nagent: writer\n---\n"),
-    ("context/router.prompt.md", "---\nbad: [\n---\n"),
+    ("context/router.prompt.md", "---\nbad: [writer\n---\n"),
     ("context/workflows/bad.workflow.md", "---\nbad: [writer\n---\n"),
     ("context/workflows/bad.workflow.md",
      "---\nname: bad\nx: &a 1\nnodes:\n  - {id: a, agent: writer}\n---\n"),

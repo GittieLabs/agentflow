@@ -1,10 +1,11 @@
 /** An edit that hasn't been saved. It is kept for the tab, so that loading the page again doesn't lose it. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  asApiError, call, type ApiError, type ChosenTool, type Edit, type Editable, type EditKind, type EditStart, type Preview, type Project, type ResultValues, type SeenTool, type StepChanges, type StepValues, type Values,
+  asApiError, call, type ApiError, type ChosenTool, type Edit, type Editable, type EditKind, type EditStart, type Preview, type Project, type ResultValues, type Rule, type SeenTool, type StepChanges, type StepValues, type Values,
 } from "./api";
 
 import { allOf, findAt } from "./find";
+import { rebaseList, rebaseRules } from "./rules";
 import { goBack, goForward, isEqual, NONE, record, whatChanged, type History } from "./history";
 import { applyChanges, converted, FIRST_STEP, rebase, type EditedStep } from "./steps";
 
@@ -12,7 +13,7 @@ const PREFIX = "edit:";
 const CHECK_AFTER = 400; // Milliseconds since the last key press
 
 /** The steps as they were in the file that the changes were made to are needed to move them to a newer one. */
-type Kept = { hash: string | null; changes: Values; base?: StepValues[]; /** The tools that a server had. */ had?: string[] };
+type Kept = { hash: string | null; changes: Values; base?: StepValues[]; /** The tools that a server had. */ had?: string[]; /** The rules there were. */ rules?: Rule[]; /** The other lists there were. */ lists?: Values };
 
 function readKept(address: string): Kept | null {
   try {
@@ -32,7 +33,7 @@ function readKept(address: string): Kept | null {
 
 /** Where the changes to something are kept: by its file, as its address changes when another takes or gives up its name. */
 export function keptAt(project: Project, kind: EditKind, address: string): string {
-  const file = kind === "text" ? null : findAt<{ name: string; file: string }>(allOf(project, kind), address)?.file;
+  const file = kind === "text" || kind === "router" ? null : findAt<{ name: string; file: string }>(allOf(project, kind), address)?.file;
   const [byFile, byAddress] = [file ?? address, address].map((each) => `#/edit/${kind}/${encodeURIComponent(each)}`) as [string, string];
   return !hasUnsaved(byFile) && hasUnsaved(byAddress) ? byAddress : byFile; // Where versions before 0.21.0 kept them
 }
@@ -91,6 +92,13 @@ const stepsIn = ({ values }: Editable) => values.steps as StepValues[] | undefin
 
 const toolsIn = ({ kind, values }: Editable) => (kind === "server" ? (values.tools ?? []) as ChosenTool[] : undefined);
 
+const rulesIn = ({ kind, values }: Editable) => (kind === "domain" || kind === "router" ? (values.rules ?? []) as Rule[] : undefined);
+
+/** Lists that others can add to as well. What is chosen from a server, and rules, are moved in their own way. */
+const LISTS = ["members", "context_files", "tools"];
+const listsIn = ({ kind, values }: Editable): Values => (
+  Object.fromEntries(LISTS.filter((name) => Array.isArray(values[name]) && !(kind === "server" && name === "tools")).map((name) => [name, values[name]])));
+
 /** Move what was chosen from a server to a newer file, which others may have chosen from too. */
 function rebaseTools(rows: ChosenTool[], had: string[], now: ChosenTool[]): ChosenTool[] {
   const known = now.flatMap((each) => {
@@ -127,9 +135,13 @@ export function useEdit(kind: EditKind, start: EditStart, address: string): Edit
   const atStart = useRef(kept);
   const saving = useRef(false);
 
-  const open = useCallback(async (changes: Values | null, from?: StepValues[], had: string[] = []) => {
+  const open = useCallback(async (changes: Values | null, from?: StepValues[], had: string[] = [], rules: Rule[] = [], lists: Values = {}) => {
     try {
-      const found = await call<Editable>("/api/edit/open", first.current);
+      const found = await call<Editable>("/api/edit/open", first.current).catch((error) => {
+        if (asApiError(error).status !== 409 || first.current.kind !== "router" || first.current.start.source !== "new") throw error;
+        first.current = { kind: "router", start: { source: "file", name: "router" } }; // There is only one, and someone made it
+        return call<Editable>("/api/edit/open", first.current);
+      });
       // Until a person chooses, their steps are shown in the file that they changed, not in a newer one
       const older = changes ? undefined : atStart.current;
       const behind = older?.base && older.hash !== found.hash;
@@ -142,6 +154,19 @@ export function useEdit(kind: EditKind, start: EditStart, address: string): Edit
       }
       const tools = toolsIn(found);
       if (tools && changes?.tools) changes = { ...changes, tools: rebaseTools(changes.tools as ChosenTool[], had, tools) };
+      const ruled = rulesIn(found);
+      if (ruled && changes?.rules) {
+        const { rules: mine, ...others } = changes;
+        const moved = rebaseRules(mine as Rule[], rules, ruled);
+        changes = isSame(moved, ruled) ? others : { ...others, rules: moved };
+      }
+      const listed = listsIn(found);
+      for (const name of Object.keys(listed)) {
+        if (!changes?.[name]) continue;
+        const { [name]: mine, ...others } = changes;
+        const moved = rebaseList(mine as unknown[], lists[name] as unknown[] | undefined, listed[name] as unknown[]);
+        changes = isSame(moved, listed[name]) ? others : { ...others, [name]: moved };
+      }
       const names = tools?.map(({ name }) => name);
       for (const field of ["returns", "inputs"]) {
         if (!changes?.[field]) continue;
@@ -153,8 +178,8 @@ export function useEdit(kind: EditKind, start: EditStart, address: string): Edit
       setNotes(moved?.notes ?? []);
       // Changes continue from the file they were made to, unless told to move to this one
       setKept((now) => (
-        changes ? { hash: found.hash, changes, base, had: names, history: NONE }
-          : Object.keys(now.changes).length ? { base, had: names, ...now } : { hash: found.hash, changes: {}, base, had: names, history: NONE }
+        changes ? { hash: found.hash, changes, base, had: names, rules: ruled, lists: listed, history: NONE }
+          : Object.keys(now.changes).length ? { base, had: names, rules: ruled, lists: listed, ...now } : { hash: found.hash, changes: {}, base, had: names, rules: ruled, lists: listed, history: NONE }
       ));
       setConflict(!!behind);
       setProblem(null);
@@ -165,16 +190,16 @@ export function useEdit(kind: EditKind, start: EditStart, address: string): Edit
   }, []);
   useEffect(() => void open(null), [open]);
 
-  const { changes, hash, base, had, history } = kept;
+  const { changes, hash, base, had, rules, lists, history } = kept;
   const dirty = JSON.stringify(changes) !== JSON.stringify(fresh(first.current.kind, first.current.start));
   useEffect(() => {
     try {
-      if (dirty) sessionStorage.setItem(PREFIX + address, JSON.stringify({ hash, changes, base, had }));
+      if (dirty) sessionStorage.setItem(PREFIX + address, JSON.stringify({ hash, changes, base, had, rules, lists }));
       else sessionStorage.removeItem(PREFIX + address);
     } catch {
       // There is no room. The tab still has it
     }
-  }, [address, base, changes, dirty, had, hash]);
+  }, [address, base, changes, dirty, had, hash, lists, rules]);
   useEffect(() => {
     if (!dirty) return;
     const ask = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -239,7 +264,7 @@ export function useEdit(kind: EditKind, start: EditStart, address: string): Edit
   };
   const discard = async () => {
     const nothing = fresh(first.current.kind, first.current.start);
-    setKept({ hash: opened?.hash ?? null, changes: nothing, base: opened ? stepsIn(opened) : undefined, had, history: NONE }); // Even if the file can't be opened any more
+    setKept({ hash: opened?.hash ?? null, changes: nothing, base: opened ? stepsIn(opened) : undefined, had, rules, lists, history: NONE }); // Even if the file can't be opened any more
     await open(nothing);
   };
   const save = async () => {
@@ -260,7 +285,7 @@ export function useEdit(kind: EditKind, start: EditStart, address: string): Edit
   return {
     kind, opened, values: { ...opened?.values, ...changes }, edit, dirty, set,
     preview: result?.preview ?? null, checked: result?.of === key && !conflict, conflict, problem,
-    notes, reapply: () => open(changes, base, had), discard, save,
+    notes, reapply: () => open(changes, base, had, rules, lists), discard, save,
     undo: turn(history.past.at(-1)?.changes, goBack, true), redo: turn(history.future[0]?.changes, goForward, false),
   };
 }

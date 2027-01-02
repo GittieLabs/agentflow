@@ -50,6 +50,8 @@ name to close or open it, and your browser remembers that for this project.
 Under each name is its description. Its file is there too if it has no description, or if another has the same
 name. In a longer list, **Find** searches names, descriptions and files.
 
+With [domains](asking.md), **Group by domain** lists agents and workflows under the domains they belong to.
+
 ### Two files with the same name
 
 A step that uses `writer` has to mean one agent, so two files can't share that name. Both are listed, with
@@ -60,6 +62,8 @@ A step that uses `writer` has to mean one agent, so two files can't share that n
 
 Choose a workflow or agent, fill in the message, and press **Run**. If something it uses has a mistake, the
 page shows it, with how to correct it, instead of the button. Mistakes elsewhere don't stop it.
+
+If you don't know which one to run, [ask the project](asking.md).
 
 While it runs, each step shows whether it's waiting, running or done. Select a step to see its input, what
 the model said, the tools it used, and its output. Closing the page doesn't stop the run.
@@ -351,7 +355,7 @@ are editing, nothing is overwritten: you choose whether to apply your changes to
 
 ### What to commit
 
-If your project is in a Git repository, each agent, workflow and shared text says where its file stands:
+If your project is in a Git repository, each agent, workflow, domain and shared text says where its file stands:
 
 | The page says | What it means |
 |---|---|

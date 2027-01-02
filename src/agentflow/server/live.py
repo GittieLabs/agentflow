@@ -11,7 +11,7 @@ from typing import Any
 from agentflow.agent.tool_runner import ToolApproval, ToolApprovalRequest
 from agentflow.project import Problem, Project, ProjectError, Run
 from agentflow.project.editing import Edit
-from agentflow.project.runs import RunKind, now
+from agentflow.project.runs import RecordKind, now
 
 logger = logging.getLogger("agentflow.server")
 
@@ -106,10 +106,10 @@ class LiveRuns:
         return self._runs.get(run_id)
 
     async def start(
-        self, kind: RunKind, target: str, message: str, variables: Mapping[str, str],
+        self, kind: RecordKind, target: str, message: str, variables: Mapping[str, str],
         edit: Edit | None = None,
     ) -> Run:
-        """Start a run.
+        """Start a run. With "ask" as its kind, it chooses its target itself.
 
         Raises:
             TooManyRuns: if the limit is reached, or the server is stopping.
@@ -125,9 +125,12 @@ class LiveRuns:
         live = LiveRun(self._project)
         self._starting += 1
         try:
-            live.run = await self._project.start(
-                target, message, kind=kind, variables=variables, approve=live.ask, edit=edit
-            )
+            if kind == "ask":
+                live.run = await self._project.ask(message, variables=variables, approve=live.ask)
+            else:
+                live.run = await self._project.start(
+                    target, message, kind=kind, variables=variables, approve=live.ask, edit=edit
+                )
         except OSError as exc:
             raise ProjectError([Problem(
                 "error", f"The run's files couldn't be written: {exc.strerror}.", ".agentflow",

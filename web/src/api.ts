@@ -24,6 +24,9 @@ export interface Step {
   repeats_for?: From | null;
   /** How a choice is made, and what each line from it says. Null or missing for other steps. */
   choice?: { take: Choice["take"]; lines: { to: string; label: string }[] } | null;
+  /** Shown in place of its id and what it does, when it isn't a step but a place for a message. */
+  title?: string;
+  note?: string;
 }
 
 /** One at a time with others like it, as soon as it's ready, or together with a group. */
@@ -74,6 +77,9 @@ export interface Project {
   agents: Target[];
   tools: ToolTarget[];
   servers: ServerTarget[];
+  domains: DomainTarget[];
+  /** Whether a message can be sent to the project itself. Null without domains. */
+  asking: { problems: Problem[]; otherwise: Member | null; has_router: boolean; /** Of what says where messages go. */ file: string | null; git?: GitFile | null } | null;
   problems: Problem[];
   texts: TextTarget[];
   /** The last version of everything that was deleted, newest first. */
@@ -85,6 +91,56 @@ export interface Project {
   to_commit?: ToCommit | null;
   /** This is a repository, but Git isn't installed in the container, or on this computer. */
   git_missing?: "docker" | "here" | null;
+}
+
+export interface Member {
+  kind: Kind;
+  name: string;
+}
+
+/** What belongs together, and can be chosen for a message. */
+export interface DomainTarget {
+  name: string;
+  description: string;
+  address: string;
+  file: string;
+  same_name: string[];
+  problems: Problem[];
+  /** Those that exist. */
+  members: Member[];
+  /** Who answers if nothing in it fits, if it says so itself. */
+  otherwise: Member | null;
+  git?: GitFile | null;
+}
+
+/** One choice: a domain, or what is in it. The name is null if nobody answers. */
+export interface Asked {
+  kind: Kind | "domain" | null;
+  name: string | null;
+  how: "rule" | "model" | "only one" | "nothing fits";
+  /** What the message contains, or what a model said. */
+  why: string;
+}
+
+/** Where a message would go. */
+export interface Where {
+  steps: Asked[];
+  to: Member | null;
+  /** Values that it lacks. */
+  needs: string[];
+  tokens: Record<string, number>;
+  /** Why nothing would run. */
+  problem: string | null;
+}
+
+/** A rule in a form. */
+export interface Rule {
+  /** Its place in the file, or null if it is new. */
+  was: number | null;
+  words: string[];
+  goes_to: string;
+  /** How it is written, if the form can't show it. */
+  written: string | null;
 }
 
 /** A tool of any kind, and who uses it. */
@@ -297,7 +353,8 @@ export interface WorkflowConfig {
 
 export interface RunSummary {
   id: string;
-  kind: Kind;
+  /** "ask" until it has chosen what answers. Its target is then empty. */
+  kind: Kind | "ask";
   target: string;
   message: string;
   status: RunStatus;
@@ -332,6 +389,10 @@ export interface Run extends Omit<RunSummary, "waiting"> {
   graph: Step[];
   /** Missing from runs saved before 0.21.0, and empty without Git. */
   files?: FileUsed[];
+  /** Where its message went, if it began by choosing. Missing before 0.26.0. */
+  asked?: Asked[] | null;
+  /** Values that it lacked. */
+  needs?: string[];
 }
 
 /** Which version of a file a run used. */
@@ -367,13 +428,15 @@ export interface RunState {
 
 /** What to run, before it is started. */
 export interface Draft {
-  kind: Kind;
+  kind: Kind | "ask";
   target: string;
   message: string;
   variables: Record<string, string>;
+  /** Values to fill in. */
+  needs?: string[];
 }
 
-export type EditKind = "agent" | "text" | "workflow" | "tool" | "server";
+export type EditKind = "agent" | "text" | "workflow" | "tool" | "server" | "domain" | "router";
 
 /** One step of a workflow, as its form shows it. */
 export interface StepValues {
@@ -494,6 +557,8 @@ export interface Choices {
   }[];
   /** What each agent gives back. Empty if that is text. */
   results: Record<string, NamedResult[]>;
+  workflows?: string[];
+  domains?: string[];
 }
 
 export interface Preview {
@@ -505,6 +570,8 @@ export interface Preview {
   tries: { name: string; variables: string[] }[];
   /** What to know before saving. */
   says?: string[];
+  /** Whether it can be seen where a message goes with it. */
+  asks?: boolean;
 }
 
 export class ApiError extends Error {

@@ -16,6 +16,7 @@ export function CommitPage({ project }: { project: Project }) {
     ...project.agents.map((agent) => [agent.file, addressOf("agent", agent.address)] as const),
     ...project.tools.filter(({ kind }) => kind === "web" || kind === "server").map((tool) => [tool.file, addressOf("tool", tool.address)] as const),
     ...project.servers.filter(({ kind }) => kind === "address").map((server) => [server.file, addressOf("server", server.address)] as const),
+    ...project.domains.map((domain) => [domain.file, addressOf("domain", domain.address)] as const),
     ...project.workflows.map((workflow) => [workflow.file, addressOf("workflow", workflow.address)] as const),
   ]);
   return (

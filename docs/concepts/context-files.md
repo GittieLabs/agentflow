@@ -227,7 +227,7 @@ Stores research findings for future reference.
 
 ## Domain Files (*.domain.md)
 
-Domain files group related agents and workflows under a routing boundary. Used with the `DomainRouter` for hierarchical routing.
+Domain files group related agents and workflows under a routing boundary. Projects use them to [send a message to the right place](../guides/asking.md), and Python applications with the [`DomainRouter`](../guides/domain-routing.md).
 
 ### Front-Matter Schema
 
@@ -235,11 +235,12 @@ Domain files group related agents and workflows under a routing boundary. Used w
 |-------|------|---------|-------------|
 | `name` | `str` | *required* | Domain identifier |
 | `description` | `str` | `""` | What this domain handles |
-| `routerModel` | `str` | `"claude-sonnet-4-6"` | LLM model for intra-domain routing |
+| `routerModel` | `str` | `"claude-sonnet-4-6"` | LLM model for intra-domain routing. In a project, the default is the project's own model |
 | `routerTemperature` | `float` | `0.0` | Temperature for routing decisions |
 | `agents` | `list[str]` | `[]` | Agents in this domain |
 | `workflows` | `list[str]` | `[]` | Workflows in this domain |
 | `contextFiles` | `list[str]` | `[]` | Shared context for this domain |
+| `routingRules` | `list` | `[]` | Rules inside the domain. Only projects use them |
 | `fallback` | `str` | `""` | Default agent when routing is ambiguous |
 
 ### Example

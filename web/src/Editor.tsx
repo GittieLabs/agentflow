@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import { asApiError, call, type Choices, type EditKind, type EditStart, type Problem, type Project } from "./api";
 import { AgentFields, Body, OtherSettings } from "./AgentFields";
 import { ProblemList } from "./App";
+import { DomainFields } from "./DomainFields";
 import { keptAt, useEdit, type Editing } from "./edit";
 import { fieldId, mistakesIn, TextField } from "./Field";
 import { allOf, findAt } from "./find";
-import { Versions } from "./Manage";
+import { ROUTER_LABEL, Versions } from "./Manage";
 import { Review } from "./Review";
 import { ServerFields } from "./ServerFields";
 import { ToolFields } from "./ToolFields";
@@ -20,7 +21,7 @@ interface Props {
   onStarted: (id: string) => void;
 }
 
-const WORDS = { agent: "agent", text: "shared text", workflow: "workflow", tool: "tool", server: "server" };
+const WORDS = { agent: "agent", text: "shared text", workflow: "workflow", tool: "tool", server: "server", domain: "domain", router: ROUTER_LABEL };
 const FIELDS = {
   agent: ["name", "description", "body", "returns", "provider", "model", "tools", "require_approval", "context_files",
     "max_tokens", "max_tool_rounds", "max_total_tokens", "max_seconds"],
@@ -28,9 +29,12 @@ const FIELDS = {
   workflow: ["name", "description", "steps", "nodes"],
   tool: ["label", "name", "body", "method", "address", "inputs", "always", "keys", "take", "approval", "seconds", "send", "server", "tool", "schema"],
   server: ["label", "name", "address", "keys", "tools", "body"],
+  domain: ["name", "description", "members", "context_files", "rules", "fallback", "router_model", "body"],
+  router: ["rules", "fallback", "ask_a_model", "router_model", "body"],
 };
+const NEEDS_CHOICES: EditKind[] = ["agent", "workflow", "domain", "router"];
 
-/** A form for an agent, shared text, a workflow, a tool or a server. */
+/** A form for anything that has a file. */
 export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
   const [at] = useState(() => (start.source === "file" ? keptAt(project, kind, start.name) : location.hash));
   const editing = useEdit(kind, start, at);
@@ -38,13 +42,13 @@ export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
   const [failed, setFailed] = useState("");
   const { opened, problem, conflict, preview } = editing;
   useEffect(() => {
-    if (kind === "agent" || kind === "workflow") {
+    if (NEEDS_CHOICES.includes(kind)) {
       call<Choices>("/api/edit/choices").then(setChoices, (error) => setFailed(asApiError(error).message));
     }
   }, [kind]);
 
   const shared = start.source === "file" && !!opened?.same_name.length;
-  const ready = opened !== null && ((kind !== "agent" && kind !== "workflow") || choices !== null);
+  const ready = opened !== null && (!NEEDS_CHOICES.includes(kind) || choices !== null);
   useEffect(() => {
     if (!shared || !ready) return; // Its name is what has to change
     const name = document.getElementById(fieldId("name"));
@@ -55,12 +59,13 @@ export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
 
   const called = (address: string) => {
     if (kind === "text") return project.texts.find(({ name }) => name === address)?.label ?? address;
+    if (kind === "router") return ROUTER_LABEL;
     const found = findAt<{ name: string; label?: string; file: string }>(allOf(project, kind), address);
     return found?.label ?? found?.name ?? address;
   };
-  const title = start.source === "new" ? `New ${WORDS[kind]}`
+  const title = kind === "router" && start.source !== "version" ? ROUTER_LABEL : start.source === "new" ? `New ${WORDS[kind]}`
     : start.source === "copy" ? `Copy of ${called(start.name)}`
-      : start.source === "file" ? `Edit ${called(start.name)}` : `Restore ${opened?.values.name ?? ""}`;
+      : start.source === "file" ? `Edit ${called(start.name)}` : `Restore ${kind === "router" ? `“${ROUTER_LABEL}”` : opened?.values.name ?? ""}`;
   if (!ready) {
     const wrong = problem?.message || failed;
     return <section><h2>{title}</h2><p role={wrong ? "alert" : undefined}>{wrong || "Loading…"}</p></section>;
@@ -68,7 +73,10 @@ export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
   const review = (
     <Review
       editing={editing} whole={start.source === "version"}
-      noTry={kind === "text" && preview?.tries.length === 0 ? "No agent uses this yet, so there's nothing to try it with." : ""}
+      noTry={(kind === "domain" || kind === "router") && preview && !preview.blocked && !preview.asks
+        ? kind === "router" && !project.domains.length ? "There are no domains yet, so there's nowhere for a message to go."
+          : "This can't be tried until mistakes in other files are corrected."
+        : kind === "text" && preview?.tries.length === 0 ? "No agent uses this yet, so there's nothing to try it with." : ""}
       // Without a new name, it is still where it was
       onSaved={(name) => onSaved(kind, start.source === "file" && name === opened.name ? start.name : name)} onStarted={onStarted}
     />
@@ -115,6 +123,7 @@ export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
         {kind === "tool" && <ToolFields editing={editing} isNew={start.source === "new"} />}
         {kind === "server" && <ServerFields editing={editing} isNew={start.source === "new"} />}
         {kind === "text" && <TextFields editing={editing} />}
+        {(kind === "domain" || kind === "router") && <DomainFields editing={editing} choices={choices!} project={project} />}
         {kind === "workflow" && <WorkflowFields editing={editing} choices={choices!} agents={project.agents} />}
         {(kind === "tool" || kind === "server") && !isFromServer(editing) && <OtherSettings values={opened.others} />}
       </form>

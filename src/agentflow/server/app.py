@@ -15,6 +15,7 @@ from starlette.staticfiles import StaticFiles
 
 from agentflow._threads import in_thread
 from agentflow.project import Project, ProjectError
+from agentflow.project.editing import Start
 from agentflow.project.tools import TooManyTries
 from agentflow.server import editing
 from agentflow.server.access import SIGN_IN, AccessControl, read_json, refusal
@@ -43,6 +44,7 @@ def create_app(
             Route("/api/servers/look", look_at_server, methods=["POST"]),
             Route("/api/runs", list_runs, methods=["GET"]),
             Route("/api/runs", start_run, methods=["POST"]),
+            Route("/api/where", show_where, methods=["POST"]),
             Route("/api/runs/{run_id}/stream", stream_run),
             Route("/api/runs/{run_id}/stop", stop_run, methods=["POST"]),
             Route(
@@ -115,13 +117,16 @@ async def describe(request: Request) -> Response:
 async def show_config(request: Request) -> Response:
     project: Project = request.app.state.project
     kind, name = request.path_params["kind"], request.path_params["name"]
-    if kind not in ("agent", "workflow", "tool", "server"):
+    if kind not in ("agent", "workflow", "tool", "server", "domain", "router"):
         raise HTTPException(404)
     try:
         if kind == "tool":
             return JSONResponse(asdict(await in_thread(project.tool_page, name)))
         if kind == "server":
             return JSONResponse(asdict(await in_thread(project.server_page, name)))
+        if kind in ("domain", "router"):
+            start = Start("file", name)
+            return JSONResponse(asdict(await in_thread(project.editor.open, kind, start)))
         return JSONResponse(asdict(await in_thread(project.details, kind, name)))
     except KeyError as exc:
         raise HTTPException(404) from exc
@@ -202,7 +207,8 @@ async def start_run(request: Request) -> Response:
     body = await read_json(request)
     kind, target, message = body.get("kind"), body.get("target"), body.get("message")
     variables = body.get("variables", {})
-    if kind not in ("workflow", "agent") or not isinstance(target, str):
+    target = "" if kind == "ask" else target
+    if kind not in ("workflow", "agent", "ask") or not isinstance(target, str):
         raise HTTPException(422, "Choose a workflow or an agent.")
     if not isinstance(message, str) or not message.strip():
         raise HTTPException(422, "Type a message first.")
@@ -215,6 +221,19 @@ async def start_run(request: Request) -> Response:
     except TooManyRuns as exc:
         return refusal(409, str(exc))
     return JSONResponse({"id": run.id}, 201)
+
+
+async def show_where(request: Request) -> Response:
+    """Say where a message would go. Nothing runs, and nothing is kept."""
+    body = await read_json(request)
+    message = body.get("message")
+    if not isinstance(message, str) or not message.strip():
+        raise HTTPException(422, "Type a message first.")
+    edit = editing.read_edit(request, body["edit"]) if "edit" in body else None
+    try:
+        return JSONResponse(asdict(await request.app.state.project.where(message, edit=edit)))
+    except TooManyTries as exc:
+        return refusal(409, str(exc))
 
 
 async def stream_run(request: Request) -> Response:

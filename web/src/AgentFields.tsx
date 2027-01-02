@@ -15,7 +15,7 @@ export function AgentFields({ editing, choices }: { editing: Editing; choices: C
   return (
     <>
       <TextField editing={editing} field="name" label="Name" />
-      <TextField editing={editing} field="description" label="Description" hint="Shown where people choose what to run." />
+      <TextField editing={editing} field="description" label="Description" hint="Shown where people choose what to run. In a domain, a model reads it too." />
       <Body editing={editing} label="Instructions" hint="What the model is told to do. Write {{topic}} to ask for a value when it runs." />
       <Returns editing={editing} />
       <Model editing={editing} choices={choices} />
@@ -169,7 +169,7 @@ function Tools({ editing, choices }: { editing: Editing; choices: Choices }) {
   );
 }
 
-function SharedText({ editing, choices }: { editing: Editing; choices: Choices }) {
+export function SharedText({ editing, choices, about = "Added after the instructions, in this order." }: { editing: Editing; choices: Choices; about?: string }) {
   const chosen = asList(editing.values.context_files);
   const { list, changed } = useListFocus<HTMLUListElement>();
   const label = (name: string) => choices.texts.find((text) => text.name === name)?.label ?? name;
@@ -184,7 +184,7 @@ function SharedText({ editing, choices }: { editing: Editing; choices: Choices }
     <Field editing={editing} field="context_files">
       <fieldset aria-describedby="notes-context_files">
         <legend>Shared text</legend>
-        <p className="quiet">Added after the instructions, in this order.</p>
+        <p className="quiet">{about}</p>
         {!chosen.length && !unused.length && <p>There is no shared text yet.</p>}
         <ul className="choices" ref={list}>
           {[...chosen, ...unused.map(({ name }) => name)].map((name) => {

@@ -2,11 +2,39 @@
 
 All notable changes to AgentFlow are documented here.
 
+## 0.26.0
+
+See [Asking the Project](guides/asking.md).
+
+Asking has been tried with a real model from Anthropic (`claude-sonnet-5-6`), using `examples/live_check.py`: three clear messages went to the right
+places. It hasn't been tried with other providers yet.
+
+### Added
+
+- **Ask the project.** Send a message without choosing an agent. It goes to the right domain, and then to an agent or workflow in it, which runs. The
+  run shows where it went and why.
+- **See where it goes** only chooses, and shows the path in words and on a diagram. Nothing runs.
+- **Make domains without code.** A domain says what belongs together, such as sales or support. Each has a page and a form.
+- **Rules by words.** "If the message contains refund, goes to refund." They win over the model and cost nothing.
+- **Shared text for a domain,** given to everything that runs because a message came through it.
+- **Group by domain** in the sidebar.
+- `agentflow ask` and `agentflow ask --where` in the terminal, and `project.ask()` and `project.where()` in Python.
+- `agentflow check` finds mistakes in domains and in `context/router.prompt.md`. The event `place_chosen`.
+
+### Changed
+
+- Renaming an agent or workflow changes the domains and rules that name it. Deleting one says which use it.
+- Projects with domain files are checked for mistakes in them, so `agentflow check` can now find some. They never stop a workflow or agent
+  that you run by itself.
+
+`DomainRouter` and `RouterEngine` in Python work as before. 0.25.0 opens a project that uses this, and its runs, but can't ask.
+
 ## 0.25.0
 
 See [Choosing a path](guides/browser.md#choosing-a-path).
 
-Choices haven't been tried with a real model yet. `examples/live_check.py` now has a check for that.
+Choices have been tried with a real model from Anthropic (`claude-sonnet-5-6`), using `examples/live_check.py`. They haven't been tried
+with other providers yet.
 
 ### Added
 

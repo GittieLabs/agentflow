@@ -12,7 +12,7 @@ never printed or saved.
 
 The tools are harmless fakes that return random codes, so a right answer proves
 the model really used them. One is a web service and one an MCP server, which
-run on this computer during the check. A full run makes about 25 short model calls, which
+run on this computer during the check. A full run makes about 30 short model calls, which
 your provider will charge for.
 """
 from __future__ import annotations
@@ -47,6 +47,8 @@ from agentflow import (
     messages_from_json,
     messages_to_json,
 )
+from agentflow.events import LLM_CALL_COMPLETED, EventBus
+from agentflow.project.asking import Level, Place, choose
 from agentflow.tools._call import WebServiceTool
 from agentflow.tools.mcp_server import McpServer, ServerInputs, ServerTool
 from agentflow.tools.web_service import read_tool
@@ -97,6 +99,12 @@ ABOUT_SUPPORT = {
     "refund": "Say in one sentence what happens next with a payment.",
     "fix": "Say in one sentence how to start a repair.",
     "reply": "Turn these notes into one friendly sentence for the customer.",
+}
+SHOP = {
+    Place("domain", "sales", "Prices and orders"): [
+        Place("agent", "quote", "Says what something costs"), Place("workflow", "big-order", "Takes an order of more than 100")],
+    Place("domain", "support", "Payments, repairs and questions from customers"): [
+        Place("agent", "refund", "Gives money back"), Place("workflow", "repair", "Mends what is broken")],
 }
 
 
@@ -406,6 +414,35 @@ class Checks:
         expect(list(outputs) == ["sort", "which", "refund", "reply"], f"these steps ran: {', '.join(outputs)}")
         return "took billing, and the step for technical didn't run"
 
+    async def ask_the_project(self) -> str:
+        """Send three messages to the right place"""
+        bus = EventBus()
+        bus.on(LLM_CALL_COMPLETED, self)
+        answer = Place("agent", "answer")
+
+        async def went(places: list[Place], message: str) -> Place:
+            level = Level(places, [], answer, "", ("", ""))
+            chosen = await choose(level, message, self.provider, bus)
+            assert chosen.to
+            print(f"    {message} -> {chosen.to.name}: {chosen.why or '(no reason)'}")
+            expect(bool(chosen.why), "the model gave no reason")
+            return chosen.to
+
+        for message, expected in (
+            ("I was charged twice for my lamp", ["support", "refund"]),
+            ("What does one blue lamp cost?", ["sales", "quote"]),
+            ("Who wrote Hamlet?", ["answer"]),
+        ):
+            path = [await went(list(SHOP), message)]
+            if path[0] in SHOP:
+                path.append(await went(SHOP[path[0]], message))
+            names = [place.name for place in path]
+            expect(names == expected, f"'{message}' went to {' and '.join(names)}, not {' and '.join(expected)}")
+        return "three messages went where they should, with reasons"
+
+    async def on_event(self, event_type: str, data: dict) -> None:
+        self.total_tokens += sum(data["usage"].values())
+
     def _about_the_form(self, output: NodeOutput) -> str:
         tries = output.metadata["rounds"] - sum(bool(m.tool_calls) for m in output.messages)
         refused = getattr(getattr(self.provider, "_refused_forms", None), "_refused", None)
@@ -439,6 +476,7 @@ async def run(args: argparse.Namespace, key: str) -> int:
         checks.web_service,
         checks.mcp_server,
         checks.choose_a_path,
+        checks.ask_the_project,
     ]
     print(f"Testing {args.provider} with {args.model or default_model}")
 

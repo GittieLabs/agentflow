@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import itertools
 import json
 import logging
 import os
@@ -10,7 +11,7 @@ import re
 import shlex
 import socket
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import redirect_stdout
 from datetime import datetime
 from pathlib import Path
@@ -19,7 +20,7 @@ from typing import Any, TextIO
 from agentflow import __version__, events
 from agentflow._threads import in_thread
 from agentflow.agent.tool_runner import ToolApproval, ToolApprovalRequest
-from agentflow.project import Problem, Project, ProjectError, RunEvent, RunRecord
+from agentflow.project import Problem, Project, ProjectError, Run, RunEvent, RunRecord
 from agentflow.project.create import add_docker, create_project
 from agentflow.project.models import KINDS, is_installed
 from agentflow.project.runs import valid_unicode
@@ -108,6 +109,17 @@ def _parser() -> argparse.ArgumentParser:
         help="a value for {{NAME}} in prompts; can be repeated",
     )
     run.set_defaults(command=_run)
+
+    ask = commands.add_parser(
+        "ask", parents=[project], help="choose what answers a message, and run it")
+    ask.add_argument("message", help="what to ask")
+    ask.add_argument(
+        "--where", action="store_true", help="only say where it would go, without running anything")
+    ask.add_argument(
+        "--var", type=_variable, action="append", default=[], metavar="NAME=VALUE",
+        help="a value for {{NAME}} in prompts; can be repeated",
+    )
+    ask.set_defaults(command=_ask)
 
     serve = commands.add_parser(
         "serve", parents=[project], help="run and watch the project in a browser"
@@ -205,18 +217,69 @@ def _show_problems(problems: list[Problem], out: TextIO) -> None:
 
 
 async def _run(args: argparse.Namespace, out: TextIO) -> int:
-    variables = dict(args.var)
+    def start(project: Project) -> Awaitable[Run]:
+        return project.start(
+            args.target, args.message,
+            kind="agent" if args.agent else "workflow",
+            variables=dict(args.var),
+            approve=approver(),
+            on_event=_progress(project.tool_label),
+        )
+
+    return await _run_it(args, out, start)
+
+
+async def _ask(args: argparse.Namespace, out: TextIO) -> int:
+    if args.where:
+        return await _show_where(args, out)
+
+    def start(project: Project) -> Awaitable[Run]:
+        return project.ask(
+            args.message, variables=dict(args.var), approve=approver(),
+            on_event=_progress(project.tool_label),
+        )
+
+    return await _run_it(args, out, start)
+
+
+async def _show_where(args: argparse.Namespace, out: TextIO) -> int:
+    try:
+        async with _open(args.project) as project:
+            where = await project.where(args.message)
+    except ProjectError as exc:
+        _show_problems(exc.problems, sys.stderr)
+        return COULD_NOT_START
+    for number, step in enumerate(where.steps):
+        print(_visible(valid_unicode(_went(step, number))), file=out, flush=True)
+    if where.problem:
+        _say(where.problem)
+    given = dict(args.var)
+    if needs := [name for name in where.needs if not given.get(name)]:
+        _say(f"To run, it also needs {', '.join(needs)}. Give it with "
+             f"{' '.join(f'--var {name}=...' for name in needs)}")
+    return 0 if where.to and not needs else 1
+
+
+def _went(step: Mapping[str, Any], number: int) -> str:
+    """Say where a message went, and why."""
+    if step["how"] == "nothing fits":
+        text = f"Nothing fits, so to {step['name']}" if step["name"] else "Nothing fits"
+    else:
+        text = f"{'Then' if number else 'Went'} to {step['name'] or 'nobody'}"
+    if step["how"] == "only one":
+        return f"{text}, the only choice"
+    why = " ".join(step["why"].split())
+    return f"{text}: {why if step['how'] == 'rule' else json.dumps(why, ensure_ascii=False)}" if why else text
+
+
+async def _run_it(
+    args: argparse.Namespace, out: TextIO, start: Callable[[Project], Awaitable[Run]]
+) -> int:
     code = COULD_NOT_START  # If closing the project fails, how the run itself ended
     try:
         project = _open(args.project)
         async with project:
-            run = await project.start(
-                args.target, args.message,
-                kind="agent" if args.agent else "workflow",
-                variables=variables,
-                approve=approver(),
-                on_event=_progress(project.tool_label),
-            )
+            run = await start(project)
             code = 1
             _show_problems(run.problems, sys.stderr)
             try:
@@ -244,14 +307,19 @@ def _show_outcome(record: RunRecord) -> None:
     )
     if record.error:
         _say(record.error)
+    if record.needs:
+        _say(f"For example: {' '.join(f'--var {name}=...' for name in record.needs)}")
 
 
 def _progress(label: Callable[[str], str]) -> Callable[[RunEvent], Awaitable[None]]:
     choices: set[str] = set()  # Each is told in one line
+    places = itertools.count()
 
     async def show(event: RunEvent) -> None:
         data = event.data
         step = data.get("node")
+        if event.type == events.PLACE_CHOSEN:
+            _say(_went(data, next(places)))
         if not step:
             return
         tool = label(data["tool"]) if "tool" in data else ""

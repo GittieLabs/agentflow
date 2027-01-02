@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -28,6 +29,7 @@ from agentflow.providers._replay import CONTINUES_TURN
 from agentflow.results import (
     NOT_IN_THE_FORM,
     ResultError,
+    Results,
     form_of,
     read_answer,
     readable,
@@ -128,6 +130,7 @@ class AgentExecutor:
         context_assembler: ContextAssembler | None = None,
         event_bus: EventBus | None = None,
         approve_tool: ToolApprover | None = None,
+        read: Callable[[Results, str], dict[str, Any]] = read_answer,
     ):
         self._config = config
         self._prompt_body = prompt_body
@@ -135,6 +138,7 @@ class AgentExecutor:
         self._tools = tools
         self._context = context_assembler
         self._events = event_bus
+        self._read = read  # Turns an answer into named results
         self._runner = ToolRunner(tools, config, event_bus, approve_tool)
 
     @property
@@ -254,7 +258,7 @@ class AgentExecutor:
             text = "" if ended == WRONG_FORM else (response.text or "").strip()
             if text and not response.tool_calls:
                 try:
-                    values = read_answer(self._config.returns, text)
+                    values = self._read(self._config.returns, text)
                 except ResultError as exc:
                     wrong = str(exc)
                 else:

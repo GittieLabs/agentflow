@@ -52,6 +52,7 @@ AgentFlow defines these event type constants:
 | `NODE_COMPLETED` | `"node_completed"` | A workflow node finishes |
 | `PATH_CHOSEN` | `"path_chosen"` | [A choice](workflows.md#choosing-a-path) was made |
 | `NODE_SKIPPED` | `"node_skipped"` | A node won't run, as it isn't on a path that was chosen |
+| `PLACE_CHOSEN` | `"place_chosen"` | [A message to a project](../guides/asking.md) was sent to a domain, agent or workflow (includes `how` and `why`) |
 | `TOOL_APPROVAL` | `"tool_approval"` | A tool call is approved or denied |
 | `TOOL_CALLED` | `"tool_called"` | An agent invokes a tool |
 | `TOOL_RESULT` | `"tool_result"` | A tool returns its result (includes `raw_result`) |

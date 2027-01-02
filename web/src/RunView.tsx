@@ -11,6 +11,7 @@ import { Passed } from "./Passed";
 import { StepDetail } from "./StepDetail";
 import { Timeline } from "./Timeline";
 import { duration, STATUS_WORDS } from "./text";
+import { Went } from "./Where";
 
 interface Props {
   id: string;
@@ -70,7 +71,10 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
     ?? active ?? failed ?? steps.findLast(({ id: name }) => run.steps[name] && run.steps[name].status !== "not_chosen") ?? steps[0];
   const tokens = Object.values(run.tokens).reduce((sum, count) => sum + count, 0);
 
-  const exists = (run.kind === "agent" ? project.agents : project.workflows).some(({ name }) => name === run.target);
+  const exists = run.kind !== "ask" && (run.kind === "agent" ? project.agents : project.workflows).some(({ name }) => name === run.target);
+
+  // Asked again, not run by itself: only what comes through a domain gets its shared text
+  const again: Draft = { kind: "ask", target: "", message: run.message, variables: run.variables, needs: run.needs };
 
   const stop = async () => {
     setStopping(true);
@@ -86,7 +90,7 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
     <section className="run">
       <header>
         <div>
-          <h2>{run.target}</h2>
+          <h2>{run.target || "Ask"}</h2>
           <p>
             <span className={`state ${waiting ? "held" : run.status}`}>
               {waiting ? "Waiting for your approval" : STATUS_WORDS[run.status]}
@@ -98,7 +102,7 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
         </div>
         {running && mine && <button onClick={stop} disabled={stopping}>Stop</button>}
         {!running && (!run.unsaved || exists) && (
-          <button onClick={() => onRunAgain({ ...run })}>{run.unsaved ? "Run the saved version" : "Run again"}</button>
+          <button onClick={() => onRunAgain(run.asked ? again : { ...run })}>{run.unsaved ? "Run the saved version" : "Run again"}</button>
         )}
       </header>
       {connection === "lost" && <p className="notice" role="status">Connection lost. Reconnecting…</p>}
@@ -111,7 +115,12 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
         <div className="first">
           <Approvals runId={id} approvals={approvals} />
           {run.error && <p className="notice bad">{run.error}</p>}
+          {!running && !!run.needs?.length && run.kind !== "ask" && (
+            <div className="buttons"><button className="primary" onClick={() => onRunAgain(again)}>Fill these in</button></div>
+          )}
           <p className="asked">{run.message}</p>
+          {!!run.asked?.length && <Went asked={run.asked} label="How it was chosen" />}
+          {running && run.kind === "ask" && <p role="status">Choosing…</p>}
           {Object.entries(run.variables).length > 0 && (
             <p className="quiet">{Object.entries(run.variables).map(([key, value]) => `${key}: ${value}`).join(", ")}</p>
           )}
@@ -126,10 +135,10 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
           {run.answer && (
             <section aria-label="Answer" className="answer"><h3>Answer</h3><Markdown text={run.answer} original /></section>
           )}
-          <Timeline
+          {steps.length > 0 && <Timeline
             steps={steps} run={run} times={times} approvals={approvals} shown={shown} now={now} selected={step?.id} onSelect={choose}
-          />
-          <div className="steps">
+          />}
+          {steps.length > 0 && <div className="steps">
             <ol aria-label="Steps">
               {steps.map(({ id: name }) => (
                 <li key={name}>
@@ -153,7 +162,7 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
                 words={shown[step.id]!.words} project={project}
               />
             )}
-          </div>
+          </div>}
         </div>
       </div>
       {run.files && run.files.length > 0 && <VersionsUsed files={run.files} />}

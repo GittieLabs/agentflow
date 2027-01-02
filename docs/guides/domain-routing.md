@@ -1,5 +1,9 @@
 # Domain Routing
 
+!!! note
+    This is for applications written in Python. To send messages to the right agent in a [project](projects.md), without code, see
+    [Asking the Project](asking.md).
+
 Hierarchical domain routing organizes agents and workflows into logical groups, each with its own routing boundary. This is useful for large systems where a flat list of agents becomes unwieldy.
 
 ## How It Works
@@ -83,12 +87,13 @@ and support ticket management.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `name` | `str` | *required* | Domain identifier |
-| `description` | `str` | `""` | What this domain handles (used by the router LLM) |
+| `description` | `str` | `""` | What this domain handles. Python's routers don't give it to the model, so describe your domains in the router's own text |
 | `routerModel` | `str` | `"claude-sonnet-4-6"` | LLM model for intra-domain routing |
 | `routerTemperature` | `float` | `0.0` | Temperature for routing (low = deterministic) |
 | `agents` | `list[str]` | `[]` | Agents belonging to this domain |
 | `workflows` | `list[str]` | `[]` | Workflows belonging to this domain |
-| `contextFiles` | `list[str]` | `[]` | Shared context for all agents in the domain |
+| `contextFiles` | `list[str]` | `[]` | Shared context. Python's routers don't add it: your application has to |
+| `routingRules` | `list` | `[]` | Rules inside the domain. Only projects use them |
 | `fallback` | `str` | `""` | Default agent when intra-domain routing is ambiguous |
 
 ## Step 2: Configure the Top-Level Router
@@ -101,9 +106,9 @@ The top-level router's targets are domain names (plus `"direct"` for pass-throug
 ---
 name: main_router
 routing_rules:
-  - if: "'content' in message or 'write' in message or 'blog' in message"
+  - if: "'write' in message or 'blog' in message or 'article' in message"
     routeTo: content
-  - if: "'support' in message or 'help' in message or 'ticket' in message"
+  - if: "'refund' in message or 'my order' in message or 'ticket' in message"
     routeTo: support
 fallback: direct
 llmFallback: true
@@ -185,6 +190,21 @@ asyncio.run(main())
 3. Otherwise, it looks up the `DomainConfig` for that domain, creates (and caches) a domain-level `RouterEngine` using the domain's `routerModel`, and routes to a specific agent or workflow within the domain.
 
 4. The `RoutingResult` includes a `domain` field so callers can track which domain handled the request.
+
+## What projects do differently
+
+[Projects](asking.md) read the same files. These are the differences:
+
+| | `DomainRouter` in Python | A project |
+|---|---|---|
+| Descriptions of domains, agents and workflows | Not given to the model | Given to the model that chooses |
+| Shared text of a domain | Your application adds it | Added to everything that the domain runs |
+| Rules inside a domain | Ignored | Used before a model is asked |
+| `routerModel` in the router file | Ignored. You pass `llm` | The model that chooses between domains |
+| No `routerModel` in a domain | `claude-sonnet-4-6` | The project's own model |
+| The model can't be reached | Goes to `fallback` | The run fails, and says so |
+| Rules that use more than `message` | You pass the values as `context` | Skipped, with a warning, as a project only has the message |
+| `direct`, and a `fallback` that is missing | `direct_target` | Nothing fits. In a domain, the router's `fallback` answers then. In the router, nobody does |
 
 ## LLM Factory
 

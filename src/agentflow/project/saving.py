@@ -15,6 +15,7 @@ from typing import Literal
 
 from agentflow.config.parser import parse_prompt_string
 from agentflow.project.checks import name_of
+from agentflow.project.domains import ROUTER_FILE
 from agentflow.project.problems import Problem, not_permitted
 
 logger = logging.getLogger(__name__)
@@ -22,7 +23,7 @@ logger = logging.getLogger(__name__)
 KEPT = 20  # Earlier versions of each file
 Why = Literal["edited", "renamed", "deleted"]
 _KINDS = {".prompt.md": "agent", ".context.md": "text", ".workflow.md": "workflow",
-          ".tool.md": "tool", ".server.md": "server"}
+          ".tool.md": "tool", ".server.md": "server", ".domain.md": "domain"}
 _STAMP = "%Y%m%d-%H%M%S-%f"
 _FILE = re.compile(r"(\d{8}-\d{6}-\d{6})-[0-9a-f]{6}-(edited|renamed|deleted)\.md")
 
@@ -127,7 +128,8 @@ class Versions:
 
     def _version(self, file: Path) -> Version:
         path = file.parent.relative_to(self._folder)
-        kind = next((kind for ending, kind in _KINDS.items() if path.name.endswith(ending)), "")
+        kind = "router" if path == Path(ROUTER_FILE) else next(
+            (kind for ending, kind in _KINDS.items() if path.name.endswith(ending)), "")
         stamp, _, why = file.stem.rsplit("-", 2)
         try:
             settings = parse_prompt_string(file.read_bytes().decode("utf-8"))[0]
@@ -136,7 +138,7 @@ class Versions:
         if kind == "text":
             name = path.name if path.parent.name == "agents" else path.as_posix()
         else:
-            name = name_of(path, settings)
+            name = kind if kind == "router" else name_of(path, settings)
         saved = datetime.strptime(stamp, _STAMP).replace(tzinfo=timezone.utc)
         return Version(self._id(file), kind, name, path.as_posix(), saved.isoformat(), why)
 

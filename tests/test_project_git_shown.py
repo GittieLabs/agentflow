@@ -157,3 +157,12 @@ async def test_a_run_from_an_earlier_version(project, tmp_path):
     del saved["files"]
     path.write_text(json.dumps(saved))
     assert project.runs.get(record.id).files == []
+
+
+def test_domains_and_where_messages_go_are_counted(project, tmp_path):
+    write(tmp_path, "context/domains/news.domain.md", "---\nname: The news\nagents: [writer]\n---\n")
+    write(tmp_path, "context/router.prompt.md", "---\nfallback: writer\n---\n")
+    found = project.describe()
+    assert [file for file, _ in found.to_commit.files] == ["context/domains/news.domain.md", "context/router.prompt.md"]
+    assert "Update The news and where messages go" in found.to_commit.commands[-1]
+    assert (found.domains[0].git.state, found.asking.git.state) == ("new", "new")

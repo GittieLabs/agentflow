@@ -7,7 +7,7 @@ import logging
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterator, Mapping
 from contextlib import AbstractAsyncContextManager
-from dataclasses import asdict, fields, is_dataclass, replace
+from dataclasses import asdict, dataclass, fields, is_dataclass, replace
 from datetime import date
 from pathlib import Path
 from types import TracebackType
@@ -32,16 +32,21 @@ from agentflow.events import (
     NODE_SKIPPED,
     NODE_STARTED,
     PATH_CHOSEN,
+    PLACE_CHOSEN,
     EventBus,
 )
-from agentflow.project.checks import ProjectChecker, inspect_project
+from agentflow.project.asking import CouldNotChoose, Place, choose
+from agentflow.project.checks import ProjectChecker, UsedFile, inspect_project
 from agentflow.project.config_files import ConfigFiles
 from agentflow.project.describe import (
     ProjectDescription,
     Target,
     agent_target,
+    asking_of,
+    domains_of,
     graph_of,
     single_step,
+    values_of,
     workflow_target,
 )
 from agentflow.project.details import (
@@ -97,6 +102,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("agentflow.project")
 
 OnEvent = Callable[[RunEvent], Awaitable[None]]
+NOBODY = "Nothing here answers this message."
 UPDATE_EVERY = 5.0  # Seconds. A record left alone for a minute counts as interrupted
 
 
@@ -227,12 +233,16 @@ class Project:
                 replace(server, problems=self._hide(server.problems))
                 for server in servers_of(found, description.tools)
             ]
+            description.domains = [
+                replace(domain, problems=self._hide(domain.problems)) for domain in domains_of(found)]
+            if asking := asking_of(found):
+                description.asking = replace(asking, problems=self._hide(asking.problems))
             description.tool_labels = {
                 tool.name: tool.label for tool in description.tools if tool.kind != "project"
             }
             description.deleted = self.editor.deleted_from(found.root)
             folders = [found.root, *(path for path in found.files.folders() if path.name in {
-                "agents", "shared", "tools", "workflows"})]
+                "agents", "domains", "shared", "tools", "workflows"})]
             if not all(os.access(path, os.W_OK) for path in folders):
                 docker = " in Docker" if IN_DOCKER.exists() else ""
                 description.editing = f"no permission{docker}"
@@ -256,7 +266,14 @@ class Project:
         ]
         description.servers = [
             replace(each, git=view.file(each.file)) for each in description.servers]
+        description.domains = [
+            replace(each, git=view.file(each.file)) for each in description.domains]
+        router = found.asking.router_file
+        if description.asking and router:
+            description.asking = replace(description.asking, git=view.file(router))
         description.to_commit = view.to_commit({
+            **({router: "where messages go"} if router else {}),
+            **{each.file: each.name for each in description.domains},
             **{each.file: each.label for each in description.servers if each.kind == "address"},
             **{tool.file: tool.label for tool in description.tools if tool.kind in ("web", "server")},
             **{text.file: text.label for text in description.texts},
@@ -271,12 +288,16 @@ class Project:
         return self._git[1]
 
     def _versions_used(
-        self, view: GitView | None, found: ProjectChecker, kind: RunKind, name: str, unsaved: set[str]
+        self, view: GitView | None, files: list[UsedFile], unsaved: set[str]
     ) -> list[dict[str, Any]]:
         """Return which version of each file a run uses."""
         if view is None:
             return []
-        used = [asdict(each) for each in found.files_used(kind, name)]
+        once: dict[str, UsedFile] = {}
+        for each in files:
+            before = once.setdefault(each.file, each)
+            once[each.file] = replace(before, maybe=before.maybe and each.maybe)
+        used = [asdict(each) for each in once.values()]
         if (self.folder / SETTINGS_FILE).exists():
             used.append(
                 {"file": SETTINGS_FILE, "kind": "settings", "name": SETTINGS_FILE, "maybe": False})
@@ -597,20 +618,151 @@ class Project:
         known = found.workflows if kind == "workflow" else found.agents
         if target not in known:
             raise ProjectError([_unknown_target(target, kind, known, found.agents)])
-        workflow = found.workflows[target] if kind == "workflow" else single_step(target)
 
         record = RunRecord.new(kind=kind, target=target, message=message, variables=variables)
-        record.graph = graph_of(workflow)
         record.unsaved = bool(plan and plan.changes)
         view = await in_thread(self._git_for(found).look)
         unsaved = {found.show(change.path) for change in plan.changes} if plan else set()
-        record.files = self._versions_used(view, found, kind, target, unsaved)
-        agents = _Agents(self, settings, found, workflow, record, approve or _nobody_to_ask)
-        run = Run(record, self.runs, workflow, agents, self._setup.handlers, on_event, problems)
-        self.runs.create(record)
+        record.files = self._versions_used(view, found.files_used(kind, target), unsaved)
+        work = self._work(settings, found, record, approve)
+        return self._launch(Run(record, self.runs, work, on_event, problems))
+
+    def _work(
+        self, settings: ProjectSettings, found: ProjectChecker, record: RunRecord,
+        approve: ToolApprover | None, domain: str | None = None,
+    ) -> _Work:
+        """Return what a run has to do, and keep its steps in the record."""
+        assert self._setup is not None
+        workflow = (
+            found.workflows[record.target] if record.kind == "workflow" else single_step(record.target))
+        record.graph = graph_of(workflow)
+        agents = _Agents(self, settings, found, workflow, record, approve or _nobody_to_ask, domain)
+        return _Work(workflow, agents, self._setup.handlers)
+
+    def _launch(self, run: Run) -> Run:
+        self.runs.create(run.record)
         self._active.add(run)
         run._begin(on_end=self._active.discard)
         return run
+
+    # ── Asking ───────────────────────────────────────────────────────────────
+
+    async def ask(
+        self,
+        message: str,
+        *,
+        variables: Mapping[str, str] | None = None,
+        approve: ToolApprover | None = None,
+        on_event: OnEvent | None = None,
+    ) -> Run:
+        """Choose the agent or workflow that suits a message, and run it.
+
+        Returns without waiting. The run fails if nothing suits the message, or a model that
+        chooses can't be reached. ``record.asked`` says where the message went, and why.
+
+        Args:
+            variables, approve, on_event: As for ``start``.
+
+        Raises:
+            ProjectError: if the project has no domains, or a mistake in how it chooses.
+        """
+        if self._setup is None:
+            raise RuntimeError("Open the project first, with 'async with project:'")
+        variables = dict(variables or {})
+        settings, problems, found = self._ready_to_choose(variables)
+        record = RunRecord.new(kind="ask", target="", message=message, variables=variables)
+        record.asked = []
+        view = await in_thread(self._git_for(found).look)
+        record.files = self._versions_used(view, found.files_for_asking(None), set())
+
+        async def find(run: Run) -> _Work:
+            choosing = _Choosing(self, settings, found, message)
+            place = await choosing.choose(run._while_choosing, run._went_to)
+            domain = choosing.domain
+            used = found.files_for_asking(domain)
+            if place is None:
+                raise CouldNotChoose(NOBODY)
+            record.kind, record.target = place.kind, place.name  # type: ignore[assignment]
+            record.files = self._versions_used(
+                view, [*used, *found.files_used(record.kind, place.name)], set())
+            problem, record.needs = self._cannot_run(found, place, domain, variables)
+            if problem:
+                raise CouldNotChoose(problem)
+            run.problems += self._hide([
+                each for each in found.problems_for(record.kind, place.name)
+                if each not in run.problems])
+            if self._setup is None:  # Closed meanwhile, which also cancels this run
+                raise asyncio.CancelledError
+            return self._work(settings, found, record, approve, domain)
+
+        return self._launch(Run(record, self.runs, find, on_event, problems))
+
+    async def where(self, message: str, *, edit: Edit | None = None) -> Where:
+        """Say which agent or workflow a message would go to. Nothing runs, and nothing is saved.
+
+        Args:
+            edit: A change to use for this without saving it.
+
+        Raises:
+            ProjectError: as for ``ask``, or if ``edit`` has mistakes.
+            TooManyTries: if many others are going on.
+            NotThere, Changed: as for ``Editor.preview``.
+        """
+        with self._trying():
+            settings, _, found = await in_thread(self._ready_to_choose, None, edit)
+            steps: list[dict[str, Any]] = []
+            tokens: dict[str, int] = {}
+
+            async def went(step: dict[str, Any]) -> None:
+                steps.append(step)
+
+            async def count(event_type: str, data: dict[str, Any]) -> None:
+                if event_type == LLM_CALL_COMPLETED:
+                    _add(tokens, data["usage"])
+
+            choosing = _Choosing(self, settings, found, message)
+            try:
+                place = await choosing.choose(count, went)
+            except CouldNotChoose as exc:
+                return self._hide_in(Where(steps, None, [], tokens, str(exc)))
+            if place is None:
+                return self._hide_in(Where(steps, None, [], tokens, NOBODY))
+            problem, needs = self._cannot_run(found, place, choosing.domain, {})
+            return self._hide_in(Where(
+                steps, {"kind": place.kind, "name": place.name}, needs, tokens,
+                None if needs else problem))
+
+    def _ready_to_choose(
+        self, variables: Mapping[str, str] | None, edit: Edit | None = None
+    ) -> tuple[ProjectSettings, list[Problem], ProjectChecker]:
+        """Return the project as it is now, if nothing stops it from choosing."""
+        plan = self.editor.plan(edit) if edit else None
+        if plan and plan.preview.blocked:
+            raise ProjectError([p for p in plan.preview.problems if p.severity == "error"])
+        settings, problems, found = self._inspect(True, variables, plan.files if plan else None)
+        if found is not None:
+            problems = self._hide(found.problems_for_asking())
+        errors = [problem for problem in problems if problem.severity == "error"]
+        if errors or settings is None or found is None:
+            raise ProjectError(errors)
+        if found.top_level() is None:
+            raise ProjectError([Problem(
+                "error", "This project has no domains.",
+                fix="Make one first. It says which agents and workflows can be chosen.")])
+        return settings, problems, found
+
+    def _cannot_run(
+        self, found: ProjectChecker, place: Place, domain: str | None, variables: Mapping[str, str]
+    ) -> tuple[str | None, list[str]]:
+        """Return why what was chosen can't run, and the values that it lacks."""
+        assert place.kind != "domain"
+        errors = self._hide([
+            each for each in found.problems_for(place.kind, place.name) if each.severity == "error"])
+        if errors:
+            return "\n".join(str(each) for each in errors), []
+        needs = [name for name in values_of(found, place.kind, place.name, domain)
+                 if name not in variables]
+        return f"To run '{place.name}', fill in: {', '.join(needs)}." if needs else None, needs
 
     def _provider(self, name: str, model: str, settings: ProjectSettings) -> LLMProvider:
         key = (name, model, repr(settings.providers.get(name)))
@@ -641,6 +793,7 @@ class _Agents:
         workflow: WorkflowConfig,
         record: RunRecord,
         approve: ToolApprover,
+        domain: str | None,
     ) -> None:
         assert project._setup is not None
         self._with_files = {name: tool for name, (_, tool) in found.file_tools.items()}
@@ -659,6 +812,8 @@ class _Agents:
 
         resolver = ContextResolver(found)
         seen = {**self.variables, "message": record.message}  # By conditions in profiles
+        shared = [text for text in found.domains[domain].context_files
+                  if text in found.context] if domain else None
         self._steps = {node.id: node for node in workflow.nodes}
         self._agents: dict[str, tuple[AgentConfig, str, LLMProvider]] = {}
         for name in {node.agent for node in workflow.nodes if node.agent}:
@@ -666,7 +821,7 @@ class _Agents:
             chosen = choose_model(config, settings)
             if isinstance(chosen, Problem):
                 raise ProjectError([chosen])
-            context = resolver.resolve(config.context_files, seen)
+            context = resolver.resolve(config.context_files, seen, shared)
             approval = asks.intersection(config.tools)
             self._agents[name] = (
                 config.model_copy(update={
@@ -730,32 +885,102 @@ class _Executor(WorkflowExecutor):
         return output
 
 
+@dataclass(frozen=True)
+class Where:
+    """Where a message would go."""
+
+    steps: list[dict[str, Any]]  # As in ``RunRecord.asked``
+    to: dict[str, str] | None  # The kind and name of what would run
+    needs: list[str]  # Values that it lacks
+    tokens: dict[str, int]
+    problem: str | None  # Why nothing would run
+
+
+@dataclass(frozen=True)
+class _Work:
+    """What a run has to do."""
+
+    workflow: WorkflowConfig
+    agents: _Agents
+    handlers: dict[str, HandlerFn]
+
+
+class _Heard:
+    """Passes events on to a function."""
+
+    def __init__(self, tell: Callable[[str, dict[str, Any]], Awaitable[None]]) -> None:
+        self.on_event = tell
+
+
+class _Choosing:
+    """Finds the place for one message, from the config files as they were when it was sent."""
+
+    def __init__(
+        self, project: Project, settings: ProjectSettings, found: ProjectChecker, message: str
+    ) -> None:
+        self._project = project
+        self._settings = settings
+        self._found = found
+        self._message = message
+        self.domain: str | None = None  # The one it went through
+
+    async def choose(
+        self,
+        heard: Callable[[str, dict[str, Any]], Awaitable[None]],
+        went: Callable[[dict[str, Any]], Awaitable[None]],
+    ) -> Place | None:
+        """Return the agent or workflow, or None if nobody answers.
+
+        Args:
+            heard: Called with each event, such as a call of a model.
+            went: Called with each choice as it is made.
+        """
+        bus = EventBus()
+        for event_type in ALL_EVENTS:
+            bus.on(event_type, _Heard(heard))
+        level = self._found.top_level()
+        while True:
+            assert level is not None
+            try:
+                llm = self._project._provider(*level.model, self._settings) if level.asks_a_model and level.model else None
+            except Exception as exc:
+                raise CouldNotChoose(f"The model couldn't be asked: {exc}") from exc
+            chosen = await choose(level, self._message, llm, bus, self._project.runs.hide)
+            await went({
+                "kind": chosen.to.kind if chosen.to else None,
+                "name": chosen.to.name if chosen.to else None,
+                "how": chosen.how, "why": self._project.runs.hide(chosen.why),
+            })
+            if chosen.to is None or chosen.to.kind != "domain":
+                return chosen.to
+            self.domain = chosen.to.name
+            level = self._found.level_in(self.domain)
+
+
 class Run:
-    """A workflow or agent that has been started."""
+    """A workflow or agent that has been started, or a choice of one."""
 
     def __init__(
         self,
         record: RunRecord,
         runs: RunStore,
-        workflow: WorkflowConfig,
-        agents: _Agents,
-        handlers: dict[str, HandlerFn],
+        work: _Work | Callable[[Run], Awaitable[_Work]],
         on_event: OnEvent | None,
         problems: list[Problem],
     ) -> None:
+        """
+        Args:
+            work: What to do, or what finds that out first.
+        """
         self.problems = problems  # Warnings about what it uses
         self._record = record
         self._runs = runs
-        self._workflow = workflow
-        self._agents = agents
+        self._work = work if isinstance(work, _Work) else None
+        self._find = None if isinstance(work, _Work) else work
         self._on_event = on_event
         self._events = EventBus()
         for event_type in ALL_EVENTS:
             self._events.on(event_type, self)
-        self._executor = _Executor(
-            workflow, lambda node_id: agents.runner(node_id, self._events), self._events,
-            dict(handlers), on_output=self._keep_output, hide=runs.hide,
-        )
         self._task: asyncio.Task[None] | None = None
         self._cancelling = False
         self._cancelled_as: Literal["cancelled", "interrupted"] = "cancelled"
@@ -804,11 +1029,21 @@ class Run:
     async def _execute(self) -> None:
         updates = asyncio.create_task(self._keep_fresh())
         try:
-            outputs = await self._executor.run(
-                self._record.message, self._record.id, self._agents.variables
+            if self._work is None:
+                assert self._find is not None
+                self._work = await self._find(self)
+                self.version += 1
+                self._save()
+            agents = self._work.agents
+            executor = _Executor(
+                self._work.workflow, lambda node_id: agents.runner(node_id, self._events), self._events,
+                dict(self._work.handlers), on_output=self._keep_output, hide=self._runs.hide,
             )
+            outputs = await executor.run(self._record.message, self._record.id, agents.variables)
         except asyncio.CancelledError:
             self._end(self._cancelled_as)
+        except (CouldNotChoose, ProjectError) as exc:  # Only while choosing
+            self._end("failed", str(exc))
         except WorkflowNodeError as exc:
             only = self._record.kind == "agent"
             cause = exc.original
@@ -821,21 +1056,40 @@ class Run:
             logger.exception("Run %s failed", self._record.id)
             self._end("failed", str(exc) or type(exc).__name__)
         else:
-            self._record.answer = self._answer(outputs)
+            self._record.answer = self._answer(executor, self._work.workflow, outputs)
             failed = any(step["status"] == "failed" for step in self._record.steps.values())
             self._end("completed_with_errors" if failed else "completed")
         finally:
             updates.cancel()
-            closing = asyncio.create_task(self._agents.close())
-            while not closing.done():  # Being cancelled again must not leave a program running
-                with contextlib.suppress(asyncio.CancelledError):
-                    await asyncio.wait([closing])
-            if not closing.cancelled() and (problem := closing.exception()):
-                logger.error("Run %s: couldn't disconnect", self._record.id, exc_info=problem)
+            if self._work is not None:
+                await self._disconnect(self._work.agents)
 
-    def _answer(self, outputs: dict[str, NodeOutput]) -> str:
+    async def _disconnect(self, agents: _Agents) -> None:
+        closing = asyncio.create_task(agents.close())
+        while not closing.done():  # Being cancelled again must not leave a program running
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.wait([closing])
+        if not closing.cancelled() and (problem := closing.exception()):
+            logger.error("Run %s: couldn't disconnect", self._record.id, exc_info=problem)
+
+    async def _while_choosing(self, event_type: str, data: dict[str, Any]) -> None:
+        """Record what happens before anything was chosen. No step is running yet."""
+        if event_type == LLM_CALL_COMPLETED:
+            _add(self._record.tokens, data["usage"])
+        await self.on_event(event_type, {**data, "choosing": True})
+
+    async def _went_to(self, step: dict[str, Any]) -> None:
+        assert self._record.asked is not None
+        self._record.asked.append(step)
+        self._save()
+        await self.on_event(PLACE_CHOSEN, step)
+
+    @staticmethod
+    def _answer(
+        executor: WorkflowExecutor, workflow: WorkflowConfig, outputs: dict[str, NodeOutput]
+    ) -> str:
         """Return what the last steps gave back. Steps that weren't chosen gave nothing."""
-        nodes = {node.id: node for node in self._workflow.nodes if node.id in outputs}
+        nodes = {node.id: node for node in workflow.nodes if node.id in outputs}
         last = {
             name for name, node in nodes.items()
             if not node.choose and not any(step in nodes for step in node.next_nodes())
@@ -846,7 +1100,7 @@ class Run:
         while waiting:
             choice = waiting.pop()
             seen.add(choice)
-            for name in self._executor.dag.predecessors(choice):
+            for name in executor.dag.predecessors(choice):
                 if name in nodes and not nodes[name].choose:
                     last.add(name)
                 elif name in nodes and name not in seen:
@@ -902,8 +1156,7 @@ class Run:
             self._save()
         elif event_type == LLM_CALL_COMPLETED:
             for totals in (step["tokens"], self._record.tokens):
-                for name, count in data["usage"].items():
-                    totals[name] = totals.get(name, 0) + count
+                _add(totals, data["usage"])
         elif event_type == FOREACH_ITERATION:
             step["iterations"].append(
                 {"input": data["input"], "output": data["output"], "messages": None}
@@ -934,6 +1187,11 @@ class Run:
             kept["messages"] = _conversation(iteration.messages)
         self.version += 1
         self._save()
+
+
+def _add(totals: dict[str, int], usage: Mapping[str, int]) -> None:
+    for name, count in usage.items():
+        totals[name] = totals.get(name, 0) + count
 
 
 def _conversation(messages: list[Message]) -> str | None:

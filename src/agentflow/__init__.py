@@ -38,6 +38,7 @@ from agentflow.events import (
     NODE_COMPLETED,
     NODE_SKIPPED,
     PATH_CHOSEN,
+    PLACE_CHOSEN,
     TOOL_APPROVAL,
     TOOL_CALLED,
     TOOL_RESULT,
@@ -109,6 +110,7 @@ __all__ = [
     "NODE_COMPLETED",
     "NODE_SKIPPED",
     "PATH_CHOSEN",
+    "PLACE_CHOSEN",
     "TOOL_APPROVAL",
     "TOOL_CALLED",
     "TOOL_RESULT",
@@ -181,4 +183,4 @@ def __getattr__(name: str):
     raise AttributeError(f"module 'agentflow' has no attribute {name!r}")
 
 
-__version__ = "0.25.0"
+__version__ = "0.26.0"
