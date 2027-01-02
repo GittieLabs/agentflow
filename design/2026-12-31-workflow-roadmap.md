@@ -119,7 +119,7 @@ line to tell similar ones apart: its description, or its file when two are alike
 
 **Same names.** When two files use one name, both are listed with their files and the mistake, instead of one hiding the
 other. They still can't both be used: a step or router that says `writer` has to mean one agent. Domains (0.26.0) could
-allow one `writer` in each domain. Its design proposes not to.
+allow one `writer` in each domain. Its design decided not to.
 
 **Git.** Every agent, workflow and shared text shows where it stands, in words with the short SHA:
 "Committed in `a1b2c3d`", "Changed since `a1b2c3d`" or "Not in Git yet". The sidebar marks those that aren't committed, and after saving
@@ -161,7 +161,7 @@ already, so this brings them into projects: a page for each domain with its desc
 where messages can go, and a way to try a message and see what was chosen and why. "Ask the project" becomes a choice beside
 running one agent. The sidebar can group by domain.
 **Different from 0.25.0:** that chooses the next step inside one workflow. This chooses which workflow or agent answers.
-**Proposed in its [design](2027-01-01-release-0.26.0-design.md):** an agent can be in several domains, and a name is used only once in a project.
+**Decided in its [design](2027-01-01-release-0.26.0-design.md):** an agent can be in several domains, and a name is used only once in a project.
 
 ### 0.27.0: Wait, and recover
 A step that waits for a person to approve, choose or type something. Retries and time limits for steps. Repeat several
