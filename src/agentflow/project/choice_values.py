@@ -214,16 +214,35 @@ def _plain_rule(rule: Mapping[str, Any]) -> Any:
     return rule["source"]["value"], rule["test"], repr(values), repr(rule["others"])
 
 
-def pair(now: Sequence[Any], new: Sequence[Any], same: Same, alike: Same) -> list[int | None]:
-    """Say which old item each new one is: the same one, or else the next that could become it."""
+def likeness(one: Mapping[str, Any], other: Mapping[str, Any]) -> int:
+    """Count what two paths or rules share, so that one that was changed is told from one that was removed."""
+    shared = 1
+    for name in one.keys() & other.keys():
+        now, new = one[name], other[name]
+        if now and now == new:
+            shared += 2
+        elif name == "when":
+            rules = now if isinstance(now, list) else [now]
+            shared += sum(rule in rules for rule in (new if isinstance(new, list) else [new]))
+    return shared
+
+
+def pair(
+    now: Sequence[Any], new: Sequence[Any], same: Same, alike: Callable[[Any, Any], int],
+) -> list[int | None]:
+    """Say which old item each new one is: the same one, or else the one most alike. 0 is not alike at all."""
     free = list(range(len(now)))
     found: list[int | None] = [None] * len(new)
-    for fits in (same, alike):
-        for place, item in enumerate(new):
-            if found[place] is None:
-                found[place] = next((number for number in free if fits(now[number], item)), None)
-                if found[place] is not None:
-                    free.remove(found[place])
+    for place, item in enumerate(new):
+        found[place] = next((number for number in free if same(now[number], item)), None)
+        if found[place] is not None:
+            free.remove(found[place])
+    left = [place for place in range(len(new)) if found[place] is None]
+    scores = ((alike(now[number], new[place]), place, number) for place in left for number in free)
+    for score, place, number in sorted(scores, key=lambda each: (-each[0], *each[1:])):
+        if score and found[place] is None and number in free:
+            found[place] = number
+            free.remove(number)
     return found
 
 
@@ -238,7 +257,7 @@ def put_choice(node: dict[Any, Any], now: Mapping[str, Any] | None, new: Mapping
     before = now["paths"] if now else []
     if [_plain_path(path) for path in new["paths"]] != [_plain_path(path) for path in before] or now is None:
         places = pair(before, new["paths"], lambda one, other: _plain_path(one) == _plain_path(other),
-                      lambda one, other: True)
+                      likeness)
         node["paths"] = [
             _path(path, old[place], before[place]) if place is not None else _path(path, {}, None)
             for path, place in zip(new["paths"], places)

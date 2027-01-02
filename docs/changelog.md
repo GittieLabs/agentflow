@@ -23,7 +23,8 @@ Choices haven't been tried with a real model yet. `examples/live_check.py` now h
 
 - Deleting or disconnecting a step keeps comments in more places in the file.
 
-0.24.0 and earlier refuse a workflow that has a choice, so everyone who runs one needs 0.25.0. Workflows without one run as before.
+0.24.0 and earlier refuse a workflow that has a choice, so everyone who runs one needs 0.25.0. Workflows without one run as before, unless an
+ordinary step has a setting called `paths` or `otherwise`. That was a warning, and is now a mistake.
 
 ## 0.24.0
 

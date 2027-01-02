@@ -15,7 +15,7 @@ from typing import Any
 import yaml
 
 from agentflow.config.parser import parse_prompt_string
-from agentflow.project.choice_values import pair
+from agentflow.project.choice_values import likeness, pair
 
 SettingPath = tuple[str | int, ...]  # Such as ("tools",) or ("context_files", 0)
 
@@ -492,7 +492,7 @@ def _has_rows(value: Any) -> bool:
 
 def _change_items(text: str, path: SettingPath, now: list[Any], new: list[Any]) -> str:
     """Change a list of things with settings. Each one that stays keeps its lines and comments."""
-    places = pair(now, new, _same, _keeps_order)
+    places = pair(now, new, _same, lambda one, other: likeness(one, other) if _keeps_order(one, other) else 0)
 
     def put_in_order(block: str, root: Any, newline: str) -> _Edit:
         node = _node(root, path)

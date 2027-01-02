@@ -17,31 +17,30 @@ _KINDS = {
 }
 
 
-def can_run_without(dag: WorkflowDAG, step: str, sources: Collection[str]) -> bool:
-    """Return whether there is a way to ``step`` on which none of ``sources`` runs.
+def can_run_without(dag: WorkflowDAG, step: str, sources: Collection[str]) -> bool | None:
+    """Return whether there is a way through the workflow on which ``step`` runs and none of ``sources`` does.
 
-    Each of them has to be before ``step``. With too many ways to try, the answer is no.
+    With too many ways to try, the answer is None, as nobody knows.
     """
-    before = all_before(dag, step)
+    matters = {step, *sources}.union(*(all_before(dag, name) for name in (step, *sources)))
     # Each way is the steps that it still leads to. Those on which a source ran aren't kept
     ways: set[frozenset[str]] = {frozenset()}
     for name in dag.topological_order():
-        if name != step and name not in before:
+        if name not in matters:
             continue
         starts = not dag.predecessors(name)
-        if name == step:
-            return any(starts or name in way for way in ways)
-        places = [place & (before | {step}) for place in _places(dag.nodes[name])]
+        places = [place & matters for place in _places(dag.nodes[name])]
         found: set[frozenset[str]] = set()
         for way in ways:
             if not starts and name not in way:
-                found.add(way)
+                if name != step:
+                    found.add(way)
             elif name not in sources:
                 found.update((way - {name}) | place for place in places)
             if len(found) > _MOST:
-                return False
+                return None
         ways = found
-    return False
+    return bool(ways)
 
 
 def _places(node: WorkflowNode) -> set[frozenset[str]]:

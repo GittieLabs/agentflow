@@ -247,6 +247,39 @@ def test_parts_that_may_all_be_missing(found):
     assert problem.fix == "Add what the other paths give."
 
 
+def test_a_path_to_a_step_that_one_beside_the_choice_leads_to(found):
+    nodes = ["id: sort, agent: sorter, next: [which, side]", which("team, is: billing", otherwise="[]"),
+             "id: side, agent: writer, inputs: {message: sort.text}, next: refund",
+             "id: refund, agent: writer, inputs: {message: sort.text}"]
+    problem = only(found(*nodes), "warning", WORKFLOW, "nodes.which.paths.0.to")
+    assert problem.message == "'refund' always runs, as 'side' leads to it too."
+
+
+def test_a_path_to_a_step_that_one_on_another_path_leads_to(found):
+    """What leads to it only runs on some paths, so it doesn't always run."""
+    nodes = [SORT, which("team, is: billing", otherwise="ask"),
+             "id: ask, agent: writer, inputs: {message: sort.text}, next: refund",
+             "id: refund, agent: writer, inputs: {message: sort.text}"]
+    assert not [p for p in found(*nodes) if "always runs" in p.message]
+
+
+def test_nothing_is_said_about_a_step_with_too_many_ways_to_it():
+    """An answer that isn't known isn't a yes or a no."""
+    nodes = [{"id": "which", "choose": "every", "otherwise": "end", "paths": [
+        {"when": {"value": "__initial__.text", "is": str(path)}, "to": f"p{path}"} for path in range(30)]},
+        *({"id": f"p{path}", "handler": "h", "next": "end"} for path in range(30)), {"id": "end", "handler": "h"}]
+    assert can_run_without(dag(nodes), "end", {"p1"}) is None
+
+
+@pytest.mark.parametrize("value", [
+    "sort.artifacts", "sort.team", "sort.artifacts.team.name", "sort.text.team", "__initial__.artifacts.team"])
+def test_a_rule_that_looks_at_nothing_that_exists(found, value):
+    nodes = [SORT, "id: which, choose: first, otherwise: [], paths: [{when: {value: %s, is: billing}, to: refund}]" % value,
+             "id: refund, agent: writer, inputs: {message: sort.text}"]
+    problem = only(found(*nodes), "error", WORKFLOW, "nodes.which.paths.0.when.0")
+    assert problem.message == f"'{value}' isn't something a rule can look at."
+
+
 def test_a_path_to_a_step_that_runs_anyway(found):
     nodes = ["id: sort, agent: sorter, next: [which, refund]", which("team, is: billing", otherwise="[]"),
              "id: refund, agent: writer, inputs: {message: sort.text}"]

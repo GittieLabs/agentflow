@@ -421,13 +421,16 @@ Each rule has a `value`, written as in `inputs`, and one test:
 ### Which nodes run
 
 A node runs if **at least one line into it was taken**. It waits until each node before it has finished, or is known not to run. So a node
-after two paths waits only for those that were taken, and a node that only follows from a path that wasn't chosen doesn't run.
+after two paths waits only for those that were taken, and a node that only follows from a path that wasn't chosen doesn't run. A node that an ordinary
+line also leads to always runs.
 
 - With several named inputs, the node gets those from nodes that ran. The others are left out, with their labels.
 - If everything that it takes from other nodes is missing, the node fails, and says which node wasn't on the chosen path.
+- A Python function that reads all earlier outputs also finds each choice there, with a text such as "Took billing", but no nodes that didn't run.
 - `run()` returns only the nodes that ran. The result's `skipped` has the names of the others.
 
-If a choice can't be made, as the node it looks at failed, the run stops with a `WorkflowNodeError`, whatever `onError` says. `otherwise` is for
+If a choice can't be made, the run stops with a `WorkflowNodeError`, whatever `onError` says. That happens if the node it looks at failed, if a
+result that wasn't promised is missing, or if a value doesn't suit the test, such as text for `above`. `otherwise` is for
 answers that fit no path, not for missing ones. 0.24.0 and earlier refuse a workflow that has a choice.
 
 `agentflow check` finds rules that can't fit, paths that are never taken, and nodes that take something from a node that doesn't always run.

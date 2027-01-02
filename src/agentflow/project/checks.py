@@ -535,6 +535,14 @@ class ProjectChecker:
                     self.error("This rule doesn't say what to look at.", file, f"{place}.{at}",
                                "Use a result of an earlier step, such as sort.artifacts.team.")
                     continue
+                step, *what = rule.value.split(".")
+                is_result = len(what) == 2 and what[0] == "artifacts" and step != "__initial__"
+                if what != ["text"] and not is_result and (step in dag.nodes or step == "__initial__"):
+                    self.error(
+                        f"'{rule.value}' isn't something a rule can look at.", file, f"{place}.{at}",
+                        f"Use {step}.text" + ("." if step == "__initial__" else
+                                              f", or a result such as {step}.artifacts.{what[-1]}."))
+                    continue
                 self.check_reference(file, f"{place}.{at}", rule.value, node, dag, earlier)
                 result = self.result_at(rule.value, dag, earlier)
                 if result and (found := rule_problem(rule, *result)):
@@ -548,8 +556,8 @@ class ProjectChecker:
         for setting, step in _places_of(node):
             always = next((
                 other for other in dag.predecessors(step)
-                if other in earlier and not dag.nodes[other].choose
-                and not can_run_without(dag, node.id, {other})
+                if not dag.nodes[other].choose and node.id not in all_before(dag, other)
+                and can_run_without(dag, node.id, {other}) is False
             ), None)
             if always:
                 self.warn(f"'{step}' always runs, as '{always}' leads to it too.", file,

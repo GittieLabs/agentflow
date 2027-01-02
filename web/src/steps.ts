@@ -272,7 +272,9 @@ export function removeStep(steps: EditedStep[], id: string, kept: string[] = [])
   return settle(left.map((step) => {
     if (removed || !next.includes(step.id) || kept.includes(step.id)) return step;
     const from = before.filter((each) => each !== step.id && !isChoice(each));
-    return { ...step, inputs: swap(step.inputs, id, from.length ? from : before.length || isFirst(left, step.id) ? [RUN] : []) };
+    // Choices pass nothing, so after those alone it would have nothing to go by
+    const alone = step.inputs.every((each) => each.step === id) && left.every((each) => each.choice || !each.next.includes(step.id));
+    return { ...step, inputs: swap(step.inputs, id, from.length ? from : before.length || alone || isFirst(left, step.id) ? [RUN] : []) };
   }));
 }
 

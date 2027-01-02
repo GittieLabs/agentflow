@@ -204,6 +204,11 @@ describe("lines", () => {
 // ── Renaming and deleting ────────────────────────────────────────────────────
 
 describe("renaming and deleting", () => {
+  it("a step that now only follows a choice gets the run's message", () => {
+    const steps = connect(removeStep(removeStep(open(SUPPORT), "refund"), "fix"), "sort", "reply");
+    const both = updateStep(steps, "reply", { inputs: [output("sort")] });
+    expect(find(removeStep(both, "sort"), "reply").inputs).toEqual([output(RUN)]);
+  });
   it("a new name is used in rules and places", () => {
     const steps = renameStep(renameStep(open(SUPPORT), "sort", "triage"), "reply", "answer");
     expect(choiceIn(steps).paths.map(({ when }) => when[0]!.source)).toEqual([result("triage", "team", ""), result("triage", "team", "")]);

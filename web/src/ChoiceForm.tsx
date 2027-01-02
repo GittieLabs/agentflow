@@ -63,7 +63,7 @@ export function ChoiceForm(props: Props) {
       <NameField {...props} />
       <Group legend="Take" id="take" problems={own("choose")}>
         <Radio name="take" label="The first path that fits" checked={choice.take === "first"} disabled={!!why} onChange={() => set({ take: "first" })} />
-        <Radio name="take" label="Every path that fits" hint="Those after it run at the same time." checked={choice.take === "every"} disabled={!!why} onChange={() => set({ take: "every" })} />
+        <Radio name="take" label="Every path that fits" hint="Each of them is taken." checked={choice.take === "every"} disabled={!!why} onChange={() => set({ take: "every" })} />
       </Group>
       {noNames && (
         <div className="notice">

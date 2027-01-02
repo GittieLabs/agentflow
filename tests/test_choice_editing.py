@@ -222,6 +222,14 @@ def test_moving_a_path_takes_its_comment_along():
     assert sorted(after.splitlines()) == sorted(FILE.splitlines())
 
 
+def test_removing_a_path_and_changing_another_keeps_each_comment_with_its_path():
+    choice = given()
+    del choice["paths"][0]
+    choice["paths"][0]["name"] = "Hardware"
+    after = change_steps(FILE, apply(choice))
+    assert "# Machines\n      - name: Hardware\n        when:\n          - value: sort.artifacts.team\n            is: [technical]\n" in after
+
+
 def test_removing_a_rule_and_changing_another():
     choice = given()
     del choice["paths"][0]["when"][0]
