@@ -75,7 +75,10 @@ class Hider:
     """Hides keys in what a service says."""
 
     def __init__(self, values: Iterable[str]) -> None:
-        self._forms = _forms(list(values))
+        values = list(values)
+        self._forms = _forms(values)
+        # Written in codes, a character takes up to about 20
+        self.longest = 20 * max(map(len, values), default=0)
 
     def text(self, text: str) -> str:
         return self._forms.sub(HIDDEN, text) if self._forms else text

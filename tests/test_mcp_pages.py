@@ -9,7 +9,9 @@ import pytest
 pytest.importorskip("starlette")
 
 from agentflow.project import checks, servers  # noqa: E402
+from agentflow.project.editing import Edit, Start  # noqa: E402
 from agentflow.project.tools import rows_in  # noqa: E402
+from agentflow.tools._connect import Connections  # noqa: E402
 from tests.serving import Page, make, outside  # noqa: E402, F401
 from tests.test_mcp_projects import AGENT, KEY, SERVER, SETTINGS, TOOL, server_file, settings, tool_file  # noqa: E402
 from tests.test_project_tools import agent  # noqa: E402
@@ -101,6 +103,50 @@ DOCKER = 'FROM x\nRUN pip install "gittielabs-agentflow{}>=0.23.0" -r /tmp/r.txt
 def test_how_to_install_the_package(ready, docker, line, monkeypatch):
     monkeypatch.setattr(servers, "mcp_problem", lambda: ("No.", "Run: pip"))
     assert ready({"Dockerfile": docker} if docker else None).server_page("library").install == line
+
+
+async def test_looking_without_the_package_says_the_same(ready, monkeypatch):
+    missing = ("The mcp package isn't installed.", "Run: pip")
+    monkeypatch.setattr(servers, "mcp_problem", lambda: missing)
+    docker = {"Dockerfile": DOCKER.format("[serve]")}
+    edit = Edit("server", Start("new"), None, {"name": "other", "label": "Other", "address": ADDRESS})
+    async with ready(docker) as project:
+        looked = [(await project.look_at("library")).problem, (await project.look_at("", edit)).problem]
+        tried = await project.try_tool("library_search_books", {"query": "a"})
+        assert tried.failed
+        for problem in *looked, tried.text:
+            assert problem == (
+                "The mcp package isn't installed. Make this line in your Dockerfile say this, "
+                "then run docker compose up --build: "
+                'RUN pip install "gittielabs-agentflow[serve,mcp]>=0.23.0" -r /tmp/r.txt')
+    async with ready({"Dockerfile": "FROM x\n"}) as project:
+        assert (await project.look_at("library")).problem == (
+            "The mcp package isn't installed. Run: pip install 'gittielabs-agentflow[mcp]'")
+
+
+async def test_programs_that_each_share_a_name_with_a_file(ready, monkeypatch):
+    """Each has its own page, and looking starts the one that is shown."""
+    asked = []
+
+    async def offered(self, server):
+        asked.append((server.name, server.command))
+        return []
+
+    monkeypatch.setattr(Connections, "offered", offered)
+    command = json.dumps(sys.executable)
+    files = {f"context/tools/{name}.server.md": server_file(ADDRESS).replace("library", name, 1)
+             for name in ("first", "second")}
+    async with ready({**files, SETTINGS: "name: Helper\nprovider: google\nmodel: gemini-x\nservers:\n"
+                      f"  first: {{command: {command}}}\n  second: {{command: {command}}}\n"}) as project:
+        programs = [s for s in project.describe().servers if s.kind == "program"]
+        assert [(s.name, s.address, len(s.same_name)) for s in programs] == [
+            ("first", "first", 1), ("second", "second", 1)]
+        for name in "first", "second":
+            target = project.server_page(name).target
+            assert (target.name, target.kind) == (name, "program")
+            await project.look_at(name)
+            assert project.server_page(f"context/tools/{name}.server.md").target.kind == "address"
+    assert asked == [("first", sys.executable), ("second", sys.executable)]
 
 
 async def test_over_the_web(ready):

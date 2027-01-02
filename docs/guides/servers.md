@@ -57,7 +57,7 @@ The description and inputs of a tool are the server's words, so they can't be ch
 - its name, which also changes the agents that use it
 - which parts of its answer the model reads, after you try it
 - whether it asks a person before each use
-- its time limit, from 30 seconds to 300
+- its time limit, which is 30 seconds until you change it, and at most 300
 
 Deleting a server deletes its tools too. Neither can be deleted while an agent uses them.
 
@@ -86,7 +86,7 @@ servers:
 |---|---|
 | `command` | The program. It runs in the project's folder |
 | `args` | What it is started with |
-| `env` | The names of variables in `.env` that it gets. It gets no others |
+| `env` | The names of variables in `.env` that it gets. It gets no others, except for basic ones of your computer's, such as `PATH` and `HOME` |
 
 Restart, and the server is in the sidebar. Choose its tools in the page, as for any other.
 

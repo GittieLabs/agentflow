@@ -81,6 +81,9 @@ def main():
         print("Welcome! " + str(os.environ.get("FILES_TOKEN")), flush=True)
         for _ in range(50):
             print("y" * 100_000, file=sys.stderr)
+    if KIND == "long_line":
+        print(os.environ["BEFORE"] + os.environ["FILES_TOKEN"], file=sys.stderr, flush=True)
+        print("the next line", file=sys.stderr, flush=True)
     if KIND == "silent":
         time.sleep(60)
     for line in sys.stdin:

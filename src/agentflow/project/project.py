@@ -55,7 +55,15 @@ from agentflow.project.models import choose_model, create_provider
 from agentflow.project.problems import Problem, ProjectError, closest, listed
 from agentflow.project.python_files import SETUP_FILE, ProjectSetup, hash_files, load_python
 from agentflow.project.runs import RunEvent, RunKind, RunRecord, RunStore, now, secret_values
-from agentflow.project.servers import Looked, ServerPage, ServerTarget, seen_in, server_page_of, servers_of
+from agentflow.project.servers import (
+    Looked,
+    ServerPage,
+    ServerTarget,
+    missing_package,
+    seen_in,
+    server_page_of,
+    servers_of,
+)
 from agentflow.project.settings import SETTINGS_FILE, ProjectSettings, load_environment, load_settings
 from agentflow.project.tools import (
     MOST_TRIES,
@@ -380,6 +388,8 @@ class Project:
                 first = problems[0] if problems else None
                 return self._hide_in(Looked(
                     problem=f"{first.message} {first.fix or ''}".strip() if first else "It has a mistake."))
+            if missing := missing_package(found.folder):
+                return Looked(problem=missing)
             async with self._connected() as connections:
                 try:
                     offered = await connections.offered(server)
@@ -439,6 +449,8 @@ class Project:
                         raise ProjectError(self._hide(
                             [p for p in target.problems if p.severity == "error"]))
             if isinstance(tool, ServerTool):
+                if missing := missing_package(found.folder):
+                    return Called(None, 0.0, None, missing, True, 0)
                 async with self._connected() as connections:
                     called = await connections.use(tool, values)
             elif tool is not None:

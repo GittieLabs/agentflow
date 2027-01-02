@@ -125,6 +125,20 @@ async def test_keys_in_what_it_prints(connections, started, caplog):
     assert KEY not in " ".join(f"{each.getMessage()} {each.exc_text}" for each in caplog.records)
 
 
+@pytest.mark.parametrize("before, key", [
+    ("z" * 9_990, KEY),
+    ("at ", "".join(f"{number:05}" for number in range(3_000))),
+], ids=["after much else", "a very long key"])
+async def test_part_of_a_key_in_a_very_long_line(tmp_path, started, caplog, before, key):
+    made = Connections(tmp_path, {**ENV, "FILES_TOKEN": key, "BEFORE": before})
+    with caplog.at_level(logging.DEBUG):
+        assert not (await use(made, program("long_line", started, env=("FILES_TOKEN", "BEFORE")), "pid")).failed
+        await made.close()
+    printed = [each.getMessage() for each in caplog.records if each.name == "agentflow.servers"]
+    assert printed[-1] == "files: the next line"
+    assert not any(key[at:at + 7] in line for line in printed for at in range(len(key) - 6))
+
+
 @pytest.mark.parametrize("kind", ["good", "stubborn"])
 async def test_none_is_left_after_closing(tmp_path, started, kind):
     made = Connections(tmp_path, ENV)

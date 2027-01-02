@@ -90,7 +90,8 @@ def servers_of(found: ProjectChecker, tools: Iterable[ToolTarget]) -> list[Serve
             targets.append(ServerTarget(
                 name, server.label if server else found.labels[file],
                 "program" if is_program else "address", _place(server) if server else "",
-                address=file if len(files) > 1 else name, file=file,
+                # Programs share a file, so only its name says which one it is
+                address=name if is_program or len(files) == 1 else file, file=file,
                 tools=[tool.name for tool in chosen],
                 used_by=sorted({agent for tool in chosen for agent in tool.used_by}),
                 same_name=[other for other in files if other != file],
@@ -123,6 +124,16 @@ def server_page_of(
                 "asks": tool.asks, "used_by": tool.used_by, "address": tool.address})
     return ServerPage(target, keys, server.notes if server else "", chosen,
                       _how_to_install(found.folder) if mcp_problem() else None)
+
+
+def missing_package(folder: Path) -> str | None:
+    """Return that servers can't be used yet, and what to do about it."""
+    if not (problem := mcp_problem()):
+        return None
+    line = _how_to_install(folder)
+    what = ("Run" if line.startswith("pip ")
+            else "Make this line in your Dockerfile say this, then run docker compose up --build")
+    return f"{problem[0]} {what}: {line}"
 
 
 def _how_to_install(folder: Path) -> str:

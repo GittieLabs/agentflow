@@ -360,9 +360,16 @@ class _Connection:
     def _keep_lines(self, reading: int) -> None:
         """Log what a program prints, until it and everything it started has ended."""
         with os.fdopen(reading, errors="replace") as lines:
-            while line := lines.readline(_LONGEST_LINE * 5):
+            at_once = _LONGEST_LINE * 5 + self._hider.longest
+            while line := lines.readline(at_once):
+                is_cut = len(line) == at_once and not line.endswith("\n")
                 # Hidden before it is cut, which could leave part of a key
-                line = self._hider.text(line.rstrip())[:_LONGEST_LINE]
+                line = self._hider.text(line.rstrip())
+                if is_cut:  # It may end with part of a key too, and so may what follows begin
+                    line = line[:max(0, len(line) - self._hider.longest)]
+                    while (rest := lines.readline(at_once)) and not rest.endswith("\n"):
+                        pass
+                line = line[:_LONGEST_LINE]
                 if line:
                     self._lines.append(line)
                     printed.info("%s: %s", self._server.name, line)
