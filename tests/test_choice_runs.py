@@ -169,6 +169,14 @@ async def test_text_stays_beside_the_parts_that_ran():
     assert (await run(nodes, sort="x")).messages["reply"] == "[note]\nBe brief.\n\n[b]\nask"
 
 
+async def test_a_repeated_step_leaves_out_parts_too():
+    nodes = support()
+    nodes[-1] = {"id": "reply", "foreach": "sort.artifacts.items",
+                 "inputs": {"refund": "refund.text", "ask": "ask.text", "item": "__loop__.text"}}
+    assert [message for step, message in (await run(nodes, sort="c")).calls if step == "reply"] == [
+        "[ask]\nask\n\n[item]\nx", "[ask]\nask\n\n[item]\ny"]
+
+
 async def test_every_step_can_use_the_runs_message():
     nodes = [{"id": "a", "next": ["b", "c", "d"]}, {"id": "b", "inputs": {"message": "__initial__.text"}},
              {"id": "c", "foreach": "a.artifacts.items",
