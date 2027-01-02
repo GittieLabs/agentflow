@@ -131,6 +131,36 @@ nodes:
   - {id: partners, agent: sender, mode: parallel}
 ---
 """,
+    "context/agents/sorter.prompt.md": """---
+name: sorter
+description: Decides who should answer
+returns:
+  team:
+    kind: choice
+    choices: [billing, technical, other]
+  amount: number
+---
+sorter""",
+    "context/workflows/support.workflow.md": """---
+name: Support
+description: Answers a customer, by what the message is about
+nodes:
+  - {id: sort, agent: sorter, next: which}
+  - id: which
+    choose: first
+    paths:
+      # Money first
+      - when: {value: sort.artifacts.team, is: [billing]}
+        to: refund
+      - name: Needs a fix
+        when: {value: sort.artifacts.team, is: [technical]}
+        to: fix
+    otherwise: reply
+  - {id: refund, agent: editor, inputs: {message: __initial__.text}, next: reply}
+  - {id: fix, agent: editor, inputs: {message: __initial__.text}, next: reply}
+  - {id: reply, agent: editor, inputs: {money: refund.text, repair: fix.text, asked: __initial__.text}}
+---
+""",
     "context/workflows/repeat.workflow.md": """---
 name: Each one
 nodes:

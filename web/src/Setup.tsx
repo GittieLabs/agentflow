@@ -137,6 +137,7 @@ function WorkflowSetup({ config, project }: { config: WorkflowConfig; project: P
 
 function StepSetup({ step, project }: { step: StepConfig; project: Project }) {
   const known = project.agents.some((agent) => agent.name === step.agent);
+  if (step.choice) return <ChoiceSetup id={step.id} choice={step.choice} />;
   return (
     <li>
       <h4>{step.id}</h4>
@@ -150,6 +151,21 @@ function StepSetup({ step, project }: { step: StepConfig; project: Project }) {
       {step.next.length > 0 && <p>Then {inWords(step.next)}</p>}
       {step.mode !== "sync" && <p>Can run at the same time as other steps</p>}
       {step.stops_run && <p>If it fails, the run stops</p>}
+    </li>
+  );
+}
+
+function ChoiceSetup({ id, choice: { take, paths, otherwise } }: { id: string; choice: NonNullable<StepConfig["choice"]> }) {
+  return (
+    <li>
+      <h4>{id}</h4>
+      <p>Takes {take === "first" ? "the first path" : "every path"} that fits</p>
+      <ul aria-label="Paths">
+        {paths.map(({ label, to, rules }, index) => (
+          <li key={index}>{label}: if {rules.join(" and ")}. {to.length ? `Goes to ${inWords(to)}.` : "Nothing more runs."}</li>
+        ))}
+        <li>Otherwise: {otherwise.length ? `goes to ${inWords(otherwise)}.` : "nothing more runs."}</li>
+      </ul>
     </li>
   );
 }

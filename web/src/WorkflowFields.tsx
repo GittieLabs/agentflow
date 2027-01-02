@@ -1,6 +1,7 @@
 /** The form for a workflow: its diagram, its steps, and the one being edited. */
 import { useEffect, useRef, useState } from "react";
 import { AddStep } from "./AddStep";
+import { addChoice } from "./choice";
 import type { Choices, Problem, StepChanges, StepValues, Target } from "./api";
 import { OtherSettings } from "./AgentFields";
 import type { Editing, Turn } from "./edit";
@@ -52,8 +53,10 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
   const [line, setLine] = useState<{ from: string; to: string; inDiagram: boolean } | null>(null);
   const [asking, setAsking] = useState(false);
   const opener = useRef<{ element: Element | null; words: string }>({ element: null, words: "" });
+  const [startAt, setStartAt] = useState<{ path: number } | null>(null);
   const setSelected = (id: string | undefined) => {
     choose(id);
+    setStartAt(null);
     setAdding(null);
     setLine(null);
     setAsking(false);
@@ -125,6 +128,7 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
   const plain = steps.map((each) => asStep(each, findFlaws(steps, choices)));
   const locked = editing.opened!.locked.steps;
   const lockedIn = (id: string, setting: string): string | undefined => editing.opened!.locked[`steps.${steps.find((each) => each.id === id)!.was}.${setting}`];
+  const lockedLine = (id: string) => lockedIn(id, "next") ?? lockedIn(id, "choice");
   const fixed = canNotReceive(steps, editing.opened!.locked);
   /** `held` is the step to keep where it is, if it isn't the chosen one. */
   const change = (next: EditedStep[], held = step?.id) => {
@@ -142,15 +146,21 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
   };
   const drawing: Drawing = {
     whyNot: (from, to) => whyNot(steps, from, to),
-    canStart: (id) => !lockedIn(id, "next"),
+    canStart: (id) => !lockedLine(id),
     onConnect: (from, to) => {
       wasChosen.current = false; // Not the line that it looks like
-      change(connect(steps, from, to, !fixed.includes(to)), to);
+      const next = connect(steps, from, to, !fixed.includes(to));
+      const choice = next.find(({ id }) => id === from)!.choice;
+      change(next, choice ? from : to);
+      if (!choice) return;
+      setSelected(from);
+      setStartAt({ path: choice.paths.findIndex((path) => path.to?.includes(to)) });
+      fill.bring();
     },
     onAdd: openAdd,
     onDelete: () => {
       if (place) return;
-      const why = shownLine && lockedIn(shownLine.from, "next");
+      const why = shownLine && lockedLine(shownLine.from);
       if (!wasChosen.current) drawing.onSay("To delete something else, choose its step or line first.");
       else if (why) drawing.onSay(`This connection can't be removed here. ${why}`);
       else if (shownLine) removeLine();
@@ -184,7 +194,7 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
     setFocus("list");
   };
   const add = (does?: Does) => {
-    const { steps: next, added } = addStep(steps, place!, does, fixed);
+    const { steps: next, added } = does && "choice" in does ? addChoice(steps, place!, choices) : addStep(steps, place!, does, fixed);
     change(next, place!.after ?? undefined);
     setSelected(added);
     setFocus("name");
@@ -220,7 +230,7 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
                   {steps.length ? "Add a step before these" : "Add the first step"}
                 </button>
                 <ol ref={list} aria-label="Steps">
-                  {steps.map(({ id, agent, handler }) => (
+                  {steps.map(({ id, agent, handler, choice }) => (
                     <li key={id}>
                       <button
                         type="button" aria-pressed={id === step?.id && !shownLine}
@@ -228,7 +238,7 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
                       >
                         {id} <span className="state">{mark(id)
                           ? <span className="state failed">{mark(id)}</span>
-                          : agent ?? choices.handlers.find(({ name }) => name === handler)?.label ?? handler}</span>
+                          : choice ? "Choice" : agent ?? choices.handlers.find(({ name }) => name === handler)?.label ?? handler}</span>
                         <Marks of={marks(plain, id)} />
                       </button>
                       <button type="button" className="plain" aria-label={`Add a step after ${id}`} onClick={() => openAdd({ after: id })}>
@@ -248,7 +258,7 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
               {shownLine && !place && (
                 <LinePanel
                   from={shownLine.from} to={shownLine.to} {...{ steps, choices }} back={step?.id} takesFocus={!shownLine.inDiagram}
-                  lockedInputs={lockedIn(shownLine.to, "inputs")} lockedLine={lockedIn(shownLine.from, "next")}
+                  lockedInputs={lockedIn(shownLine.to, "inputs")} lockedLine={lockedLine(shownLine.from)}
                   onChange={(next) => change(next, shownLine.to)} onAdd={() => openAdd({ after: shownLine.from, before: shownLine.to })}
                   onRemove={removeLine} onOpen={(id) => { chooseStep(id); setFocus("heading"); }}
                   onClose={() => { opener.current = lineOpener.current; setLine(null); setFocus("opener"); }}
@@ -261,7 +271,7 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
                   locked={editing.opened!.locked}
                   grouped={base.some(({ id, when }) => id === step.was && when === "group")}
                   onChange={(next) => change(next)} onRenamed={setSelected} onAddAfter={(how) => openAdd({ after: step.id, branch: how === "branch" })}
-                  asking={asking} onAsk={setAsking} onDelete={remove} onOpenLine={(from, to) => openLine(from, to, false)}
+                  startAt={startAt} asking={asking} onAsk={setAsking} onDelete={remove} onOpenLine={(from, to) => openLine(from, to, false)}
                 />
               )}
             </div>

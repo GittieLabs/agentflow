@@ -51,16 +51,17 @@ type StepNode = Node<{
   pulling?: Pulling; canStart: boolean; faded: boolean; onAdd?: () => void;
 }, "step">;
 
-const whatItDoes = ({ agent, handler }: Step) =>
-  (agent ? `Agent: ${agent}` : handler ? `Python: ${handler}` : "Nothing chosen");
+const whatItDoes = ({ agent, handler, choice }: Step) =>
+  (choice ? "Choice" : agent ? `Agent: ${agent}` : handler ? `Python: ${handler}` : "Nothing chosen");
 
 function StepBox({ data: { step, shown, marks: said, selected, onSelect, pulling, canStart, faded, onAdd } }: NodeProps<StepNode>) {
-  const words = [step.id, shown?.words ?? whatItDoes(step), said.join(", ")];
-  const look = `step ${shown?.state ?? ""} ${step.repeats ? "repeats" : ""} ${faded ? "faded" : ""}`;
+  const words = step.choice
+    ? [step.id, whatItDoes(step), [shown?.words, ...said].filter(Boolean).join(", ")] : [step.id, shown?.words ?? whatItDoes(step), said.join(", ")];
+  const look = `step ${shown?.state ?? ""} ${step.repeats ? "repeats" : ""} ${step.choice ? "chooses" : ""} ${faded ? "faded" : ""}`;
   const from = pulling?.from ?? null;
   const content = (
     <>
-      <span className="step-name">{words[0]}</span>
+      <span className="step-name">{step.choice && <Fork />}{words[0]}</span>
       <span className="step-words">{words[1]}</span>
       {words[2] && <span className="step-words">{words[2]}</span>}
     </>
@@ -90,6 +91,13 @@ function StepBox({ data: { step, shown, marks: said, selected, onSelect, pulling
   );
 }
 
+/** One line that becomes two. */
+const Fork = () => (
+  <svg className="fork" aria-hidden="true" width="18" height="14" viewBox="0 0 18 14" fill="none" stroke="currentColor" strokeWidth="2.5">
+    <path d="M0 7h5M5 7c4 0 4-5 8-5h4M5 7c4 0 4 5 8 5h4" />
+  </svg>
+);
+
 /** Not for the keyboard, which has “Add after” in the list. */
 const Plus = ({ title, className = "", style, onAdd }: { title: string; className?: string; style?: CSSProperties; onAdd: () => void }) => (
   <button type="button" className={`plus nodrag nopan ${className}`} style={style} title={title} aria-hidden="true" tabIndex={-1}
@@ -99,16 +107,16 @@ const Plus = ({ title, className = "", style, onAdd }: { title: string; classNam
   </button>
 );
 
-type LineEdge = Edge<{ points: Point[]; label: string; at: Point; flaws?: object; plus?: Point; pressable: boolean; onAdd?: () => void }, "line">;
+type LineEdge = Edge<{ points: Point[]; label: string; at: Point; flaws?: object; plus?: Point; pressable: boolean; taken?: boolean; onAdd?: () => void }, "line">;
 
 function LineDrawing({ data, source, target }: EdgeProps<LineEdge>) {
-  const { points, label, at, flaws, plus, pressable, onAdd } = data!;
+  const { points, label, at, flaws, plus, pressable, taken, onAdd } = data!;
   return (
     <>
       <BaseEdge path={pathOf(points)} interactionWidth={pressable ? NEAR : 0} />
       {label && (
         <EdgeLabelRenderer>
-          <span className={`line-label ${flaws ? "bad" : ""}`} title={label} style={{ transform: `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)` }}>
+          <span className={`line-label ${flaws ? "bad" : ""} ${taken ? "taken" : ""}`} title={label} style={{ transform: `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)` }}>
             {label}
           </span>
         </EdgeLabelRenderer>
@@ -184,13 +192,15 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
     },
   }));
   const pressable = !!onSelectLine;
+  const isChoice = (id: string) => !!steps.find((step) => step.id === id)!.choice;
   const chosen = (from: string, to: string) => (selectedLine?.[0] === from && selectedLine[1] === to ? "chosen" : "");
   const edges: LineEdge[] = lines.map(({ from, to, carries, ...data }) => {
     const reached = shown?.[to]?.state ?? "waiting";
+    const taken = isChoice(from);
     return {
       id: JSON.stringify([from, to]), source: from, target: to, type: "line",
-      data: { ...data, pressable, ...(drawing?.canStart(from) && { onAdd: () => drawing.onAdd({ after: from, before: to }) }) },
-      className: `${chosen(from, to)} ${fresh?.[0] === from && fresh[1] === to ? "new" : ""} ${reached === "skipped" ? "waiting" : reached} ${carries?.length === 0 ? "order" : ""}`,
+      data: { ...data, pressable, taken, ...(drawing?.canStart(from) && { onAdd: () => drawing.onAdd({ after: from, before: to }) }) },
+      className: `${chosen(from, to)} ${fresh?.[0] === from && fresh[1] === to ? "new" : ""} ${reached === "skipped" ? "waiting" : reached} ${taken ? "taken" : carries?.length === 0 ? "order" : ""}`,
     };
   });
   const place = (id: string) => boxes.find((box) => box.id === id)!;
@@ -259,7 +269,8 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
       {said !== undefined && <p className="said" role="status">{said}</p>}
       <div className="below">
         <Key
-          passes={lines.some(({ carries }) => carries?.length)} order={lines.some(({ carries }) => carries?.length === 0)}
+          passes={lines.some(({ carries }) => carries?.length)} order={lines.some(({ from, carries }) => carries?.length === 0 && !isChoice(from))}
+          taken={lines.some(({ from }) => isChoice(from))}
           farther={farther.length > 0}
         />
         {look.partly && <div className="map" aria-hidden="true" onPointerDown={look.moved}><MiniMap pannable position="bottom-right" /></div>}
@@ -272,12 +283,13 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
 export const Marks = ({ of }: { of: string[] }) => (of.length ? <> <span className="marks">{of.join(", ")}</span></> : null);
 
 /** What the lines mean, for those that are there. */
-function Key({ passes, order, farther }: { passes: boolean; order: boolean; farther: boolean }) {
-  if (!passes && !order && !farther) return null;
+function Key({ passes, order, taken, farther }: { passes: boolean; order: boolean; taken: boolean; farther: boolean }) {
+  if (!passes && !order && !taken && !farther) return null;
   return (
     <ul className="key" aria-label="What the lines mean">
       {passes && <li className="passes">Passes its output, or the result named on it</li>}
       {order && <li className="order"><strong>then:</strong> Only sets the order</li>}
+      {taken && <li className="taken">Taken when what is written on it fits</li>}
       {farther && <li className="farther">Also receives from further back</li>}
     </ul>
   );

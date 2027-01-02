@@ -27,12 +27,12 @@ function choiceOf({ step, value }: Source): string {
 
 const describe = ({ step, value }: Source) => (
   step === RUN ? "the run's message" : step === ITEM ? "the current item" : step === SO_FAR ? "the results so far"
-    : value === `${step}.text` ? `the output of ${step}` : value
+    : value === `${step}.text` ? `the output of ${step}` : listIn(step ?? "", value) ? `${listIn(step!, value)} from ${step}` : value
 );
 
 /** Why a source can't be used any more. */
-function whyLost(source: Source, steps: EditedStep[]): string {
-  if (source.step === RUN) return "Only the first steps of a workflow receive the run's message.";
+export function whyLost(source: Source, steps: EditedStep[]): string {
+  if (source.step === RUN) return "This used the run's message, which isn't a list.";
   if (source.step === ITEM || source.step === SO_FAR) return "This only exists while a step repeats.";
   return steps.some(({ id }) => id === source.step)
     ? `This used ${describe(source)}, which may not have finished by then.`
@@ -164,7 +164,7 @@ function OneSource({ id, label, source, step, steps, choices, done, first, alone
     return known.length > 0 || !certain;
   };
   const offered: [string, string][] = [
-    ...(first ? [[RUN, "The run's message"]] as [string, string][] : []),
+    [RUN, "The run's message"],
     ...(step.repeats ? [[ITEM, "The current item"], [SO_FAR, "The results so far"]] as [string, string][] : []),
     ...done.map((each): [string, string] => [`output ${each}`, `The output of ${each}`]),
     ...done.filter((each) => chosen === `result ${each}` || hasNames(each)).map((each): [string, string] => [`result ${each}`, `A named result of ${each}`]),

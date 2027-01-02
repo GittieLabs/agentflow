@@ -284,6 +284,8 @@ export interface StepConfig {
   stops_run: boolean;
   /** Null if nobody can tell. */
   results: ResultConfig[] | null;
+  /** How a choice is made, with its rules in words. */
+  choice?: { take: Choice["take"]; otherwise: string[]; paths: { label: string; to: string[]; rules: string[] }[] } | null;
 }
 
 export interface WorkflowConfig {
