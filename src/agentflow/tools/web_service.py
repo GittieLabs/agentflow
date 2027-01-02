@@ -39,7 +39,7 @@ _KEY_ENDS = (
 _KEY_WORDS = {"auth", "pwd", "sig"}
 _BEFORE_KEY = {"api", "access", "app", "auth", "private", "secret", "subscription"}
 _WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
-_KEY_STARTS = re.compile(
+KEY_STARTS = re.compile(
     r"(?<![A-Za-z0-9])((sk-|sk_|ghp_|gho_|github_pat_|glpat-|hf_|xox[a-z]-|AKIA|AIza|eyJ)\S{8,}"
     r"|(bot)?\d{6,}:[\w-]{30,})"
 )
@@ -48,11 +48,11 @@ _OUR_HEADERS = {
     "host", "content-length", "transfer-encoding", "connection", "accept-encoding", "upgrade",
     "expect", "te",
 }
-_LOOKS_LIKE_A_KEY = ("This looks like a key.", "Put it in .env, and its variable's name under keys.")
+LOOKS_LIKE_A_KEY = ("This looks like a key.", "Put it in .env, and its variable's name under keys.")
 NOTHING_SAID = "Nothing says what this tool does."  # Where its text should be
 KEY_IN_TEXT = "What this tool does has something that looks like a key in it."
-_NOT_TEXT = ("This isn't text.", "Put quotes around it.")
-_REQUIRED = ("This setting is required.", "Add it.")
+NOT_TEXT = ("This isn't text.", "Put quotes around it.")
+REQUIRED = ("This setting is required.", "Add it.")
 _LINE_BREAK = ("This has a line break in it.", "Remove it.")
 
 _At = tuple[str, ...]
@@ -112,12 +112,12 @@ class WebTool:
     @property
     def service(self) -> str:
         """The service's part of the address, as a browser would ask for it."""
-        return httpx.URL(_split(self.address)[0]).netloc.decode()
+        return httpx.URL(split_address(self.address)[0]).netloc.decode()
 
     @property
     def calls(self) -> str:
         """What a person is told that it calls."""
-        start, rest = _split(self.address)
+        start, rest = split_address(self.address)
         return f"{self.method} {httpx.URL(start).scheme}://{self.service}{rest}"
 
 
@@ -147,7 +147,7 @@ def looks_like_a_key(name: str, value: Any) -> bool:
     """Whether something that is always sent is probably a key."""
     text = str(value)
     words = [word.lower() for word in _WORDS.findall(name)] or [""]
-    if words[-1].endswith(_KEY_ENDS) or words[-1] in _KEY_WORDS or _KEY_STARTS.search(text):
+    if words[-1].endswith(_KEY_ENDS) or words[-1] in _KEY_WORDS or KEY_STARTS.search(text):
         return True
     if words[-1] == "key" and _BEFORE_KEY.intersection(words[:-1]):
         return True
@@ -186,8 +186,11 @@ def key_problem(key: Key, value: str | None) -> tuple[str, str] | None:
 # ── Reading ──────────────────────────────────────────────────────────────────
 
 
-class _Reader:
-    """Reads one file's settings, and gathers what is wrong with them."""
+class FileReader:
+    """Reads what the files of servers and of both kinds of tool have in common.
+
+    It gathers what is wrong, so that everything can be said at once.
+    """
 
     def __init__(self, settings: Mapping[str, Any]) -> None:
         self.settings = settings
@@ -196,50 +199,39 @@ class _Reader:
     def add(self, place: _At, problem: tuple[str, str]) -> None:
         self.mistakes.add(place, *problem)
 
-    def read(self, name: str, about: str) -> WebTool | None:
-        self.check_names(self.settings, TOOL_SETTINGS, ())
+    def naming(self, name: str) -> tuple[str, str]:
+        """Return the name and the label."""
         name = self.name(self.settings.get("name") or name)
-        label = self.text("label", self.settings.get("label")) or readable_name(name)
-        method, send = self.method(), self.send()
-        address = self.address()
-        inputs = self.inputs(address, method, send)
-        always = self.always(method, send)
-        keys = self.keys()
-        take = self.take()
+        return name, self.text("label", self.settings.get("label")) or readable_name(name)
+
+    def approval(self) -> bool:
         approval = self.settings.get("approval", True)
         if not isinstance(approval, bool):
             self.add(("approval",), (
                 "This has to be true or false.", "Without it, the tool asks before each use."))
+            return True
+        return approval
+
+    def seconds(self) -> float:
         seconds = self.settings.get("seconds", 30)
         if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not (
             1 <= seconds <= LONGEST_WAIT
         ):
             self.add(("seconds",), (
                 f"This has to be a number from 1 to {LONGEST_WAIT}.", "Change it."))
-        if not about.strip():
-            self.add((), (NOTHING_SAID,
-                          "Write it below the settings. The model reads it."))
-        self.check_sent_once(inputs, always, keys, send)
-        self.check_texts(about)
-        if self.mistakes.found:
-            return None
-        return WebTool(
-            name=name, label=label, method=method, address=address, about=about.strip(),
-            inputs=inputs, always=always, keys=tuple(keys), take=take, send=send,
-            approval=approval, seconds=seconds,
-        )
+            return 30
+        return seconds
 
-    def check_texts(self, about: str) -> None:
-        """Find keys in what people write about a tool."""
-        if _KEY_STARTS.search(about):
-            self.add((), (KEY_IN_TEXT, _LOOKS_LIKE_A_KEY[1]))
-        given = self.settings.get("inputs")
-        for place, value in [
-            (("label",), self.settings.get("label")), *_texts(given, ("inputs",)),
-            *_texts(self.settings.get("take"), ("take",)),
-        ]:
-            if isinstance(value, str) and _KEY_STARTS.search(value):
-                self.add(place, _LOOKS_LIKE_A_KEY)
+    def check_about(self, about: str) -> None:
+        if not about.strip():
+            self.add((), (NOTHING_SAID, "Write it below the settings. The model reads it."))
+
+    def check_written(self, *settings: str) -> None:
+        """Find keys in what people write in these settings."""
+        for setting in settings:
+            for place, value in _texts(self.settings.get(setting), (setting,)):
+                if isinstance(value, str) and KEY_STARTS.search(value):
+                    self.add(place, LOOKS_LIKE_A_KEY)
 
     def check_names(self, given: Mapping[Any, Any], known: tuple[str, ...], place: _At) -> None:
         for name in map(str, given):
@@ -253,16 +245,148 @@ class _Reader:
     def text(self, place: str, value: Any) -> str:
         if value is None or isinstance(value, str):
             return (value or "").strip()
-        self.add((place,), _NOT_TEXT)
+        self.add((place,), NOT_TEXT)
         return ""
 
     def name(self, name: Any) -> str:
         if not isinstance(name, str):
-            self.add(("name",), _NOT_TEXT)
+            self.add(("name",), NOT_TEXT)
             return ""
         if problem := name_problem(name, of_part=True):
             self.add(("name",), problem)
         return name
+
+    def check_header(self, place: _At, name: str, value: Any) -> None:
+        text = as_sent(value)
+        if not _HEADER.fullmatch(name):
+            self.add(place, ("This can't be a header's name.", "Use letters, numbers and '-'."))
+        elif name.lower() in _OUR_HEADERS:
+            self.add(place, ("This header is set by AgentFlow.", "Remove it."))
+        elif re.search(r"[\x00-\x08\x0a-\x1f\x7f]", text):
+            self.add(place, _LINE_BREAK)
+        elif not text.isascii():
+            self.add(place, ("A header can't have accents or symbols.", "Use plain letters."))
+
+    # ── Keys ─────────────────────────────────────────────────────────────────
+
+    def keys(self) -> list[Key]:
+        given = self.settings.get("keys") or []
+        if not isinstance(given, list):
+            self.add(("keys",), ("This isn't a list.", "Start each key with '- '."))
+            return []
+        return [key for at, each in enumerate(given) if (key := self.key(("keys", str(at)), each))]
+
+    def key(self, place: _At, given: Any) -> Key | None:
+        if not isinstance(given, Mapping):
+            self.add(place, ("This can't be read.", "Write its variable, and a header or query."))
+            return None
+        before = len(self.mistakes.found)
+        self.check_names(given, ("variable", "header", "query", "before"), place)
+        variable = given.get("variable")
+        if variable is None:
+            self.add((*place, "variable"), REQUIRED)
+        elif not is_variable(variable):
+            self.add((*place, "variable"), (
+                "It must be a variable's name, such as WEATHER_API_KEY, not the key itself.",
+                "Change it."))
+        header, query, text = given.get("header"), given.get("query"), given.get("before") or ""
+        if bool(header) == bool(query):
+            self.add(place, ("Say where the key goes.", "Add header or query, and not both."))
+        elif not isinstance(header or query, str):
+            self.add((*place, "header" if header else "query"), NOT_TEXT)
+        elif header:
+            self.check_header((*place, "header"), header, "")
+        if not isinstance(text, str):
+            self.add((*place, "before"), NOT_TEXT)
+        elif text and query:
+            self.add((*place, "before"), ("Only a header can have text before the key.", "Remove it."))
+        elif looks_like_a_key("before", text) or _RANDOM.search(text):
+            self.add((*place, "before"), LOOKS_LIKE_A_KEY)
+        elif text and not text.isascii() or not text.isprintable():
+            self.add((*place, "before"), ("A header can't have accents or symbols.",
+                                          "Use plain letters."))
+        if len(self.mistakes.found) > before:
+            return None
+        return Key(variable, header or None, query or None, text)
+
+    # ── What is taken from an answer ─────────────────────────────────────────
+
+    def take(self) -> str | dict[str, Taken] | None:
+        given = self.settings.get("take")
+        if given is None:
+            return None
+        if isinstance(given, str):
+            return self.source(("take",), given)
+        if not isinstance(given, Mapping) or not given:
+            self.add(("take",), _NO_PLACE)
+            return None
+        found = {}
+        for name, each in given.items():
+            place = ("take", str(name))
+            self.check_part(name, place)
+            if isinstance(each, Mapping):
+                self.check_names(each, ("from", "each"), place)
+                if each.get("from") is None:
+                    self.add((*place, "from"), REQUIRED)
+                    continue
+                source = self.source((*place, "from"), each["from"])
+                found[str(name)] = Taken(source, self.each((*place, "each"), each.get("each")))
+            else:
+                found[str(name)] = Taken(self.source(place, each))
+        return found
+
+    def each(self, place: _At, given: Any) -> dict[str, str] | None:
+        if given is None:
+            return None
+        if not isinstance(given, Mapping) or not given:
+            self.add(place, ("This can't be read.", "Write each part's name, and where it is."))
+            return None
+        for name in given:
+            self.check_part(name, (*place, str(name)))
+        return {str(name): self.source((*place, str(name)), at) for name, at in given.items()}
+
+    def check_part(self, name: Any, place: _At) -> None:
+        if not isinstance(name, str):
+            self.add(place, ("This name isn't read as text.", "Put quotes around it."))
+        elif problem := name_problem(name, of_part=True):
+            self.add(place, problem)
+
+    def source(self, place: _At, given: Any) -> str:
+        if isinstance(given, str) and (given == WHOLE_ANSWER or all(given.split("."))):
+            return given
+        self.add(place, _NO_PLACE)
+        return ""
+
+
+class _Reader(FileReader):
+    """Reads the settings of one web service tool."""
+
+    def read(self, name: str, about: str) -> WebTool | None:
+        self.check_names(self.settings, TOOL_SETTINGS, ())
+        name, label = self.naming(name)
+        method, send = self.method(), self.send()
+        address = self.address()
+        inputs = self.inputs(address, method, send)
+        always = self.always(method, send)
+        keys = self.keys()
+        take = self.take()
+        approval, seconds = self.approval(), self.seconds()
+        self.check_about(about)
+        self.check_sent_once(inputs, always, keys, send)
+        self.check_texts(about)
+        if self.mistakes.found:
+            return None
+        return WebTool(
+            name=name, label=label, method=method, address=address, about=about.strip(),
+            inputs=inputs, always=always, keys=tuple(keys), take=take, send=send,
+            approval=approval, seconds=seconds,
+        )
+
+    def check_texts(self, about: str) -> None:
+        """Find keys in what people write about a tool."""
+        if KEY_STARTS.search(about):
+            self.add((), (KEY_IN_TEXT, LOOKS_LIKE_A_KEY[1]))
+        self.check_written("label", "inputs", "take")
 
     def method(self) -> Any:
         given = self.settings.get("method", "GET")
@@ -283,10 +407,10 @@ class _Reader:
         """Return the address, or nothing if it can't be used."""
         before = len(self.mistakes.found)
         if self.settings.get("address") is None:
-            self.add(("address",), _REQUIRED)
+            self.add(("address",), REQUIRED)
             return ""
         address = self.text("address", self.settings["address"])
-        if problem := _address_problem(address) if address else _NO_ADDRESS:
+        if problem := _address_problem(address) if address else NO_ADDRESS:
             if len(self.mistakes.found) == before:
                 self.add(("address",), problem)
         return address if len(self.mistakes.found) == before else ""
@@ -322,7 +446,7 @@ class _Reader:
         place = ("inputs", name)
         to, sent_as = own.get("to"), own.get("as")
         if sent_as is not None and (not isinstance(sent_as, str) or not sent_as.strip()):
-            self.add((*place, "as"), _NOT_TEXT)
+            self.add((*place, "as"), NOT_TEXT)
             sent_as = None
         if in_address:
             if to not in (None, "address"):
@@ -372,7 +496,7 @@ class _Reader:
             given, "body", "Remove send: form, or write it without them." if send == "form" else None)
         for name, value in headers.items():
             if _RANDOM.search(as_sent(value)):
-                self.add(("always", "headers", name), _LOOKS_LIKE_A_KEY)
+                self.add(("always", "headers", name), LOOKS_LIKE_A_KEY)
             self.check_header(("always", "headers", name), name, value)
         if body and method in ("GET", "DELETE"):
             self.add(("always", "body"), _no_message(method))
@@ -402,117 +526,16 @@ class _Reader:
         elif isinstance(value, list) and flat is None:
             return all([self.can_send(str(at), item, place, flat) for at, item in enumerate(value)])
         elif looks_like_a_key(name, value):
-            self.add(place, _LOOKS_LIKE_A_KEY)
+            self.add(place, LOOKS_LIKE_A_KEY)
         elif isinstance(value, list) and inside[-1] != "headers" and all(map(_is_simple, value)):
             return True
         elif value is None and flat is not None:
             self.add(place, ("This has no value.", "Add one, or remove it."))
         elif value is not None and not _is_simple(value):
-            self.add(place, _NOT_TEXT)
+            self.add(place, NOT_TEXT)
         else:
             return True
         return False
-
-    def check_header(self, place: _At, name: str, value: Any) -> None:
-        text = as_sent(value)
-        if not _HEADER.fullmatch(name):
-            self.add(place, ("This can't be a header's name.", "Use letters, numbers and '-'."))
-        elif name.lower() in _OUR_HEADERS:
-            self.add(place, ("This header is set by AgentFlow.", "Remove it."))
-        elif re.search(r"[\x00-\x08\x0a-\x1f\x7f]", text):
-            self.add(place, _LINE_BREAK)
-        elif not text.isascii():
-            self.add(place, ("A header can't have accents or symbols.", "Use plain letters."))
-
-    # ── Keys ─────────────────────────────────────────────────────────────────
-
-    def keys(self) -> list[Key]:
-        given = self.settings.get("keys") or []
-        if not isinstance(given, list):
-            self.add(("keys",), ("This isn't a list.", "Start each key with '- '."))
-            return []
-        return [key for at, each in enumerate(given) if (key := self.key(("keys", str(at)), each))]
-
-    def key(self, place: _At, given: Any) -> Key | None:
-        if not isinstance(given, Mapping):
-            self.add(place, ("This can't be read.", "Write its variable, and a header or query."))
-            return None
-        before = len(self.mistakes.found)
-        self.check_names(given, ("variable", "header", "query", "before"), place)
-        variable = given.get("variable")
-        if variable is None:
-            self.add((*place, "variable"), _REQUIRED)
-        elif not is_variable(variable):
-            self.add((*place, "variable"), (
-                "It must be a variable's name, such as WEATHER_API_KEY, not the key itself.",
-                "Change it."))
-        header, query, text = given.get("header"), given.get("query"), given.get("before") or ""
-        if bool(header) == bool(query):
-            self.add(place, ("Say where the key goes.", "Add header or query, and not both."))
-        elif not isinstance(header or query, str):
-            self.add((*place, "header" if header else "query"), _NOT_TEXT)
-        elif header:
-            self.check_header((*place, "header"), header, "")
-        if not isinstance(text, str):
-            self.add((*place, "before"), _NOT_TEXT)
-        elif text and query:
-            self.add((*place, "before"), ("Only a header can have text before the key.", "Remove it."))
-        elif looks_like_a_key("before", text) or _RANDOM.search(text):
-            self.add((*place, "before"), _LOOKS_LIKE_A_KEY)
-        elif text and not text.isascii() or not text.isprintable():
-            self.add((*place, "before"), ("A header can't have accents or symbols.",
-                                          "Use plain letters."))
-        if len(self.mistakes.found) > before:
-            return None
-        return Key(variable, header or None, query or None, text)
-
-    # ── What is taken from an answer ─────────────────────────────────────────
-
-    def take(self) -> str | dict[str, Taken] | None:
-        given = self.settings.get("take")
-        if given is None:
-            return None
-        if isinstance(given, str):
-            return self.source(("take",), given)
-        if not isinstance(given, Mapping) or not given:
-            self.add(("take",), _NO_PLACE)
-            return None
-        found = {}
-        for name, each in given.items():
-            place = ("take", str(name))
-            self.check_part(name, place)
-            if isinstance(each, Mapping):
-                self.check_names(each, ("from", "each"), place)
-                if each.get("from") is None:
-                    self.add((*place, "from"), _REQUIRED)
-                    continue
-                source = self.source((*place, "from"), each["from"])
-                found[str(name)] = Taken(source, self.each((*place, "each"), each.get("each")))
-            else:
-                found[str(name)] = Taken(self.source(place, each))
-        return found
-
-    def each(self, place: _At, given: Any) -> dict[str, str] | None:
-        if given is None:
-            return None
-        if not isinstance(given, Mapping) or not given:
-            self.add(place, ("This can't be read.", "Write each part's name, and where it is."))
-            return None
-        for name in given:
-            self.check_part(name, (*place, str(name)))
-        return {str(name): self.source((*place, str(name)), at) for name, at in given.items()}
-
-    def check_part(self, name: Any, place: _At) -> None:
-        if not isinstance(name, str):
-            self.add(place, ("This name isn't read as text.", "Put quotes around it."))
-        elif problem := name_problem(name, of_part=True):
-            self.add(place, problem)
-
-    def source(self, place: _At, given: Any) -> str:
-        if isinstance(given, str) and (given == WHOLE_ANSWER or all(given.split("."))):
-            return given
-        self.add(place, _NO_PLACE)
-        return ""
 
     # ── All of it together ───────────────────────────────────────────────────
 
@@ -549,7 +572,7 @@ class _Reader:
                 headers.add(str(key.header).lower())
 
 
-_NO_ADDRESS = ("This isn't a web address.", "Start it with https:// or http://.")
+NO_ADDRESS = ("This isn't a web address.", "Start it with https:// or http://.")
 _NO_PLACE = ("This isn't a place in an answer.",
              "Write it like current.temp_c, or . for the whole answer.")
 
@@ -558,17 +581,17 @@ def _no_message(method: str) -> tuple[str, str]:
     return f"A {method} request has no message to put this in.", "Use query."
 
 
-def _split(address: str) -> tuple[str, str]:
+def split_address(address: str) -> tuple[str, str]:
     """Split an address into the service's part and the rest."""
     found = re.match(r"[A-Za-z]+://[^/?#]*", address)
     return (found.group(), address[found.end():]) if found else ("", address)
 
 
 def _address_problem(address: str) -> tuple[str, str] | None:
-    start, rest = _split(address)
+    start, rest = split_address(address)
     service = start.partition("://")[2]
     if not start.lower().startswith(("http://", "https://")) or not service:
-        return _NO_ADDRESS
+        return NO_ADDRESS
     if "@" in service:
         return ("The address has a user name or password in it.",
                 "Name the key under keys, and put it in .env.")
@@ -582,20 +605,20 @@ def _address_problem(address: str) -> tuple[str, str] | None:
         return "The address has a # in it.", "Remove it, and what comes after it."
     if re.search(r"[{}]", _IN_ADDRESS.sub("", address)) or "" in names_in(address):
         return "The address has a { or } on its own.", "Write an input as {name}."
-    if _KEY_STARTS.search(rest.replace("/", " ")):
-        return _LOOKS_LIKE_A_KEY
+    if KEY_STARTS.search(rest.replace("/", " ")):
+        return LOOKS_LIKE_A_KEY
     try:
         if not httpx.URL(start).host:
-            return _NO_ADDRESS
+            return NO_ADDRESS
         httpx.URL(_IN_ADDRESS.sub("x", address))
     except (httpx.InvalidURL, ValueError):
-        return _NO_ADDRESS
+        return NO_ADDRESS
     return None
 
 
 def is_variable(name: Any) -> bool:
     """Whether this can be a variable's name, and isn't more likely to be a key."""
-    if not isinstance(name, str) or not _VARIABLE.fullmatch(name) or _KEY_STARTS.search(name):
+    if not isinstance(name, str) or not _VARIABLE.fullmatch(name) or KEY_STARTS.search(name):
         return False
     return not (len(name) >= 16 and re.search(r"[a-z]", name) and re.search(r"\d", name))
 
