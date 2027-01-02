@@ -12,9 +12,6 @@ import threading
 import time
 
 KIND = sys.argv[1] if len(sys.argv) > 1 else "good"
-if len(sys.argv) > 2:
-    with open(sys.argv[2], "a") as started:
-        started.write(f"{os.getpid()}\n")
 OBJECT = {"type": "object", "properties": {}}
 TOOLS = {
     "search": ("Search.", {"type": "object", "properties": {"query": {"type": "string"}}}),
@@ -72,6 +69,9 @@ def answer(asked):
 
 
 def main():
+    if len(sys.argv) > 2:
+        with open(sys.argv[2], "a") as started:
+            started.write(f"{os.getpid()}\n")
     if KIND == "dies":
         print("first line", file=sys.stderr)
         sys.exit(f"can't use {os.environ.get('FILES_TOKEN')}")

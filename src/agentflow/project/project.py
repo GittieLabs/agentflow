@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 from collections.abc import Awaitable, Callable, Collection, Mapping
@@ -10,7 +11,7 @@ from dataclasses import asdict, fields, is_dataclass, replace
 from datetime import date
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from agentflow._threads import in_thread
 from agentflow.agent.context import ContextAssembler
@@ -70,11 +71,15 @@ from agentflow.protocols import LLMProvider
 from agentflow.session.scratchpad import Scratchpad
 from agentflow.storage.filesystem import FileSystemStorage
 from agentflow.tools._call import Called, WebServiceTool
+from agentflow.tools.mcp_server import ServerTool, secrets_of
 from agentflow.tools.registry import ToolRegistry
 from agentflow.transcript import messages_to_json
 from agentflow.types import Message, NodeOutput
 from agentflow.workflow.executor import HandlerFn, WorkflowExecutor, WorkflowNodeError
 from agentflow.workflow.node import NodeRunner
+
+if TYPE_CHECKING:
+    from agentflow.tools._connect import Connections
 
 logger = logging.getLogger("agentflow.project")
 
@@ -105,7 +110,7 @@ class Project:
         self._active: set[Run] = set()
         self._providers: dict[tuple[str, str, str], LLMProvider] = {}
         self._tries = 0  # Going on now
-        self._web_labels: dict[str, str] = {}  # As their files were last read
+        self._file_labels: dict[str, str] = {}  # As their files were last read
         self.editor = Editor(self)  # Changes agents and shared text
         self._git: tuple[str, Git] | None = None  # For the config folder with this name
 
@@ -149,7 +154,7 @@ class Project:
     def tool_label(self, name: str) -> str:
         """Return what to call a tool when showing it to a person."""
         info = self._python.tools.get(name)
-        return info.label if info else self._web_labels.get(name, name)
+        return info.label if info else self._file_labels.get(name, name)
 
     async def check(
         self, setup: bool = False, variables: Collection[str] = (), running: bool = False
@@ -230,7 +235,7 @@ class Project:
             for each in description.tools
         ]
         description.to_commit = view.to_commit({
-            **{tool.file: tool.label for tool in description.tools if tool.kind == "web"},
+            **{tool.file: tool.label for tool in description.tools if tool.kind in ("web", "server")},
             **{text.file: text.label for text in description.texts},
             **{each.file: each.name for each in (*description.workflows, *description.agents)},
         })
@@ -359,16 +364,24 @@ class Project:
             raise ProjectError([p for p in plan.preview.problems if p.severity == "error"])
         found = self._inspect(running=False, variables=None, files=plan.files)[2]
         assert found is not None
-        return WebServiceTool(found.web_tools[plan.preview.name][1], self._env)
+        return WebServiceTool(found.file_tools[plan.preview.name][1], self._env)
 
     @property
     def _registry(self) -> ToolRegistry | None:
         """The tools from Python, if the project is open."""
         return self._setup.registry if self._setup else None
 
-    def _registry_for(self, found: ProjectChecker) -> ToolRegistry:
+    def _registry_for(
+        self, found: ProjectChecker, connections: Connections | None = None
+    ) -> ToolRegistry:
         assert self._setup is not None
-        return registry_for(self._setup.registry, found, self._env)
+        return registry_for(self._setup.registry, found, self._env, connections)
+
+    def _connections(self) -> Connections:
+        """Return what connects to servers. Close it, or a program is left running."""
+        from agentflow.tools._connect import Connections
+
+        return Connections(self.folder, self._env)
 
     def _handlers(self) -> dict[str, tuple[str, str]]:
         """Return each handler's label and description."""
@@ -418,7 +431,9 @@ class Project:
         )
         keys = {key.variable for tool in found.tools_by_file.values() if tool for key in tool.keys}
         self.runs.add_secrets(secret_values(self._env, keys))
-        self._web_labels = {name: tool.label for name, (_, tool) in found.web_tools.items()}
+        for server in (*found.servers.values(), *filter(None, found.servers_by_file.values())):
+            self.runs.add_secrets(secrets_of(server, self._env))
+        self._file_labels = {name: tool.label for name, (_, tool) in found.file_tools.items()}
         return settings, self._hide(found.problems), found
 
     def _hide(self, problems: list[Problem]) -> list[Problem]:
@@ -523,8 +538,10 @@ class _Agents:
         approve: ToolApprover,
     ) -> None:
         assert project._setup is not None
-        self._tools = project._registry_for(found)
-        self._web = {name: tool for name, (_, tool) in found.web_tools.items()}
+        self._with_files = {name: tool for name, (_, tool) in found.file_tools.items()}
+        has_servers = any(isinstance(tool, ServerTool) for tool in self._with_files.values())
+        self._connections = project._connections() if has_servers else None
+        self._tools = project._registry_for(found, self._connections)
         self._label = {name: info.label for name, info in project._python.tools.items()}
         asks = set(always_ask(project._python, found))
         self._workflow = workflow
@@ -557,10 +574,15 @@ class _Agents:
                 project._provider(*chosen, settings),
             )
 
+    async def close(self) -> None:
+        """Disconnect from servers, and stop those that are programs."""
+        if self._connections is not None:
+            await self._connections.close()
+
     async def _approve(self, request: ToolApprovalRequest) -> bool | ToolApproval:
         """Ask, saying what will really be called, even if the file has changed since."""
         name = request.call.name
-        tool = self._web.get(name)
+        tool = self._with_files.get(name)
         return await self._approver(replace(
             request, label=tool.label if tool else self._label.get(name, name),
             calls=tool.calls if tool else None,
@@ -692,6 +714,12 @@ class Run:
             self._end("completed_with_errors" if failed else "completed")
         finally:
             updates.cancel()
+            closing = asyncio.create_task(self._agents.close())
+            while not closing.done():  # Being cancelled again must not leave a program running
+                with contextlib.suppress(asyncio.CancelledError):
+                    await asyncio.wait([closing])
+            if not closing.cancelled() and (problem := closing.exception()):
+                logger.error("Run %s: couldn't disconnect", self._record.id, exc_info=problem)
 
     def _answer(self, outputs: dict[str, NodeOutput]) -> str:
         final = [node.id for node in self._workflow.nodes if not node.next_nodes()]

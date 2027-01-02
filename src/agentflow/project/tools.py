@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -12,18 +12,21 @@ from agentflow.agent.tool_runner import tool_name
 from agentflow.project.git import GitFile
 from agentflow.project.problems import Problem
 from agentflow.results import rows_of
-from agentflow.tools._call import Called, WebServiceTool
+from agentflow.tools._call import WebServiceTool
+from agentflow.tools._safe import Called, ToolFailed
+from agentflow.tools.mcp_server import ServerTool
 from agentflow.tools.registry import ToolRegistry
-from agentflow.tools.web_service import Taken, WebTool, as_sent, key_problem
+from agentflow.tools.web_service import Key, Taken, WebTool, as_sent, key_problem
 
 if TYPE_CHECKING:
     from agentflow.project.checks import ProjectChecker
     from agentflow.project.python_files import PythonFiles
+    from agentflow.tools._connect import Connections
 
 MOST_TRIES = 10  # At once
 LONGEST_TRY = 300  # Seconds to wait for a Python tool. Web services have their own limit
 
-ToolKind = Literal["python", "web", "project"]  # The last is added by project.py
+ToolKind = Literal["python", "web", "server", "project"]  # The last is added by project.py
 
 
 class TooManyTries(Exception):
@@ -91,8 +94,9 @@ def tools_of(
             if others.get(name):
                 same_name.append(others[name])
             tools.append(ToolTarget(
-                name, tool.label if tool else found.labels[file], tool.about if tool else "", "web",
-                used_by(name), tool.approval if tool else True,
+                name, tool.label if tool else found.labels[file], tool.about if tool else "",
+                "server" if file in found.from_servers else "web", used_by(name),
+                tool.approval if tool else True,
                 address=file if len(files) > 1 or name in others else name, file=file,
                 same_name=same_name, problems=[p for p in found.problems if p.file == file],
             ))
@@ -116,7 +120,10 @@ def page_of(
     """Describe one tool."""
     if target.kind == "web":
         tool = found.tools_by_file[target.file]
-        return _web_page(target, tool, env) if tool else ToolPage(target)
+        return _web_page(target, tool, env) if isinstance(tool, WebTool) else ToolPage(target)
+    if target.kind == "server":
+        tool = found.tools_by_file[target.file]
+        return _server_page(target, tool, env) if isinstance(tool, ServerTool) else ToolPage(target)
     if target.kind == "python":
         form = python.tools[target.name].input_schema
     else:
@@ -131,13 +138,6 @@ def _web_page(target: ToolTarget, tool: WebTool, env: Mapping[str, str]) -> Tool
         each = tool.inputs[row["name"]]
         row.update(to=each.to, sent_as=each.sent_as)
     always = tool.always
-    keys = []
-    for key in tool.keys:
-        problem = key_problem(key, env.get(key.variable))
-        keys.append({
-            "variable": key.variable, "place": "header" if key.header else "query",
-            "name": key.header or key.query, "problem": problem[0] if problem else None,
-        })
     return ToolPage(
         target, inputs=inputs, calls=tool.calls, service=tool.service,
         always=[
@@ -146,9 +146,27 @@ def _web_page(target: ToolTarget, tool: WebTool, env: Mapping[str, str]) -> Tool
                 ("query", always.query), ("header", always.headers), ("body", always.body))
             for name, value in values.items()
         ],
-        keys=keys, gives_back=taken_rows(tool.take),
+        keys=_key_rows(tool.keys, env), gives_back=taken_rows(tool.take),
         form=WebServiceTool(tool, {}).definition["input_schema"],
     )
+
+
+def _server_page(target: ToolTarget, tool: ServerTool, env: Mapping[str, str]) -> ToolPage:
+    return ToolPage(
+        target, inputs=_rows_in(tool.inputs), calls=tool.calls, service=tool.server.label,
+        keys=_key_rows(tool.keys, env), gives_back=taken_rows(tool.take), form=dict(tool.inputs),
+    )
+
+
+def _key_rows(keys: Iterable[Key], env: Mapping[str, str]) -> list[dict[str, Any]]:
+    rows = []
+    for key in keys:
+        problem = key_problem(key, env.get(key.variable))
+        rows.append({
+            "variable": key.variable, "place": "header" if key.header else "query",
+            "name": key.header or key.query, "problem": problem[0] if problem else None,
+        })
+    return rows
 
 
 def taken_rows(take: str | Mapping[str, Taken] | None) -> list[dict[str, Any]] | None:
@@ -223,18 +241,38 @@ async def try_python(registry: ToolRegistry, name: str, values: Mapping[str, Any
 
 
 def registry_for(
-    setup: ToolRegistry, found: ProjectChecker, env: Mapping[str, str]
+    setup: ToolRegistry, found: ProjectChecker, env: Mapping[str, str],
+    connections: Connections | None,
 ) -> ToolRegistry:
-    """Return the tools that a run can use, with web services as their files are now."""
-    if not found.web_tools:
+    """Return the tools that a run can use, with those that have a file as it is now.
+
+    Args:
+        connections: For tools from servers. Needed if there are any.
+    """
+    if not found.file_tools:
         return setup
     registry = ToolRegistry()
     registry.add_dispatcher(_names(setup), setup)
-    for _, tool in found.web_tools.values():
+    for _, tool in found.file_tools.values():
+        if isinstance(tool, ServerTool):
+            assert connections is not None
+            # The model only ever gets what a person accepted, which is in the file
+            registry.add_tool(tool.name, _through(connections, tool), tool.about, tool.inputs)
+            continue
         web = WebServiceTool(tool, env)
         made = web.definition
         registry.add_tool(tool.name, web.call, made["description"], made["input_schema"])
     return registry
+
+
+def _through(connections: Connections, tool: ServerTool) -> Callable[..., Awaitable[str]]:
+    async def call(**values: Any) -> str:
+        called = await connections.use(tool, values)
+        if called.failed:
+            raise ToolFailed(called.text)
+        return called.text
+
+    return call
 
 
 def _names(registry: ToolRegistry) -> set[str]:
@@ -245,5 +283,5 @@ def always_ask(python: PythonFiles, found: ProjectChecker | None) -> Collection[
     """Return the tools that ask before each use, whichever agent uses them."""
     asks = {info.name for info in python.tools.values() if info.needs_approval}
     return asks | {
-        name for name, (_, tool) in (found.web_tools if found else {}).items() if tool.approval
+        name for name, (_, tool) in (found.file_tools if found else {}).items() if tool.approval
     }

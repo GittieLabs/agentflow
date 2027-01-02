@@ -19,6 +19,7 @@ from typing import Any
 from agentflow.providers._form import REFUSED, RefusedForms, beside
 from agentflow.providers._params import merge_params
 from agentflow.providers._replay import dump, make_replay, saved_content, thinking_metadata
+from agentflow.tools.mcp_server import ServerInputs
 from agentflow.types import AgentResponse, Message, Role, ToolCall
 
 logger = logging.getLogger("agentflow.providers.google_genai")
@@ -190,7 +191,9 @@ class GoogleGenAIProvider:
                 "description": tool.get("description", ""),
             }
             schema = tool.get("input_schema", {})
-            if schema:
+            if isinstance(schema, ServerInputs):  # These use more than "parameters" accepts
+                decl["parameters_json_schema"] = dict(schema)
+            elif schema:
                 decl["parameters"] = schema
             declarations.append(decl)
 

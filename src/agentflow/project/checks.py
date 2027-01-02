@@ -31,6 +31,16 @@ from agentflow.project.settings import (
 from agentflow.results import REPEATED, Result, Results
 from agentflow.router.rules import RuleConditionError, RuleEvaluator
 from agentflow.tools.decorators import results_of
+from agentflow.tools.mcp_server import (
+    McpServer,
+    ServerTool,
+    is_server_tool,
+    key_in_arguments,
+    read_server,
+    read_server_tool,
+    server_problems,
+)
+from agentflow.tools.mcp_server import package_problem as mcp_problem
 from agentflow.tools.web_service import WebTool, key_problems, read_tool, readable_name
 from agentflow.workflow.dag import WorkflowDAG
 from agentflow.workflow.node import is_plain_text
@@ -95,7 +105,7 @@ class UsedFile:
     """A config file that an agent or workflow uses."""
 
     file: str
-    kind: Literal["workflow", "agent", "text", "tool"]
+    kind: Literal["workflow", "agent", "text", "tool", "server"]
     name: str
     maybe: bool = False  # Whether it is only used on a condition
 
@@ -126,8 +136,13 @@ class ProjectChecker:
         self.python_tools = python.tool_files
         self.from_setup: set[str] = set()  # Tools added by project.py
         self.tool_files: dict[str, list[str]] = {}
-        self.web_tools: dict[str, tuple[str, WebTool]] = {}  # Those that can be used, by name
-        self.tools_by_file: dict[str, WebTool | None] = {}  # None if it has a mistake
+        # Those that have a file and can be used, by name
+        self.file_tools: dict[str, tuple[str, WebTool | ServerTool]] = {}
+        self.tools_by_file: dict[str, WebTool | ServerTool | None] = {}  # None if it has a mistake
+        self.from_servers: set[str] = set()  # Files of tools from servers, also if they have mistakes
+        self.server_files: dict[str, list[str]] = {}
+        self.servers: dict[str, McpServer] = {}  # Those that can be used, by name
+        self.servers_by_file: dict[str, McpServer | None] = {}  # Without programs
         self.labels: dict[str, str] = {}  # By file, also if it has a mistake
         self.handlers = set(python.handlers)
         self.handler_results: dict[str, Results | None] = {
@@ -151,6 +166,7 @@ class ProjectChecker:
             self.for_everything.append(self.problems[-1])
             return
         self.read_context()
+        self.read_servers(env, running)
         self.read_tools(env, running)
         self.read_agents()
         repeated = self.check_workflows()
@@ -254,8 +270,64 @@ class ProjectChecker:
     def context_path(self, name: str) -> Path:
         return self.root / name if "/" in name else self.root / "agents" / name
 
+    def read_servers(self, env: Mapping[str, str], running: bool) -> None:
+        """Read the MCP servers. It never connects to one, or starts one."""
+        secrets = secret_values(env)
+        for name, server in self.settings.programs.items():
+            self.server_files[name] = [SETTINGS_FILE]
+            place = f"servers.{name}"
+            if any(secret in each for secret in secrets for each in server.args):
+                self.error("This has the value of a key in it.", SETTINGS_FILE, f"{place}.args",
+                           "Remove it, and put its variable's name under env.")
+            elif key_in_arguments(server.args):
+                self.error("This has something that looks like a key in it.", SETTINGS_FILE,
+                           f"{place}.args", "Put the key in .env, and its variable's name under env.")
+            self.servers[name] = server
+            self.check_server(server, SETTINGS_FILE, place, env, running)
+        for path in self.files.matching("tools", "*.server.md"):
+            file = self.show(path)
+            found = self.read(path)
+            meta, notes = found or ({}, "")
+            name, label = name_of(path, meta), meta.get("label")
+            self.labels[file] = label if label and isinstance(label, str) else readable_name(name)
+            self.servers_by_file[file] = None
+            self.check_same_name(
+                "server", name, {each: files[0] for each, files in self.server_files.items()}, file)
+            self.server_files.setdefault(name, []).append(file)
+            if found is None:
+                continue
+            self.check_no_keys(path, secrets)
+            try:
+                server = read_server(name, meta, notes)
+            except ValidationError as exc:
+                self.report_mistakes(exc, file)
+                continue
+            self.servers_by_file[file] = server
+            self.servers.setdefault(name, server)
+            self.check_server(server, file, None, env, running)
+
+    def check_server(
+        self, server: McpServer, file: str, place: str | None, env: Mapping[str, str], running: bool
+    ) -> None:
+        """Say what stops a server from being used here, such as a key that isn't set."""
+        if problem := mcp_problem():
+            self.error(problem[0], file, place, problem[1])
+        for setting, message, fix in server_problems(server, env):
+            (self.error if running else self.warn)(
+                message, file, f"{place}.{setting}" if place else setting, fix)
+
+    def check_no_keys(self, path: Path, secrets: Collection[str]) -> None:
+        if any(secret in self.files.text(path) for secret in secrets):
+            self.error("This file has the value of a key in it.", self.show(path), None,
+                       "Remove it, and put its variable's name under keys.")
+
+    def report_mistakes(self, exc: ValidationError, file: str) -> None:
+        for detail in exc.errors():
+            message, fix = value_problem(detail)
+            self.error(message, file, ".".join(map(str, detail["loc"])) or None, fix)
+
     def read_tools(self, env: Mapping[str, str], running: bool) -> None:
-        """Read the web service tools."""
+        """Read the tools that have a file: web services, and those chosen from servers."""
         secrets = secret_values(env)
         for path in self.files.matching("tools", "*.tool.md"):
             file = self.show(path)
@@ -268,29 +340,42 @@ class ProjectChecker:
             self.tool_files.setdefault(name, []).append(file)
             if found is None:
                 continue
-            if any(secret in self.files.text(path) for secret in secrets):
-                self.error("This file has the value of a key in it.", file, None,
-                           "Remove it, and put its variable's name under keys.")
+            self.check_no_keys(path, secrets)
+            tool: WebTool | ServerTool
             try:
-                tool = read_tool(name, meta, about)
+                if is_server_tool(meta):
+                    self.from_servers.add(file)
+                    server = meta.get("server")
+                    if isinstance(server, str) and self.is_broken(server):
+                        self.error(f"The server '{server}' has a mistake in {self.server_files[server][0]}.",
+                                   file, "server", "Correct it there.")
+                        continue
+                    tool = read_server_tool(name, meta, about, self.servers)
+                else:
+                    tool = read_tool(name, meta, about)
             except ValidationError as exc:
-                for detail in exc.errors():
-                    self.error(value_problem(detail)[0], file,
-                               ".".join(map(str, detail["loc"])) or None, value_problem(detail)[1])
+                self.report_mistakes(exc, file)
                 continue
             self.tools_by_file[file] = tool
-            for setting, message, fix in key_problems(tool, env):
-                (self.error if running else self.warn)(message, file, setting, fix)
+            if isinstance(tool, WebTool):  # A server's keys are checked once, in its own file
+                for setting, message, fix in key_problems(tool, env):
+                    (self.error if running else self.warn)(message, file, setting, fix)
             if name not in self.tools:
                 self.tools.add(name)
-                self.web_tools[name] = (file, tool)
+                self.file_tools[name] = (file, tool)
+
+    def is_broken(self, server: str) -> bool:
+        return server in self.server_files and server not in self.servers
 
     def check_tool_name(self, name: str, file: str) -> None:
         """One name must never mean two tools, also where capitals make no difference."""
         known = {**{each: SETUP_FILE for each in self.from_setup}, **self.python_tools,
                  **{each: files[0] for each, files in self.tool_files.items()}}
+        self.check_same_name("tool", name, known, file)
+
+    def check_same_name(self, kind: str, name: str, known: Mapping[str, str], file: str) -> None:
         if name in known:
-            self.error(f"The tool '{name}' is also defined in {known[name]}.", file, "name",
+            self.error(f"The {kind} '{name}' is also defined in {known[name]}.", file, "name",
                        "Rename one of them.")
             return
         for other, where in known.items():
@@ -657,6 +742,12 @@ class ProjectChecker:
         steps = workflow.nodes if workflow else []
         return list(dict.fromkeys(node.agent for node in steps if node.agent))
 
+    def _servers_of(self, tools: Iterable[str]) -> list[str]:
+        """Return the servers that some tools are from."""
+        found = [self.tools_by_file[file] for tool in tools for file in self.tool_files.get(tool, ())]
+        return list(dict.fromkeys(
+            tool.server.name for tool in found if isinstance(tool, ServerTool)))
+
     def files_used(self, kind: RunKind, name: str) -> list[UsedFile]:
         """Return the config files that one workflow or agent uses."""
         used = []
@@ -673,6 +764,10 @@ class ProjectChecker:
             UsedFile(file, "tool", tool)
             for tool in dict.fromkeys(tools) for file in self.tool_files.get(tool, ())
         ]
+        used += [
+            UsedFile(file, "server", server)
+            for server in self._servers_of(tools) for file in self.server_files[server]
+        ]
         texts: dict[str, bool] = {}
         for agent in agents:
             if agent in self.agents:
@@ -685,8 +780,14 @@ class ProjectChecker:
 
     def problems_for(self, kind: RunKind, name: str) -> list[Problem]:
         """Return the problems that matter to one workflow or agent."""
-        files = {used.file for used in self.files_used(kind, name)}
+        used = self.files_used(kind, name)
+        files = {each.file for each in used if each.file != SETTINGS_FILE}
         matter = list(self.for_everything)
+        programs = {f"servers.{each.name}" for each in used if each.file == SETTINGS_FILE}
+        matter += [
+            problem for problem in self.problems if problem.file == SETTINGS_FILE
+            and ".".join((problem.setting or "").split(".")[:2]) in programs
+        ]
         for agent in self._agents_in(kind, name):
             if agent in self.agents:
                 chosen = choose_model(self.agents[agent][1], self.settings)
@@ -695,7 +796,10 @@ class ProjectChecker:
         return [problem for problem in self.problems if problem in matter or problem.file in files]
 
     def files_for(self, kind: str, address: str) -> tuple[str, list[str]]:
-        """Find an agent, workflow or web service tool by its name, or by its file if others have the same name.
+        """Find something that has a file by its name, or by its file if others have the same name.
+
+        Args:
+            kind: "agent", "workflow", "tool" or "server".
 
         Returns:
             Its name, and the files that define it, which is more than one if a name is shared.
@@ -705,6 +809,7 @@ class ProjectChecker:
         """
         known = {
             "agent": self.agent_files, "workflow": self.workflow_files, "tool": self.tool_files,
+            "server": self.server_files,
         }[kind]
         if address in known:
             return address, known[address]
