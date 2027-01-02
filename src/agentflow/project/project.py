@@ -40,6 +40,8 @@ from agentflow.project.describe import (
     ProjectDescription,
     Target,
     agent_target,
+    asking_of,
+    domains_of,
     graph_of,
     single_step,
     workflow_target,
@@ -227,12 +229,16 @@ class Project:
                 replace(server, problems=self._hide(server.problems))
                 for server in servers_of(found, description.tools)
             ]
+            description.domains = [
+                replace(domain, problems=self._hide(domain.problems)) for domain in domains_of(found)]
+            if asking := asking_of(found):
+                description.asking = replace(asking, problems=self._hide(asking.problems))
             description.tool_labels = {
                 tool.name: tool.label for tool in description.tools if tool.kind != "project"
             }
             description.deleted = self.editor.deleted_from(found.root)
             folders = [found.root, *(path for path in found.files.folders() if path.name in {
-                "agents", "shared", "tools", "workflows"})]
+                "agents", "domains", "shared", "tools", "workflows"})]
             if not all(os.access(path, os.W_OK) for path in folders):
                 docker = " in Docker" if IN_DOCKER.exists() else ""
                 description.editing = f"no permission{docker}"
@@ -256,7 +262,14 @@ class Project:
         ]
         description.servers = [
             replace(each, git=view.file(each.file)) for each in description.servers]
+        description.domains = [
+            replace(each, git=view.file(each.file)) for each in description.domains]
+        router = found.asking.router_file
+        if description.asking and router:
+            description.asking = replace(description.asking, git=view.file(router))
         description.to_commit = view.to_commit({
+            **({router: "where messages go"} if router else {}),
+            **{each.file: each.name for each in description.domains},
             **{each.file: each.label for each in description.servers if each.kind == "address"},
             **{tool.file: tool.label for tool in description.tools if tool.kind in ("web", "server")},
             **{text.file: text.label for text in description.texts},

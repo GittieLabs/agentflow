@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from agentflow.config.schemas import WorkflowConfig, WorkflowNode
+from agentflow.project.asking import Place
 from agentflow.project.checks import ALWAYS_FILLED_IN, LOOP_NAMES, ProjectChecker
 from agentflow.project.details import Source, received, source_of
 from agentflow.project.git import GitFile, ToCommit
@@ -33,6 +34,31 @@ class Target:
     git: GitFile | None = None  # Where its file stands, if Git says
 
 
+@dataclass(frozen=True)
+class DomainTarget:
+    """A domain: what belongs together, and can be chosen for a message."""
+
+    name: str
+    description: str
+    address: str
+    file: str
+    same_name: list[str]
+    problems: list[Problem]
+    members: list[dict[str, str]]  # The kind and name of each that exists, in order
+    otherwise: dict[str, str] | None  # Who answers if nothing in it fits, if it says so itself
+    git: GitFile | None = None
+
+
+@dataclass(frozen=True)
+class Asking:
+    """Whether the project can be asked, and who answers if nothing fits."""
+
+    problems: list[Problem]
+    otherwise: dict[str, str] | None
+    has_router: bool
+    git: GitFile | None = None  # Of the router
+
+
 @dataclass
 class ProjectDescription:
     """What a project contains.
@@ -49,6 +75,8 @@ class ProjectDescription:
     texts: list[TextTarget] = field(default_factory=list)
     tools: list[ToolTarget] = field(default_factory=list)
     servers: list[ServerTarget] = field(default_factory=list)
+    domains: list[DomainTarget] = field(default_factory=list)
+    asking: Asking | None = None  # None without domains
     deleted: list[Version] = field(default_factory=list)  # The last of each, newest first
     editing: str | None = None  # Why nothing can be changed here
     to_commit: ToCommit | None = None  # None without Git
@@ -101,6 +129,38 @@ def workflow_target(found: ProjectChecker, name: str) -> Target:
         workflow.name, workflow.description, sorted(names - ALWAYS_FILLED_IN - LOOP_NAMES),
         graph_of(workflow),
     )
+
+
+def domains_of(found: ProjectChecker) -> list[DomainTarget]:
+    """Describe every domain, also those that can't be used."""
+    described = []
+    for name, files in found.domain_files.items():
+        config = found.domains.get(name)
+        level = found.level_in(name) if config else None
+        own = found.asking.own_otherwise.get(name)
+        described += [
+            DomainTarget(
+                name, config.description if config else "", file if len(files) > 1 else name, file,
+                [other for other in files if other != file],
+                [problem for problem in found.problems if problem.file == file],
+                [_place(place) for place in level.places] if level else [],
+                _place(own) if own else None,
+            )
+            for file in files
+        ]
+    return described
+
+
+def asking_of(found: ProjectChecker) -> Asking | None:
+    top = found.top_level()
+    return Asking(
+        found.problems_for_asking(), _place(top.otherwise) if top.otherwise else None,
+        found.asking.router_file is not None,
+    ) if top else None
+
+
+def _place(place: Place) -> dict[str, str]:
+    return {"kind": place.kind, "name": place.name}
 
 
 def agent_target(found: ProjectChecker, name: str) -> Target:

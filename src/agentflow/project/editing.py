@@ -1238,7 +1238,7 @@ class Editor:
         elif kind == "text":
             look("agent", found.files.matching("agents", f"*{_AGENT_ENDING}"))
             look("text", [found.context_path(other) for other in sorted(self._text_names(found))])
-        for path in found.unused_files():
+        for path in {*found.unused_files(), *found.asking.paths()}:
             try:
                 mentioned = any(_places(found.files.read(path)[0], name))
             except Exception:
