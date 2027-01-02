@@ -50,7 +50,7 @@ class Domains:
     def paths(self) -> list[Path]:
         """Return the files that say where messages go, whether or not they can be read."""
         files = self._found.files
-        return [*files.matching("", ROUTER_FILE), *files.matching("domains", DOMAIN_FILES)]
+        return [*files.matching("domains", DOMAIN_FILES), *files.matching("", ROUTER_FILE)]
 
     def read(self) -> None:
         found = self._found
@@ -133,7 +133,7 @@ class Domains:
         places = [
             *self._members("agent", config.agents, file), *self._members("workflow", config.workflows, file)]
         if not places:
-            self._found.error("This domain has nothing in it.", file, None,
+            self._found.error("This domain has nothing in it.", file, "agents",
                               "Add an agent or a workflow that exists.")
         for place in places:
             known = self._found.agents if place.kind == "agent" else self._found.workflows

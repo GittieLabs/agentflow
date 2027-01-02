@@ -51,7 +51,7 @@ RULE = "fallback: answer\nroutingRules:\n  - {if: %s, routeTo: %s}\n"
      "There is no agent called 'refnud', so it can't be chosen."),
     (support("[repair]", "[repairs]"), "warning", "workflows",
      "There is no workflow called 'repairs', so it can't be chosen."),
-    (support("agents: [refund, answer]\nworkflows: [repair]\n", ""), "error", None, "This domain has nothing in it."),
+    (support("agents: [refund, answer]\nworkflows: [repair]\n", ""), "error", "agents", "This domain has nothing in it."),
     ({AGENTS + "refund.prompt.md": agent("refund")}, "warning", "agents",
      "'refund' has no description, so a model only has its name to go by."),
     (support("fallback: answer", "fallback: nobody"), "warning", "fallback",

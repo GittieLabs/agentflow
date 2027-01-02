@@ -71,7 +71,7 @@ async def test_mistakes(make):
 
 
 @pytest.mark.parametrize("wrong", [
-    {"kind": "router"}, {"kind": ["agent"]}, {"start": None}, {"start": {"source": "x"}},
+    {"kind": "memory"}, {"kind": ["agent"]}, {"start": None}, {"start": {"source": "x"}},
     {"start": {"source": "file", "name": 5}}, {"start": {"source": "file"}}, {"hash": 5},
     {"changes": None}, {"changes": []},
 ])

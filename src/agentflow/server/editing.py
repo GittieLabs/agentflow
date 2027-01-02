@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from typing import Any
+from typing import Any, get_args
 
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
@@ -79,8 +79,8 @@ def read_edit(request: Request, body: Any) -> Edit:
 
 def _kind(body: dict[str, Any]) -> EditKind:
     kind = body.get("kind")
-    if kind not in ("agent", "text", "workflow", "tool", "server"):
-        raise HTTPException(422, "Choose an agent, shared text, a workflow, a tool or a server.")
+    if kind not in get_args(EditKind):
+        raise HTTPException(422, "Choose an agent, shared text, a workflow, a tool, a server or a domain.")
     return kind
 
 

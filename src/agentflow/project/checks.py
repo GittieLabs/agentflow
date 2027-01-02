@@ -849,6 +849,12 @@ class ProjectChecker:
     def domain_files(self) -> dict[str, list[str]]:
         return self.asking.files
 
+    @property
+    def router_files(self) -> dict[str, list[str]]:
+        """The file that says where messages go first, if there is one."""
+        return {"router": [self.show(path) for path in paths]} if (
+            paths := self.files.matching("", ROUTER_FILE)) else {}
+
     def top_level(self) -> Level | None:
         """Return the domains that a message can go to, or None if there are none."""
         return self.asking.level(None)
@@ -947,7 +953,7 @@ class ProjectChecker:
         """Find something that has a file by its name, or by its file if others have the same name.
 
         Args:
-            kind: "agent", "workflow", "tool" or "server".
+            kind: "agent", "workflow", "tool", "server", "domain" or "router".
 
         Returns:
             Its name, and the files that define it, which is more than one if a name is shared.
@@ -957,7 +963,7 @@ class ProjectChecker:
         """
         known = {
             "agent": self.agent_files, "workflow": self.workflow_files, "tool": self.tool_files,
-            "server": self.server_files,
+            "server": self.server_files, "domain": self.domain_files, "router": self.router_files,
         }[kind]
         if address in known:
             return address, known[address]
