@@ -182,6 +182,7 @@ SHOP = {
     "agentflow.yaml": "name: Shop\nprovider: anthropic\nmodel: pretend\n",
     **{name: FILES[name] for name in (".env", ".agentflow/token")},
 }
+EMPTY = {"context/.keep": "", **{name: text for name, text in SHOP.items() if not name.startswith("context/")}}
 ABOUT = ["Plans", "Drafts", "Checks", "Shortens", "Translates", "Illustrates", "Summarises", "Publishes"]
 TOPICS = ["news articles", "product pages", "release notes", "interviews and long features"]
 
@@ -321,11 +322,12 @@ class Catalog(BaseHTTPRequestHandler):
 
 def choice(places: list[str], asked: str) -> dict:
     """Where a message goes: the place whose word is in it."""
-    words = {"cost": ("sales", "quote"), "broken": ("support", "repair"), "back": ("support", "refund")}
+    words = {"cost": ("sales", "quote"), "broken": ("support", "repair"), "back": ("support", "refund"), "twice": ("support", "refund")}
     for word, names in words.items():
         found = [place for place in places if word in asked and place in names]
         if found:
-            return {"because": f"It says <b>{word}</b>.", "goes_to": found[0]}
+            because = "It is about a payment that went wrong." if word == "twice" else f"It says <b>{word}</b>."
+            return {"because": because, "goes_to": found[0]}
     return {"because": "It is about something else.", "goes_to": places[-1]}
 
 
@@ -372,11 +374,12 @@ class Pretend:
 
 
 def main() -> int:
-    is_large, is_shop = "--large" in sys.argv, "--shop" in sys.argv
-    options = [word for word in sys.argv[1:] if word not in ("--large", "--shop")]
-    place = "E2E_LARGE" if is_large else "E2E_SHOP" if is_shop else "E2E_FOLDER"
-    folder = Path(os.environ.get(place) or tempfile.mkdtemp())
-    for name, text in (large() if is_large else SHOP if is_shop else FILES).items():
+    projects = {"--large": large(), "--shop": SHOP, "--empty": EMPTY}
+    which = next((word for word in sys.argv[1:] if word in projects), "")
+    is_large = which == "--large"
+    options = [word for word in sys.argv[1:] if word not in projects]
+    folder = Path(os.environ.get(f"E2E_{which[2:].upper() or 'FOLDER'}") or tempfile.mkdtemp())
+    for name, text in projects.get(which, FILES).items():
         path = folder / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)

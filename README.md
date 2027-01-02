@@ -189,6 +189,7 @@ Full documentation is available at **[gittielabs.github.io/agentflow](https://gi
 
 - [Projects and the command line](https://gittielabs.github.io/agentflow/guides/projects/)
 - [Using a project in your browser](https://gittielabs.github.io/agentflow/guides/browser/)
+- [Asking the project: sending a message to the right agent](https://gittielabs.github.io/agentflow/guides/asking/)
 - [Installation & setup](https://gittielabs.github.io/agentflow/getting-started/installation/)
 - [Context file reference](https://gittielabs.github.io/agentflow/concepts/context-files/)
 - [Provider configuration](https://gittielabs.github.io/agentflow/concepts/providers/)

@@ -75,7 +75,7 @@ async def test_it_says_when_the_provider_refused_the_form():
 
 
 def test_the_text_says_how_many_calls_it_makes():
-    assert re.search(r"about 25 short\s+model calls", live_check.__doc__)
+    assert re.search(r"about 30 short\s+model calls", live_check.__doc__)
 
 
 async def test_it_says_when_the_form_was_not_sent():
@@ -165,3 +165,29 @@ async def test_choosing_a_path():
 async def test_a_wrong_path_is_a_failure():
     with pytest.raises(AssertionError, match="technical"):
         await checks(Support("technical")).choose_a_path()
+
+
+class Sorter:
+    """Chooses where a message goes by its words. It can always give the same answer, or no reason."""
+
+    def __init__(self, always=None, because="It fits."):
+        self.always, self.because = always, because
+
+    async def chat(self, messages, system="", answer_form=None, **options):
+        places, asked = answer_form["properties"]["goes_to"]["enum"], messages[0].content
+        words = {"charged": ("support", "refund"), "cost": ("sales", "quote")}
+        found = [place for word, names in words.items() if word in asked for place in names if place in places]
+        answer = {"because": self.because, "goes_to": self.always if self.always in places else (found or [places[-1]])[0]}
+        return AgentResponse(text=json.dumps(answer), usage={"input_tokens": 1})
+
+
+async def test_asking_the_project():
+    made = checks(Sorter())
+    assert await made.ask_the_project() == "three messages went where they should, with reasons"
+    assert made.total_tokens == 5
+
+
+@pytest.mark.parametrize("model, said", [(Sorter(always="sales"), "sales"), (Sorter(because=None), "reason")])
+async def test_going_to_the_wrong_place_is_a_failure(model, said):
+    with pytest.raises(AssertionError, match=said):
+        await checks(model).ask_the_project()

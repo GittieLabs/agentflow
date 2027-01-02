@@ -33,12 +33,14 @@ my-project/
     agents/                   one file per agent
     shared/                   text that agents have in common
     workflows/                one file per workflow
+    domains/                  one file per domain, if you have any
+    router.prompt.md          where messages go first
   .agentflow/runs/            history, created when you run something
 ```
 
 Agents, workflows and shared text work as described in [Context Files](../concepts/context-files.md) and
-[Workflows](../concepts/workflows.md). Routers, domains and memory files aren't used when running a
-project.
+[Workflows](../concepts/workflows.md). Domains and the router are for [asking the project](asking.md). Memory files
+aren't used when running a project.
 
 ## Settings
 
@@ -187,7 +189,7 @@ error    context/agents/writer.prompt.md  (maxTokens)
 ```
 
 It finds misspelled settings, missing agents, tools, steps and files, tools that don't load, steps that
-would get no input, choices that can't work, and `{{names}}` that nothing fills in. It exits with 1 if there are errors, so you can
+would get no input, choices that can't work, domains and rules that lead nowhere, and `{{names}}` that nothing fills in. It exits with 1 if there are errors, so you can
 use it in CI. A missing API key is only a warning there. `agentflow run` makes the same checks. It
 doesn't start if there is an error in `agentflow.yaml`, in the Python files, or in anything the run uses.
 
@@ -212,6 +214,11 @@ agentflow run article "The history of tea" --var tone=formal --project ../other-
 | 1 | Failed, or completed with a step that failed, or `project.py` failed while closing |
 | 2 | Didn't start, because of a mistake in the project or the command |
 | 130 | Stopped with Ctrl-C |
+
+### Asking
+
+`agentflow ask "I was charged twice"` chooses the agent or workflow that suits a message, and runs it. `agentflow ask --where` only chooses. The project needs at least
+one domain. See [Asking the Project](asking.md).
 
 ## Run history
 
@@ -269,7 +276,7 @@ asyncio.run(main())
 `start` also takes `kind="agent"`, `variables`, `approve` (as in
 [Agentic Loop](agentic-loop.md)) and `on_event`, which is called with each event after it's saved. It
 raises `ProjectError` if something the run uses has errors. `run.cancel()` stops a run, and `project.runs` reads
-earlier ones.
+earlier ones. `ask` and `where` are in [Asking the Project](asking.md#from-python).
 
 Config files are read again for each run. Python files and `.env` are read once, when you create the
 `Project`. Python loads each project's files as modules called `tools` and `project`, replacing any others with

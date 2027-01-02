@@ -2,7 +2,7 @@
 
 **Status:** Keith chose drawing before routing. On 31 December 2026 Keith asked for tools, domains, Git versions and a
 better sidebar too. They are placed below as a proposal, so releases after 0.20.0 have new numbers. Each release still
-needs its own design and approval. 0.17.0 to 0.25.0 are published. On 1 January 2027
+needs its own design and approval. 0.17.0 to 0.25.0 are published, and 0.26.0 is built. On 1 January 2027
 MCP servers moved from 0.23.0 to 0.24.0, and later releases down by one.
 
 **Goal:** a technical person who doesn't write Python can build, understand and run any workflow AgentFlow
@@ -27,7 +27,7 @@ supports. The page gains features in an order where each release is useful alone
 | Repeat several items at once | No | | |
 | A workflow as a step | No. `callable` is read but does nothing | | |
 | Start from a schedule, web request or API | No. `trigger` is read but does nothing | | |
-| Send a message to the right domain, then agent or workflow | Yes (`router.prompt.md`, `*.domain.md`), but only from Python. Project runs don't use it | No | No |
+| Send a message to the right domain, then agent or workflow | Yes, since 0.26.0 in projects too | 0.26.0, with what was chosen and why | 0.26.0 |
 | Tools: Python functions | Yes, with `@tool` in `tools/`. Any agent can use them | 0.23.0, each with its own page | In Python |
 | Tools: a web service | Yes, since 0.23.0, from a file in `context/tools/` | 0.23.0 | 0.23.0 |
 | Tools: MCP servers | Yes, since 0.24.0, from a file in `context/tools/`, or a program in `agentflow.yaml` | 0.24.0 | 0.24.0. Programs only in the file |

@@ -15,7 +15,7 @@ export function AgentFields({ editing, choices }: { editing: Editing; choices: C
   return (
     <>
       <TextField editing={editing} field="name" label="Name" />
-      <TextField editing={editing} field="description" label="Description" hint="Shown where people choose what to run." />
+      <TextField editing={editing} field="description" label="Description" hint="Shown where people choose what to run. In a domain, a model reads it too." />
       <Body editing={editing} label="Instructions" hint="What the model is told to do. Write {{topic}} to ask for a value when it runs." />
       <Returns editing={editing} />
       <Model editing={editing} choices={choices} />

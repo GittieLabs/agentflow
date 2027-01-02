@@ -1,5 +1,9 @@
 # Routing
 
+!!! note
+    This is about Python. In a [project](../guides/projects.md), messages are sent to the right agent without code. See
+    [Asking the Project](../guides/asking.md).
+
 AgentFlow's routing system directs incoming messages to the right agent or workflow. It supports deterministic YAML rules, LLM-based intent classification, and hierarchical domain routing.
 
 ## Routing Flow

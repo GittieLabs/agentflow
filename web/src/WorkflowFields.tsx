@@ -203,7 +203,7 @@ export function WorkflowFields({ editing, choices, agents }: Props) {
   return (
     <>
       <TextField editing={editing} field="name" label="Name" />
-      <TextField editing={editing} field="description" label="Description" hint="Shown where people choose what to run." />
+      <TextField editing={editing} field="description" label="Description" hint="Shown where people choose what to run. In a domain, a model reads it too." />
       <section aria-labelledby="steps" className="workflow">
         <h3 id="steps">Steps</h3>
         {missing.length > 0 && (
