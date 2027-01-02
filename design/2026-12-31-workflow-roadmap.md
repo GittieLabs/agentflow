@@ -145,7 +145,8 @@ before each use until someone turns that off. See the [design](2027-01-01-releas
 ### 0.24.0: Tools from MCP servers
 An address, or a command to start a server. Its tools are then listed to choose from, and each works like the other tools. This
 was part of 0.23.0, and was moved out because it has risks of its own: other people's tools, and commands that run on the computer.
-**To decide in its design:** who may add a command, and what happens when a server's tools change. The 0.23.0 design has proposals.
+Its [design](2027-01-01-release-0.24.0-design.md) proposes that only `agentflow.yaml` can have a command, that a tool which its server changed stops until
+someone has looked, and that servers that need you to sign in with an account come later.
 
 ### 0.25.0: Choose a path
 A choice step sends the run down one path or several, by rules on named values, or by asking a model. There is always an
