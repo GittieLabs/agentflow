@@ -6,7 +6,7 @@ tests both.
 from __future__ import annotations
 
 import math
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -54,13 +54,15 @@ class Decision:
 
 
 def decide(
-    node: WorkflowNode, outputs: Mapping[str, NodeOutput], skipped: Collection[str] = ()
+    node: WorkflowNode, outputs: Mapping[str, NodeOutput], skipped: Collection[str] = (),
+    hide: Callable[[str], str] = str,
 ) -> Decision:
     """Decide which of a choice's paths to take.
 
     Args:
         outputs: What earlier steps gave back.
         skipped: Steps that weren't on a chosen path. Everything of theirs is left out.
+        hide: Takes keys out of a value before it is cut short, as part of one isn't recognized.
 
     Raises:
         Undecided: if a value isn't known, or a rule can't judge it.
@@ -71,7 +73,7 @@ def decide(
     def fits(rule: Rule) -> bool:
         if rule.value not in seen:
             seen[rule.value] = _value(rule.value, outputs, skipped, rule.value in asked)
-        return _fits(rule, seen[rule.value])
+        return _fits(rule, seen[rule.value], hide)
 
     taken: list[ChoicePath] = []
     for path in node.paths:
@@ -80,10 +82,10 @@ def decide(
             if node.choose == "first":
                 break
     if not taken:
-        said = dict.fromkeys(_said(value, seen[value]) for value in seen)
+        said = dict.fromkeys(_said(value, seen[value], hide) for value in seen)
         return Decision([], list(node.otherwise or []), f"No path fits: {', '.join(said)}")
     why = dict.fromkeys(
-        _said(rule.value, seen[rule.value]) for path in taken for rule in path.when)
+        _said(rule.value, seen[rule.value], hide) for path in taken for rule in path.when)
     return Decision(
         [label_of(path) for path in taken],
         list(dict.fromkeys(step for path in taken for step in path.to)), " and ".join(why),
@@ -111,20 +113,21 @@ def _value(
     return output.artifacts.get(names[0])
 
 
-def _fits(rule: Rule, value: Any) -> bool:
+def _fits(rule: Rule, value: Any, hide: Callable[[str], str]) -> bool:
     test, wanted = rule.test
     if test == "left_out" or value is None:
         return test == "left_out" and value is None
     if test == "has_items":
         if not isinstance(value, list):
-            raise _unsuitable(rule, value, "isn't a list")
+            raise _unsuitable(rule, value, "isn't a list", hide)
         return bool(value) == wanted
     if test in _COMPARES:
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-            raise _unsuitable(rule, value, "isn't a number")
+            raise _unsuitable(rule, value, "isn't a number", hide)
         return bool(_COMPARES[test][1](value, wanted))
     if isinstance(value, (list, Mapping)):
-        raise _unsuitable(rule, value, "is a list" if isinstance(value, list) else "has several parts")
+        why = "is a list" if isinstance(value, list) else "has several parts"
+        raise _unsuitable(rule, value, why, hide)
     if test == "contains":
         return _plain(wanted) in _plain(value)
     return (_plain(value) in map(_plain, wanted)) == (test == "is")
@@ -134,12 +137,12 @@ def _plain(value: Any) -> str:
     return as_text(value).strip().casefold()
 
 
-def _unsuitable(rule: Rule, value: Any, why: str) -> Undecided:
-    return Undecided(f"'{_name_of(rule.value)}' was '{_short(value)}', which {why}.")
+def _unsuitable(rule: Rule, value: Any, why: str, hide: Callable[[str], str]) -> Undecided:
+    return Undecided(f"'{_name_of(rule.value)}' was '{_short(value, hide)}', which {why}.")
 
 
-def _short(value: Any) -> str:
-    text = " ".join(as_text(value).split())
+def _short(value: Any, hide: Callable[[str], str]) -> str:
+    text = " ".join(hide(as_text(value)).split())
     return text if len(text) <= _LONGEST_SHOWN else f"{text[:_LONGEST_SHOWN - 1]}…"
 
 
@@ -150,13 +153,13 @@ def _name_of(reference: str) -> str:
     return names[0] if field == "artifacts" and names[0] else f"the output of {step}"
 
 
-def _said(reference: str, value: Any) -> str:
+def _said(reference: str, value: Any, hide: Callable[[str], str]) -> str:
     name = _name_of(reference)
     if value is None:
         return f"{name} was left out"
     if isinstance(value, list):
         return f"{name} had {len(value) or 'no'} item{'' if len(value) == 1 else 's'}"
-    return f"{name} was {_short(value) or 'empty'}"
+    return f"{name} was {_short(value, hide) or 'empty'}"
 
 
 # ── Words ────────────────────────────────────────────────────────────────────
@@ -183,6 +186,21 @@ def words_for(rule: Rule) -> str:
     # A word says enough by itself. Nobody could tell what "3" or "yes" is about
     alone = all(isinstance(value, str) and value.lower() not in ("yes", "no") for value in wanted)
     return f"{'' if alone else f'{name} is '}{'' if test == 'is' else 'not '}{' or '.join(values)}"
+
+
+def told(rule: Rule) -> str:
+    """Return a rule as a sentence, for a list of them."""
+    test, wanted = rule.test
+    name = _name_of(rule.value)
+    if test == "left_out":
+        return f"{name} was left out"
+    if test == "has_items":
+        return f"{name} has {'items' if wanted else 'no items'}"
+    if test == "contains":
+        return f"{name} contains “{wanted}”"
+    if test in _COMPARES:
+        return words_for(rule)
+    return f"{name} is {'' if test == 'is' else 'not '}{' or '.join(map(as_text, wanted))}"
 
 
 def lines_of(node: WorkflowNode) -> list[dict[str, Any]]:

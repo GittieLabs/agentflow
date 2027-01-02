@@ -29,7 +29,9 @@ from agentflow.events import (
     FOREACH_ITERATION,
     LLM_CALL_COMPLETED,
     NODE_COMPLETED,
+    NODE_SKIPPED,
     NODE_STARTED,
+    PATH_CHOSEN,
     EventBus,
 )
 from agentflow.project.checks import ProjectChecker, inspect_project
@@ -711,9 +713,16 @@ class _Agents:
 class _Executor(WorkflowExecutor):
     """Reports each step's output as soon as it finishes."""
 
-    def __init__(self, *args: Any, on_output: Callable[[NodeOutput], None], **options: Any) -> None:
+    def __init__(
+        self, *args: Any, on_output: Callable[[NodeOutput], None], hide: Callable[[str], str],
+        **options: Any,
+    ) -> None:
         super().__init__(*args, **options)
         self._on_output = on_output
+        self._hide_in = hide
+
+    def _hide(self, text: str) -> str:
+        return self._hide_in(text)
 
     async def _run_node(self, *args: Any, **options: Any) -> NodeOutput:
         output = await super()._run_node(*args, **options)
@@ -745,7 +754,7 @@ class Run:
             self._events.on(event_type, self)
         self._executor = _Executor(
             workflow, lambda node_id: agents.runner(node_id, self._events), self._events,
-            dict(handlers), on_output=self._keep_output,
+            dict(handlers), on_output=self._keep_output, hide=runs.hide,
         )
         self._task: asyncio.Task[None] | None = None
         self._cancelling = False
@@ -825,7 +834,24 @@ class Run:
                 logger.error("Run %s: couldn't disconnect", self._record.id, exc_info=problem)
 
     def _answer(self, outputs: dict[str, NodeOutput]) -> str:
-        final = [node.id for node in self._workflow.nodes if not node.next_nodes()]
+        """Return what the last steps gave back. Steps that weren't chosen gave nothing."""
+        nodes = {node.id: node for node in self._workflow.nodes if node.id in outputs}
+        last = {
+            name for name, node in nodes.items()
+            if not node.choose and not any(step in nodes for step in node.next_nodes())
+        }
+        # A choice that ends the run has no output, so what led to it is the answer
+        waiting = [] if last else [name for name, node in nodes.items() if node.choose]
+        seen: set[str] = set()
+        while waiting:
+            choice = waiting.pop()
+            seen.add(choice)
+            for name in self._executor.dag.predecessors(choice):
+                if name in nodes and not nodes[name].choose:
+                    last.add(name)
+                elif name in nodes and name not in seen:
+                    waiting.append(name)
+        final = [name for name in nodes if name in last]
         if len(final) == 1:
             return outputs[final[0]].text
         return "\n\n".join(f"## {step}\n\n{outputs[step].text}" for step in final)
@@ -885,6 +911,10 @@ class Run:
         elif event_type == ERROR:
             step["status"], step["error"] = "failed", self._runs.hide(data["error"])
             self._save()
+        elif event_type == PATH_CHOSEN:
+            step["chose"] = {name: data[name] for name in ("paths", "to", "why")}
+        elif event_type == NODE_SKIPPED:
+            step["status"] = "not_chosen"
         elif event_type == NODE_COMPLETED:
             step["status"] = "failed" if data["error"] else "completed"
 

@@ -417,11 +417,15 @@ class WorkflowExecutor:
 
         return result
 
+    def _hide(self, text: str) -> str:
+        """Take out what mustn't be told. Here that is nothing."""
+        return text
+
     async def _choose(self, node: WorkflowNode, outputs: Outputs) -> NodeOutput:
         """Decide which of a choice's paths to take."""
         if self._events:
-            await self._events.emit(NODE_STARTED, {"node": node.id, "input": ""})
-        decision = decide(node, outputs, outputs.skipped)
+            await self._events.emit(NODE_STARTED, {"node": node.id, "input": "", "choice": True})
+        decision = decide(node, outputs, outputs.skipped, self._hide)
         if self._events:
             await self._events.emit(PATH_CHOSEN, {"node": node.id, **asdict(decision)})
             await self._events.emit(NODE_COMPLETED, {"node": node.id, "agent": "", "error": False})

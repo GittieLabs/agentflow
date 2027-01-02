@@ -49,6 +49,8 @@ class RunRecord:
     Each of ``steps`` has a status, input, output, messages, iterations, tokens,
     ``lists``, the names of its results that are lists, and since 0.22.0 ``results``, the
     name and value of each one that was promised.
+    Since 0.25.0 a step that wasn't on a chosen path has the status ``not_chosen``, and one that
+    chose has ``chose``, with the ``paths`` it took, the steps those lead ``to``, and ``why``.
     ``graph`` is the workflow as it was when the run started, with an id, agent,
     handler, repeats and next for each step. Since 0.19.0 also with when it runs, and where
     its inputs and the list it repeats for come from.

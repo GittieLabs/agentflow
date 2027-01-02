@@ -11,6 +11,7 @@ from agentflow.project.git import GitFile, ToCommit
 from agentflow.project.problems import Problem
 from agentflow.project.servers import ServerTarget
 from agentflow.project.tools import ToolTarget
+from agentflow.workflow.choice import lines_of
 
 if TYPE_CHECKING:
     from agentflow.project.editing import TextTarget
@@ -71,11 +72,12 @@ def graph_of(workflow: WorkflowConfig) -> list[dict[str, Any]]:
     return [
         {
             "id": node.id, "agent": node.agent, "handler": node.handler,
-            "repeats": bool(node.foreach), "next": node.next_nodes(), "when": WHEN[node.mode],
+            "repeats": bool(node.foreach), "next": node.next_nodes(), "when": "ready" if node.choose else WHEN[node.mode],
             "inputs": [
                 {"name": source.name, **_from(source)}
                 for source in received(node, is_first=node.id not in later)
             ],
+            "choice": {"take": node.choose, "lines": lines_of(node)} if node.choose else None,
             "repeats_for": _from(source_of("", node.foreach)) if node.foreach else None,
         }
         for node in workflow.nodes

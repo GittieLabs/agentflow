@@ -13,6 +13,7 @@ from agentflow.project.problems import Problem
 from agentflow.project.settings import SETTINGS_FILE
 from agentflow.results import rows_of
 from agentflow.tools.decorators import HandlerInfo
+from agentflow.workflow.choice import label_of, lines_of, told
 from agentflow.workflow.node import is_plain_text
 
 _SHOWN_APART = {
@@ -79,6 +80,7 @@ class StepDetails:
     mode: str
     stops_run: bool  # Whether the run ends if this step fails
     results: list[dict[str, Any]] | None = None  # None if nobody can tell
+    choice: dict[str, Any] | None = None  # Where it can go, and its rules in words
 
 
 @dataclass(frozen=True)
@@ -194,12 +196,25 @@ def workflow_details(
             repeats=source_of("", node.foreach) if node.foreach else None,
             next=node.next_nodes(), mode=node.mode, stops_run=node.on_error == "abort",
             results=None if results is None else rows_of(results),
+            choice=_choice_of(node) if node.choose else None,
         ))
     return WorkflowDetails(name, workflow.description, found.workflow_files[name][0], steps)
 
 
+def _choice_of(node: WorkflowNode) -> dict[str, Any]:
+    return {
+        "take": node.choose, "lines": lines_of(node), "otherwise": node.otherwise or [],
+        "paths": [
+            {"label": label_of(path), "to": path.to, "rules": [told(rule) for rule in path.when]}
+            for path in node.paths
+        ],
+    }
+
+
 def received(node: WorkflowNode, is_first: bool) -> list[Source]:
     """Return what makes up a step's message, as NodeRunner.resolve_message would."""
+    if node.choose:
+        return []
     if "message" in node.inputs:
         return [source_of("message", node.inputs["message"])]  # Any others aren't used
     if node.inputs:
