@@ -2,7 +2,7 @@
 
 **Status:** Keith chose drawing before routing. On 31 December 2026 Keith asked for tools, domains, Git versions and a
 better sidebar too. They are placed below as a proposal, so releases after 0.20.0 have new numbers. Each release still
-needs its own design and approval. 0.17.0 to 0.24.0 are published, and 0.25.0 is built. On 1 January 2027
+needs its own design and approval. 0.17.0 to 0.25.0 are published. On 1 January 2027
 MCP servers moved from 0.23.0 to 0.24.0, and later releases down by one.
 
 **Goal:** a technical person who doesn't write Python can build, understand and run any workflow AgentFlow
@@ -119,7 +119,7 @@ line to tell similar ones apart: its description, or its file when two are alike
 
 **Same names.** When two files use one name, both are listed with their files and the mistake, instead of one hiding the
 other. They still can't both be used: a step or router that says `writer` has to mean one agent. Domains (0.26.0) could
-allow one `writer` in each domain, which is decided there.
+allow one `writer` in each domain. Its design proposes not to.
 
 **Git.** Every agent, workflow and shared text shows where it stands, in words with the short SHA:
 "Committed in `a1b2c3d`", "Changed since `a1b2c3d`" or "Not in Git yet". The sidebar marks those that aren't committed, and after saving
@@ -161,8 +161,7 @@ already, so this brings them into projects: a page for each domain with its desc
 where messages can go, and a way to try a message and see what was chosen and why. "Ask the project" becomes a choice beside
 running one agent. The sidebar can group by domain.
 **Different from 0.25.0:** that chooses the next step inside one workflow. This chooses which workflow or agent answers.
-**To decide in its design:** whether an agent can be in several domains, and whether two domains can each have an agent with the same
-name.
+**Proposed in its [design](2027-01-01-release-0.26.0-design.md):** an agent can be in several domains, and a name is used only once in a project.
 
 ### 0.27.0: Wait, and recover
 A step that waits for a person to approve, choose or type something. Retries and time limits for steps. Repeat several
