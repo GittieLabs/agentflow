@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test } from "vitest";
 import { App } from "./App";
-import { rebaseRules } from "./rules";
+import { rebaseList, rebaseRules } from "./rules";
 import { named, serve } from "./testing";
 
 const FILE = "context/domains/support.domain.md";
@@ -220,6 +220,58 @@ test("changes to rules are moved to a newer file", async () => {
   await userEvent.type(within(rules()[1]!).getByLabelText("If the message contains"), ", torn");
   await press("Apply my changes to the new version");
   await changes(made, { rules: [rule(["late"], "repair", 0), rule(["refund", "money back"], "refund", 1), rule(["broken", "torn"], "repair", 2), rule([], "refund", 3, "channel == 'voice'")] });
+});
+
+test("what someone else put in a domain stays when changes are moved", async () => {
+  let hash = "h";
+  let now: object = DOMAIN;
+  const { made } = open("#/edit/domain/support", DOMAIN, { answers: {
+    "POST /api/edit/open": () => ({ body: now }),
+    "POST /api/edit/preview": ({ hash: sentHash }) => (sentHash === hash ? { body: { name: "support", files: [], problems: [], blocked: false, tries: [] } } : { status: 409, body: { message: "Changed" } }),
+  } });
+  await screen.findByRole("list", { name: "Rules" });
+  hash = "h2";
+  now = { ...DOMAIN, hash, values: { ...DOMAIN.values, members: [member("agent", "refund"), member("workflow", "repair"), member("agent", "plan")] } };
+  await userEvent.click(screen.getByRole("checkbox", { name: /^answer/ }));
+  await press("Apply my changes to the new version");
+  await changes(made, { members: [member("agent", "refund"), member("workflow", "repair"), member("agent", "plan"), member("agent", "answer")] });
+});
+
+test("moving a list to a newer file", () => {
+  expect(rebaseList(["a", "c"], ["a", "b"], ["a", "b", "d"])).toEqual(["a", "d", "c"]);
+  expect(rebaseList(["b", "a"], ["a", "b"], ["a", "b"])).toEqual(["b", "a"]); // Only the order is mine
+  expect(rebaseList(["a", "b", "c"], ["a", "b"], ["b", "c"])).toEqual(["b", "c"]); // They took a out, and added c too
+  expect(rebaseList(["a"], undefined, ["b"])).toEqual(["b", "a"]);
+});
+
+test("where messages go, made by someone else meanwhile", async () => {
+  let there = false;
+  const { made } = open("#/new/router", NEW, { answers: {
+    "POST /api/edit/open": ({ start }) => ((start as any).source === "file" ? { body: { ...ROUTER, hash: "r" } } : there ? { status: 409, body: { message: "Changed" } } : { body: { ...NEW, kind: "router" } }),
+    "POST /api/edit/preview": ({ hash, start }) => (!there || (hash === "r" && (start as any).source === "file") ? { body: { name: "router", files: [], problems: [], blocked: false, tries: [] } } : { status: 409, body: { message: "Changed" } }),
+  } });
+  await userEvent.click(await screen.findByRole("button", { name: "Add a rule" }));
+  there = true;
+  await userEvent.type(within(rules()[0]!).getByLabelText("If the message contains"), "money");
+  await press("Apply my changes to the new version");
+  await waitFor(() => expect(rules()).toHaveLength(2));
+  const last = sent(made, "/api/edit/preview").at(-1);
+  await waitFor(() => expect(sent(made, "/api/edit/preview").at(-1)).toMatchObject({ hash: "r", start: { source: "file", name: "router" } }));
+  expect(last).toBeTruthy();
+});
+
+test("the address for new, when messages already go somewhere", async () => {
+  open("#/new/router", ROUTER, { answers: {
+    "POST /api/edit/open": ({ start }) => ((start as any).source === "file" ? { body: { ...ROUTER, hash: "r" } } : { status: 409, body: { message: "Changed" } }) } });
+  await waitFor(() => expect(rules()).toHaveLength(1));
+  expect((within(rules()[0]!).getByLabelText("If the message contains") as HTMLInputElement).value).toBe("price");
+});
+
+test("without domains, where messages go is a form", async () => {
+  open("#/agent/answer", DOMAIN, { project: { domains: [], asking: null }, answers: {
+    "POST /api/edit/open": { body: { ...DOMAIN, kind: "agent", name: "answer", values: { name: "answer" }, used_by: [{ kind: "router", name: "router", file: "context/router.prompt.md" }] } } } });
+  await press("Delete");
+  expect((await screen.findByRole("link", { name: "Where messages go" })).getAttribute("href")).toBe("#/edit/router/router");
 });
 
 test("moving rules to a newer file", () => {

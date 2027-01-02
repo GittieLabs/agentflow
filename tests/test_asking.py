@@ -31,8 +31,8 @@ class Model:
         return AgentResponse(text=answer if isinstance(answer, str) else json.dumps(answer))
 
 
-def level(places=(REFUND, REPAIR, ANSWER), rules=(), otherwise=ANSWER, instructions="Be careful.", model=("p", "m")):
-    return Level(list(places), list(rules), otherwise, instructions, model)
+def level(places=(REFUND, REPAIR, ANSWER), rules=(), otherwise=ANSWER, instructions="Be careful.", model=("p", "m"), asks=True):
+    return Level(list(places), list(rules), otherwise, instructions, model, asks=asks)
 
 
 def picks(name, because="Since."):
@@ -153,10 +153,10 @@ async def test_one_place_is_not_asked_about():
 
 
 async def test_without_a_model_or_a_rule_nothing_fits():
-    assert await ask(None, model=None) == Chosen(ANSWER, "nothing fits", "")
-    assert await ask(None, model=None, otherwise=None) == Chosen(None, "nothing fits", "")
+    assert await ask(None, asks=False) == Chosen(ANSWER, "nothing fits", "")
+    assert await ask(None, asks=False, otherwise=None) == Chosen(None, "nothing fits", "")
     # Rules alone decide, so one place isn't taken for granted
-    assert await ask(None, model=None, places=[REFUND], rules=[("'x!' in message", REFUND)]) == Chosen(
+    assert await ask(None, asks=False, places=[REFUND], rules=[("'x!' in message", REFUND)]) == Chosen(
         ANSWER, "nothing fits", "")
 
 
@@ -177,3 +177,15 @@ async def test_a_place_may_be_called_like_the_words_for_nothing():
     assert (await ask(Model(picks("none of these")), places=odd)).to == odd[0]
     assert (await ask(Model("direct"), places=odd)).to == odd[1]
     assert (await ask(Model(picks("Nothing here")), places=odd)).how == "nothing fits"
+
+
+async def test_the_only_place_needs_no_model():
+    assert await ask(None, places=[REFUND], model=None) == Chosen(REFUND, "only one", "")
+
+
+async def test_an_exact_name_is_not_taken_for_one_in_other_capitals():
+    big, small = Place("agent", "Refund"), Place("agent", "refund")
+    assert (await ask(Model(picks("refund (agent)")), places=[big, small])).to == small
+    assert (await ask(Model("Refund (agent)"), places=[big, small])).to == big
+    with pytest.raises(CouldNotChoose):
+        await ask(Model(picks("REFUND (agent)")), places=[big, small])

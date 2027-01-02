@@ -57,7 +57,7 @@ export function Actions({ project, kind, name, label, editable = true, copies = 
         <button aria-expanded={shown === "delete"} onClick={() => setShown(shown === "delete" ? null : "delete")}>Delete</button>
       </div>
       {shown === "versions" && <Versions kind={kind} name={name} />}
-      {shown === "delete" && <Delete kind={kind} name={name} label={label} onDeleted={onDeleted} />}
+      {shown === "delete" && <Delete kind={kind} name={name} label={label} asks={project.asking !== null} onDeleted={onDeleted} />}
     </div>
   );
 }
@@ -90,12 +90,12 @@ export function SameName({ project, kind, target, fixed = false, onDeleted }: {
           <button aria-expanded={deleting} onClick={() => setDeleting(!deleting)}>Delete this one</button>
         </div>
       )}
-      {deleting && <Delete kind={kind} name={address} label={name} onDeleted={onDeleted} />}
+      {deleting && <Delete kind={kind} name={address} label={name} asks={project.asking !== null} onDeleted={onDeleted} />}
     </section>
   );
 }
 
-function Delete({ kind, name, label, onDeleted }: { kind: EditKind; name: string; label: string; onDeleted: () => void }) {
+function Delete({ kind, name, label, asks, onDeleted }: { asks: boolean; kind: EditKind; name: string; label: string; onDeleted: () => void }) {
   const [opened, setOpened] = useState<Editable | null>(null);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
@@ -120,7 +120,7 @@ function Delete({ kind, name, label, onDeleted }: { kind: EditKind; name: string
   return (
     <section className="notice" aria-label={`Delete ${label}`}>
       {opened && opened.used_by.length > 0 && !shared.length && (
-        <><p>This can't be deleted, because it is used by:</p><UsedBy uses={opened.used_by} /></>
+        <><p>This can't be deleted, because it is used by:</p><UsedBy uses={opened.used_by} asks={asks} /></>
       )}
       {opened && (!opened.used_by.length || shared.length > 0) && (
         <>
@@ -141,10 +141,11 @@ function Delete({ kind, name, label, onDeleted }: { kind: EditKind; name: string
   );
 }
 
-export function UsedBy({ uses }: { uses: Pick<Use, "kind" | "name">[] }) {
+/** @param asks Whether the project has a page for asking. Without domains, what says where messages go only has a form. */
+export function UsedBy({ uses, asks = true }: { uses: Pick<Use, "kind" | "name">[]; asks?: boolean }) {
   return (
     <ul aria-label="Used by">
-      {uses.map((use) => <li key={`${use.kind}/${use.name}`}><a href={addressOf(use.kind, use.name)}>{nameOf(use)}</a></li>)}
+      {uses.map((use) => <li key={`${use.kind}/${use.name}`}><a href={use.kind === "router" && !asks ? "#/edit/router/router" : addressOf(use.kind, use.name)}>{nameOf(use)}</a></li>)}
     </ul>
   );
 }

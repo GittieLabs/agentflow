@@ -19,6 +19,7 @@ interface Props {
 export function Ask({ project, draft, onStarted, onDeleted }: Props) {
   const { asking, domains, editing } = project;
   const [message, setMessage] = useState(draft?.message ?? "");
+  const [values, setValues] = useState<Record<string, string>>(draft?.variables ?? {});
   const [problem, setProblem] = useState<ApiError | null>(null);
   const [starting, setStarting] = useState(false);
   const busy = useRef(false); // Changes at once, so a second press can't start another run
@@ -26,6 +27,7 @@ export function Ask({ project, draft, onStarted, onDeleted }: Props) {
   const looking = useWhere();
   const steps = useMemo(() => stepsOf({ domains, asking }), [domains, asking]);
   const where = !looking.busy && looking.found?.where;
+  const needs = [...new Set([...Object.keys(draft?.variables ?? {}), ...(draft?.needs ?? []), ...(looking.found?.where.needs ?? [])])];
   const shown = where && where.steps.length ? shownFor(steps, where.steps) : undefined;
 
   if (!asking) {
@@ -48,8 +50,9 @@ export function Ask({ project, draft, onStarted, onDeleted }: Props) {
     busy.current = true;
     setStarting(true);
     setProblem(null);
+    const variables = Object.fromEntries(needs.filter((name) => values[name]).map((name) => [name, values[name]]));
     try {
-      onStarted((await call<{ id: string }>("/api/runs", { kind: "ask", message })).id);
+      onStarted((await call<{ id: string }>("/api/runs", { kind: "ask", message, variables })).id);
     } catch (error) {
       setProblem(asApiError(error));
       busy.current = false;
@@ -78,6 +81,12 @@ export function Ask({ project, draft, onStarted, onDeleted }: Props) {
           <label htmlFor="message">Message</label>
           <textarea id="message" ref={box} rows={4} required value={message} onChange={({ target }) => setMessage(target.value)} />
         </div>
+        {needs.map((name) => (
+          <div key={name}>
+            <label htmlFor={`value-${name}`}>{name}</label>
+            <input id={`value-${name}`} value={values[name] ?? ""} autoComplete="off" onChange={({ target }) => setValues({ ...values, [name]: target.value })} />
+          </div>
+        ))}
         {problem && <div role="alert" className="notice bad"><p>{problem.message}</p><ProblemList problems={problem.problems} /></div>}
         {errors.length > 0 ? <Errors project={project} errors={errors} /> : (
           <div className="buttons">

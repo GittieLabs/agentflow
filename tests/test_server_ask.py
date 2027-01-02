@@ -172,6 +172,15 @@ def test_values_it_lacks(terminal):
     assert (code, out) == (0, "Done\n")
 
 
+def test_values_that_it_would_lack(terminal):
+    quote = goes_to("sales"), goes_to("quote")
+    code, out, err = terminal(["ask", "--where", "hi"], *quote)
+    assert code == 1 and "Then to quote" in out
+    assert err == "To run, it also needs currency. Give it with --var currency=...\n"
+    code, _, err = terminal(["ask", "--where", "hi", "--var", "currency=EUR"], *quote)
+    assert (code, err) == (0, "")
+
+
 def test_without_domains(terminal):
     code, out, err = terminal(["ask", "hi"], "x", changes={SALES: None, SUPPORT: None})
     assert (code, out) == (2, "") and "This project has no domains. Make one first." in " ".join(err.split())

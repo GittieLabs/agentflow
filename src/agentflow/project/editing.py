@@ -776,6 +776,8 @@ class Editor:
                 for each in problems]
             stops = [each for each in after.problems_for_asking() if each.severity == "error"]
             asks = after.top_level() is not None and not blocked and not stops
+        if renamed and opened.name and not left and edit.kind in ("agent", "workflow", "domain"):
+            problems += _mentions_in_asking(after, edit.kind, opened.name)
         if edit.kind == "server":
             values = {**self._fields("server", _Opened(path, None, text, None))[0], **changes}
             problems = [
@@ -1354,7 +1356,7 @@ class Editor:
                 continue
             places: list[SettingPath] = []
             members = {each for each, setting in (("agent", "agents"), ("workflow", "workflows"))
-                       if name in (settings.get(setting) or ())}
+                       if isinstance(settings.get(setting), list) and name in settings[setting]}
             for place in _places(settings, name):
                 field = field_of(str(place[0]))
                 if field == "members":
@@ -1471,11 +1473,27 @@ def _at_rows(
 
 def _mentions(found: ProjectChecker, old: str) -> list[Problem]:
     """Find instructions with a tool's old name in them. Changing prose isn't safe."""
-    name = re.compile(rf"(?<![\w-]){re.escape(old)}(?![\w-])")
+    name = _as_a_word(old)
     return [
         Problem("warning", f"{agent}'s instructions mention {old}. Change that by hand.", file)
         for agent, (file, _, prompt) in found.agents.items() if name.search(prompt)
     ]
+
+
+def _mentions_in_asking(found: ProjectChecker, kind: EditKind, old: str) -> list[Problem]:
+    """Find what tells a model where messages go, with an old name in it."""
+    name = _as_a_word(old)
+    problems = []
+    for domain, (file, text) in found.asking.instructions().items():
+        if name.search(text) and (kind != "domain" or domain is None):
+            whose = f"{domain}'s instructions" if domain else "The instructions in Where messages go"
+            problems.append(Problem(
+                "warning", f"{whose} mention {old}. If that means this one, change it by hand.", file))
+    return problems
+
+
+def _as_a_word(name: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<![\w-]){re.escape(name)}(?![\w-])")
 
 
 def _says(

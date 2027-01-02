@@ -204,7 +204,7 @@ asyncio.run(main())
 | No `routerModel` in a domain | `claude-sonnet-4-6` | The project's own model |
 | The model can't be reached | Goes to `fallback` | The run fails, and says so |
 | Rules that use more than `message` | You pass the values as `context` | Skipped, with a warning, as a project only has the message |
-| `direct`, and a `fallback` that is missing | `direct_target` | Nothing fits, so nobody answers |
+| `direct`, and a `fallback` that is missing | `direct_target` | Nothing fits. In a domain, the router's `fallback` answers then. In the router, nobody does |
 
 ## LLM Factory
 

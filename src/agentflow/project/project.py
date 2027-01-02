@@ -941,12 +941,11 @@ class _Choosing:
         level = self._found.top_level()
         while True:
             assert level is not None
-            asks = level.model is not None and len(level.places) > 1
             try:
-                llm = self._project._provider(*level.model, self._settings) if asks and level.model else None
+                llm = self._project._provider(*level.model, self._settings) if level.asks_a_model and level.model else None
             except Exception as exc:
                 raise CouldNotChoose(f"The model couldn't be asked: {exc}") from exc
-            chosen = await choose(level, self._message, llm, bus)
+            chosen = await choose(level, self._message, llm, bus, self._project.runs.hide)
             await went({
                 "kind": chosen.to.kind if chosen.to else None,
                 "name": chosen.to.name if chosen.to else None,

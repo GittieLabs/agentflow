@@ -22,6 +22,13 @@ export function alsoFits(words: string[]): string {
   return known ? `This also fits ${what}. Use longer words if that's too much.` : `This also fits ${what}.`;
 }
 
+/** Move changes to a list to a newer file: what was added and removed here, and what others did there. */
+export function rebaseList<T>(mine: T[], base: T[] = [], now: T[] = []): T[] {
+  const has = (list: T[], one: T) => list.some((each) => JSON.stringify(each) === JSON.stringify(one));
+  if (JSON.stringify(base) === JSON.stringify(now)) return mine; // Its order may be what changed
+  return [...now.filter((each) => has(mine, each) || !has(base, each)), ...mine.filter((each) => !has(base, each) && !has(now, each))];
+}
+
 /** Move changes to rules to a newer file, where others may have added, moved or removed some. */
 export function rebaseRules(rows: Rule[], base: Rule[], now: Rule[]): Rule[] {
   const taken = new Set<number>();

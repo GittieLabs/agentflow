@@ -44,8 +44,13 @@ class Level:
     rules: list[tuple[str, Place | None]]  # A condition, and where it leads. None is "nothing fits"
     otherwise: Place | None
     instructions: str
-    model: tuple[str, str] | None  # Provider and model. None if no model is asked
+    model: tuple[str, str] | None  # Provider and model. None if none was chosen
     temperature: float = 0.0
+    asks: bool = True  # False if only the rules choose
+
+    @property
+    def asks_a_model(self) -> bool:
+        return self.asks and len(self.places) > 1
 
 
 @dataclass(frozen=True)
@@ -61,11 +66,15 @@ class CouldNotChoose(Exception):
     """A model couldn't be asked, or didn't choose. The message is for people."""
 
 
-async def choose(level: Level, message: str, llm: LLMProvider | None, events: EventBus) -> Chosen:
+async def choose(
+    level: Level, message: str, llm: LLMProvider | None, events: EventBus,
+    hide: Callable[[str], str] = str,
+) -> Chosen:
     """Choose one of the places of a level.
 
     Args:
-        llm: What asks the level's model. Not needed if it has none.
+        llm: What asks the level's model. Not needed if none is asked.
+        hide: Takes secrets out of what the model says, before it is made shorter.
 
     Raises:
         CouldNotChoose: if the model failed. That is never taken for "nothing fits".
@@ -73,12 +82,12 @@ async def choose(level: Level, message: str, llm: LLMProvider | None, events: Ev
     for condition, place in level.rules:
         if RuleEvaluator().eval_expr(condition, {"message": message}):
             return Chosen(place or level.otherwise, "rule", _why(condition, message))
-    if level.model is None or not level.places:
+    if not level.asks or not level.places:
         return Chosen(level.otherwise, "nothing fits", "")
     if len(level.places) == 1:
         return Chosen(level.places[0], "only one", "")
     assert llm is not None
-    return await _ask(level, message, llm, events)
+    return await _ask(level, message, llm, events, hide)
 
 
 def offered(places: list[Place]) -> dict[str, Place]:
@@ -108,7 +117,9 @@ def _why(condition: str, message: str) -> str:
     return f"The message contains “{next(word for word in words if word.lower() in message.lower())}”"
 
 
-async def _ask(level: Level, message: str, llm: LLMProvider, events: EventBus) -> Chosen:
+async def _ask(
+    level: Level, message: str, llm: LLMProvider, events: EventBus, hide: Callable[[str], str]
+) -> Chosen:
     assert level.model is not None
     places = offered(level.places)
     taken = {name.casefold() for name in places}
@@ -137,7 +148,7 @@ async def _ask(level: Level, message: str, llm: LLMProvider, events: EventBus) -
         raise CouldNotChoose(_in_short(str(exc))) from exc
     except Exception as exc:
         raise CouldNotChoose(f"The model couldn't be asked: {str(exc) or type(exc).__name__}") from exc
-    why = " ".join((values["because"] or "").split())
+    why = " ".join(hide(values["because"] or "").split())
     if len(why) > LONGEST_REASON:
         why = f"{why[:LONGEST_REASON - 1]}…"
     if values["goes_to"] == nothing:
@@ -153,10 +164,13 @@ def _reader(
     Many instructions ask for exactly that, whatever else the model is told.
     """
     def meant(answer: str) -> str:
-        said = answer.strip(_QUOTES).casefold()
-        if knows_direct and said == DIRECT:
+        said = answer.strip(_QUOTES)
+        if knows_direct and said.casefold() == DIRECT:
             return nothing
-        return next((name for name in names if name.strip(_QUOTES).casefold() == said), answer)
+        if exact := [name for name in names if name.strip(_QUOTES) == said]:
+            return exact[0]
+        alike = [name for name in names if name.strip(_QUOTES).casefold() == said.casefold()]
+        return alike[0] if len(alike) == 1 else answer
 
     def read(results: Results, text: str) -> dict[str, Any]:
         if (name := meant(text)) in names:

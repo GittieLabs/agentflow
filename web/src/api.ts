@@ -432,6 +432,8 @@ export interface Draft {
   target: string;
   message: string;
   variables: Record<string, string>;
+  /** Values to fill in. */
+  needs?: string[];
 }
 
 export type EditKind = "agent" | "text" | "workflow" | "tool" | "server" | "domain" | "router";

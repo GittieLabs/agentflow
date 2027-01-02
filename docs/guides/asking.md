@@ -55,7 +55,8 @@ The page shows each choice and why it was made, and the same path on the diagram
 
 **Ask** chooses, and then runs what was chosen. The choices stay at the top of the run.
 
-If the agent needs a value, such as a topic, the run ends and says which. Press **Fill these in** to open that agent with your message already in it.
+If the agent needs a value, such as a topic, the run ends and says which. Press **Fill these in** to ask again, with
+your message already there and a field for each value. **See where it goes** shows the fields too.
 
 ## How it chooses
 
@@ -115,7 +116,8 @@ An agent that you run from its own page doesn't get it. So an agent can be in tw
 **Group by domain** in the sidebar puts agents and workflows under their domains. One that is in several is listed in each, and the rest are under
 **In no domain**. Your browser remembers it.
 
-An agent's page says which domains it is in. Renaming it changes those domains and their rules too.
+An agent's page says which domains it is in. Renaming it changes those domains and their rules too. Your
+instructions stay as you wrote them. If they have the old name in them, you are told which to change.
 
 ## In the terminal
 
@@ -132,7 +134,7 @@ Then to refund: The message contains “charged”
 ```
 
 `agentflow ask` takes `--var` and `--project`, and ends with the same codes as [`agentflow run`](projects.md#running). With `--where`, it ends with 1 if the
-message goes nowhere.
+message goes nowhere, or if a value is missing, and says which.
 
 ## From Python
 

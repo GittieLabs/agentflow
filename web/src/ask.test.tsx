@@ -56,7 +56,7 @@ test("asking starts one run, even when pressed twice", async () => {
   const button = main().getByRole("button", { name: "Ask" });
   await Promise.all([userEvent.click(button), userEvent.click(button)]);
   await waitFor(() => expect(location.hash).toBe("#/run/1"));
-  expect(sent(made, "POST /api/runs")).toEqual([{ kind: "ask", message: "A charge" }]);
+  expect(sent(made, "POST /api/runs")).toEqual([{ kind: "ask", message: "A charge", variables: {} }]);
 });
 
 test("a run that couldn't start says why", async () => {
@@ -171,10 +171,26 @@ test("a run that found nobody can be asked again", async () => {
   expect(location.hash).toBe("#/ask");
 });
 
-test("values that were missing can be filled in", async () => {
+test("values that were missing are filled in where the message was asked, so its domain's text still applies", async () => {
   await watch({ target: "quote", status: "failed", error: "To run 'quote', fill in: currency.", needs: ["currency"], answer: "", steps: {}, graph: [] });
   await press("Fill these in");
-  expect(location.hash).toBe("#/agent/quote");
+  expect(location.hash).toBe("#/ask");
   expect(((await screen.findByLabelText("Message")) as HTMLTextAreaElement).value).toBe("A charge");
   expect((screen.getByLabelText("currency") as HTMLInputElement).value).toBe("");
+});
+
+test("values go along with a message", async () => {
+  const made = await open("#/ask", {}, { "POST /api/where": { body: { ...WHERE, needs: ["currency"] } } });
+  await type("A charge");
+  expect(screen.queryByLabelText("currency")).toBeNull();
+  await press("See where it goes");
+  await userEvent.type(await screen.findByLabelText("currency"), "euros");
+  await press("Ask");
+  await waitFor(() => expect(sent(made, "POST /api/runs")).toEqual([{ kind: "ask", message: "A charge", variables: { currency: "euros" } }]));
+});
+
+test("asking again keeps the values", async () => {
+  await watch({ variables: { currency: "euros" } });
+  await press("Run again");
+  expect(((await screen.findByLabelText("currency")) as HTMLInputElement).value).toBe("euros");
 });

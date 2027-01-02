@@ -364,3 +364,38 @@ async def test_closed_just_as_something_was_chosen(make):
         record = await (await project.ask("hi", on_event=close)).wait()
         project._setup = setup
     assert (record.status, record.steps, len(project.fake.calls)) == ("cancelled", {}, 2)
+
+
+# ── One thing in a domain ────────────────────────────────────────────────────
+
+NO_MODEL = {
+    "agentflow.yaml": "name: Shop\n",
+    SALES: "---\nname: sales\ndescription: Prices\nagents: [refund]\n---\n",
+    "context/agents/refund.prompt.md": agent("refund", "Gives money back", "provider: google\nmodel: gemini-x\n", "Refund it."),
+}
+
+
+@pytest.mark.parametrize("more", [
+    {ROUTER: "---\nfallback: answer\nroutingRules: [{if: \"'charged' in message\", routeTo: sales}]\n---\n"},
+    {ROUTER: None},
+])
+async def test_the_only_agent_of_a_domain_answers_without_a_model_for_the_project(make, more):
+    others = {
+        f"context/agents/{name}.prompt.md": agent(name, "x", "provider: google\nmodel: gemini-x\n")
+        for name in ("answer", "quote", "plan")}
+    record = await ask(make("Done", changes={**NO_MODEL, **others, SUPPORT: None, **more}))
+    assert (record.status, record.target) == ("completed", "refund"), record.error
+
+
+async def test_only_rules_choose_between_domains_if_a_router_says_so(make):
+    router = "---\nfallback: answer\nllmFallback: false\n---\n"
+    record = await ask(make("Done", changes={SUPPORT: None, ROUTER: router}))
+    assert went(record) == [("agent", "answer", "nothing fits")]
+
+
+@pytest.mark.parametrize("before", range(270, 301, 3))
+async def test_a_key_where_a_long_reason_is_cut_is_hidden(make, before):
+    because = "a" * before + SECRET + " and more" * 20
+    async with make(goes_to("support", because), goes_to("refund")) as project:
+        why = (await project.where("hi")).steps[0]["why"]
+    assert SECRET[:6] not in why and len(why) <= 300

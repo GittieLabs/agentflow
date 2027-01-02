@@ -73,6 +73,9 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
 
   const exists = run.kind !== "ask" && (run.kind === "agent" ? project.agents : project.workflows).some(({ name }) => name === run.target);
 
+  // Asked again, not run by itself: only what comes through a domain gets its shared text
+  const again: Draft = { kind: "ask", target: "", message: run.message, variables: run.variables, needs: run.needs };
+
   const stop = async () => {
     setStopping(true);
     setProblem("");
@@ -99,7 +102,7 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
         </div>
         {running && mine && <button onClick={stop} disabled={stopping}>Stop</button>}
         {!running && (!run.unsaved || exists) && (
-          <button onClick={() => onRunAgain(run.asked ? { ...run, kind: "ask", target: "", variables: {} } : { ...run })}>{run.unsaved ? "Run the saved version" : "Run again"}</button>
+          <button onClick={() => onRunAgain(run.asked ? again : { ...run })}>{run.unsaved ? "Run the saved version" : "Run again"}</button>
         )}
       </header>
       {connection === "lost" && <p className="notice" role="status">Connection lost. Reconnecting…</p>}
@@ -113,7 +116,7 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
           <Approvals runId={id} approvals={approvals} />
           {run.error && <p className="notice bad">{run.error}</p>}
           {!running && !!run.needs?.length && run.kind !== "ask" && (
-            <div className="buttons"><button className="primary" onClick={() => onRunAgain({ ...run, variables: {} })}>Fill these in</button></div>
+            <div className="buttons"><button className="primary" onClick={() => onRunAgain(again)}>Fill these in</button></div>
           )}
           <p className="asked">{run.message}</p>
           {!!run.asked?.length && <Went asked={run.asked} label="How it was chosen" />}

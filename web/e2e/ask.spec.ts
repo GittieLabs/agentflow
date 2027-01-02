@@ -49,9 +49,10 @@ test("filling in what was missing", async ({ page }) => {
   await expect(page.getByText("To run, it also needs currency.")).toBeVisible();
   await button(page, "Ask").click();
   await button(page, "Fill these in").click();
+  await expect(page.getByRole("heading", { name: "Ask", level: 2 })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("What does it cost?");
   await page.getByLabel("currency").fill("euros");
-  await button(page, "Run").click();
+  await button(page, "Ask").click();
   await expect(page.getByText("Finished: What does it cost?").first()).toBeVisible();
 });
 

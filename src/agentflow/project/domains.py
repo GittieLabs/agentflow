@@ -45,7 +45,7 @@ class Domains:
         """The providers of the models that are asked."""
         return {
             level.model[0] for level in self._levels.values()
-            if level.model and len(level.places) > 1}
+            if level.model and level.asks_a_model}
 
     def paths(self) -> list[Path]:
         """Return the files that say where messages go, whether or not they can be read."""
@@ -72,6 +72,11 @@ class Domains:
     def level(self, domain: str | None) -> Level | None:
         """Return what there is to choose from first, or in a domain. None without domains."""
         return self._levels.get(domain)
+
+    def instructions(self) -> dict[str | None, tuple[str, str]]:
+        """Return the file and the instructions of each domain, and of the first level."""
+        files = {**{name: self.files[name][0] for name in self.domains}, None: self.router_file}
+        return {name: (file, self._instructions.get(name, "")) for name, file in files.items() if file}
 
     # ── Reading ──────────────────────────────────────────────────────────────
 
@@ -121,6 +126,7 @@ class Domains:
         return Level(
             places, self._rules(router.routing_rules, places, file), otherwise,
             self._instructions[None], self._model(router.router_model) if router.llm_fallback else None,
+            asks=router.llm_fallback,
         )
 
     def _inside(self, name: str) -> Level:
@@ -242,9 +248,8 @@ class Domains:
 
     def _check_models(self) -> None:
         """Say so if a level needs a model, and none was chosen."""
-        for name, level in self._levels.items():
-            asks = name is not None or (self.router or RouterConfig()).llm_fallback
-            if asks and level.model is None and len(level.places) > 1:
+        for level in self._levels.values():
+            if level.asks_a_model and level.model is None:
                 self._found.error(
                     NO_MODEL, SETTINGS_FILE, "model",
                     f"Set provider and model in {SETTINGS_FILE}.")

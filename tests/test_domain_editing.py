@@ -478,3 +478,28 @@ def test_the_shared_text_of_a_domain_cannot_be_deleted(make):
     name = "shared/how-we-speak.context.md"
     with pytest.raises(NotSaved, match=SUPPORT):
         editor.delete("text", name, editor.open("text", Start("file", name)).hash)
+
+
+# ── What can't be changed by itself ──────────────────────────────────────────
+
+
+def warnings(found):
+    return [(each.file, each.message) for each in found.problems if each.severity == "warning" and "mention" in each.message]
+
+
+def test_instructions_that_still_have_an_old_name(make):
+    router = "---\nfallback: answer\n---\nSend anything about sales to sales.\n"
+    editor = make({ROUTER: router})
+    assert warnings(preview(editor, "workflow", "repair", name="mend")) == [
+        (SUPPORT, "support's instructions mention repair. If that means this one, change it by hand.")]
+    assert warnings(preview(editor, "domain", "sales", name="shop")) == [
+        (ROUTER, "The instructions in Where messages go mention sales. If that means this one, change it by hand.")]
+    assert warnings(preview(editor, "agent", "refund", name="refunds")) == []
+    assert warnings(preview(editor, "workflow", "repair", description="Mends")) == []
+
+
+@pytest.mark.parametrize("wrong", ["agents: 5", "agents: refund", "agents: {refund: 1}"])
+def test_a_wrong_setting_in_a_domain_does_not_stop_other_edits(make, wrong):
+    editor = make({SALES: f"---\nname: sales\ndescription: x\n{wrong}\n---\n"})
+    for kind, name in (("agent", "quote"), ("agent", "refund"), ("workflow", "repair"), ("domain", "support"), ("domain", "sales")):
+        assert editor.open(kind, Start("file", name)).name == name

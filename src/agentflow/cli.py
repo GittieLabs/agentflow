@@ -253,7 +253,11 @@ async def _show_where(args: argparse.Namespace, out: TextIO) -> int:
         print(_visible(valid_unicode(_went(step, number))), file=out, flush=True)
     if where.problem:
         _say(where.problem)
-    return 0 if where.to else 1
+    given = dict(args.var)
+    if needs := [name for name in where.needs if not given.get(name)]:
+        _say(f"To run, it also needs {', '.join(needs)}. Give it with "
+             f"{' '.join(f'--var {name}=...' for name in needs)}")
+    return 0 if where.to and not needs else 1
 
 
 def _went(step: Mapping[str, Any], number: int) -> str:
