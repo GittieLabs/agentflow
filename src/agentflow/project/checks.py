@@ -35,7 +35,6 @@ from agentflow.tools.mcp_server import (
     McpServer,
     ServerTool,
     is_server_tool,
-    key_in_arguments,
     read_server,
     read_server_tool,
     server_problems,
@@ -139,7 +138,9 @@ class ProjectChecker:
         # Those that have a file and can be used, by name
         self.file_tools: dict[str, tuple[str, WebTool | ServerTool]] = {}
         self.tools_by_file: dict[str, WebTool | ServerTool | None] = {}  # None if it has a mistake
-        self.from_servers: set[str] = set()  # Files of tools from servers, also if they have mistakes
+        # By the file of a tool from a server, also if it has a mistake: the server, and its name there
+        self.server_of: dict[str, str] = {}
+        self.called_there: dict[str, str] = {}
         self.server_files: dict[str, list[str]] = {}
         self.servers: dict[str, McpServer] = {}  # Those that can be used, by name
         self.servers_by_file: dict[str, McpServer | None] = {}  # Without programs
@@ -279,9 +280,6 @@ class ProjectChecker:
             if any(secret in each for secret in secrets for each in server.args):
                 self.error("This has the value of a key in it.", SETTINGS_FILE, f"{place}.args",
                            "Remove it, and put its variable's name under env.")
-            elif key_in_arguments(server.args):
-                self.error("This has something that looks like a key in it.", SETTINGS_FILE,
-                           f"{place}.args", "Put the key in .env, and its variable's name under env.")
             self.servers[name] = server
             self.check_server(server, SETTINGS_FILE, place, env, running)
         for path in self.files.matching("tools", "*.server.md"):
@@ -344,8 +342,9 @@ class ProjectChecker:
             tool: WebTool | ServerTool
             try:
                 if is_server_tool(meta):
-                    self.from_servers.add(file)
-                    server = meta.get("server")
+                    server, there = meta.get("server"), meta.get("tool")
+                    self.server_of[file] = server if isinstance(server, str) else ""
+                    self.called_there[file] = there if isinstance(there, str) else ""
                     if isinstance(server, str) and self.is_broken(server):
                         self.error(f"The server '{server}' has a mistake in {self.server_files[server][0]}.",
                                    file, "server", "Correct it there.")
@@ -783,17 +782,23 @@ class ProjectChecker:
         used = self.files_used(kind, name)
         files = {each.file for each in used if each.file != SETTINGS_FILE}
         matter = list(self.for_everything)
-        programs = {f"servers.{each.name}" for each in used if each.file == SETTINGS_FILE}
-        matter += [
-            problem for problem in self.problems if problem.file == SETTINGS_FILE
-            and ".".join((problem.setting or "").split(".")[:2]) in programs
-        ]
+        for each in used:
+            if each.file == SETTINGS_FILE:
+                matter += self.server_problems_in(each.file, each.name)
         for agent in self._agents_in(kind, name):
             if agent in self.agents:
                 chosen = choose_model(self.agents[agent][1], self.settings)
                 if not isinstance(chosen, Problem):
                     matter += self.model_problems.get(chosen[0], ())
         return [problem for problem in self.problems if problem in matter or problem.file in files]
+
+    def server_problems_in(self, file: str, name: str) -> list[Problem]:
+        """Return a server's own problems. Programs share a file with the settings."""
+        return [
+            problem for problem in self.problems if problem.file == file and (
+                file != SETTINGS_FILE
+                or (problem.setting or "").split(".")[:2] == ["servers", name])
+        ]
 
     def files_for(self, kind: str, address: str) -> tuple[str, list[str]]:
         """Find something that has a file by its name, or by its file if others have the same name.

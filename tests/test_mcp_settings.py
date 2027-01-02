@@ -145,7 +145,7 @@ def test_what_a_tool_must_have():
     assert mistakes(tool, tool=..., schema=...) == [("tool", *required), ("schema", *required)]
     assert mistakes(tool, schema=[])[0][:2] == ("schema", "This has to describe the inputs.")
     assert mistakes(tool, schema={"type": "string"})[0][:2] == ("schema", "This has to describe the inputs.")
-    assert mistakes(tool, " ")[0][1] == "Nothing says what this tool does."
+    assert tool("").about == ""  # Nobody here can write what a server left out
     assert mistakes(tool, tool=3)[0] == ("tool", "This isn't text.", "Put quotes around it.")
     assert mistakes(tool, method="GET")[0][:2] == ("method", "There is no setting 'method'.")
 

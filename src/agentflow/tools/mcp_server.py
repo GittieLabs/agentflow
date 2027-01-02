@@ -202,7 +202,6 @@ def read_server_tool(
         reader.add(("schema",), (
             "This has to describe the inputs.", "Look at the server's tools again, and accept this one."))
     take, approval, seconds = reader.take(), reader.approval(), reader.seconds()
-    reader.check_about(about)
     reader.check_written("label", "take")
     if reader.mistakes.found or server is None:
         raise ValidationError.from_exception_data("tool", reader.mistakes.found)

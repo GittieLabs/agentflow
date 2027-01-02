@@ -5,7 +5,7 @@ import asyncio
 import contextlib
 import logging
 import os
-from collections.abc import Awaitable, Callable, Collection, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterator, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import asdict, fields, is_dataclass, replace
 from datetime import date
@@ -55,6 +55,7 @@ from agentflow.project.models import choose_model, create_provider
 from agentflow.project.problems import Problem, ProjectError, closest, listed
 from agentflow.project.python_files import SETUP_FILE, ProjectSetup, hash_files, load_python
 from agentflow.project.runs import RunEvent, RunKind, RunRecord, RunStore, now, secret_values
+from agentflow.project.servers import Looked, ServerPage, ServerTarget, seen_in, server_page_of, servers_of
 from agentflow.project.settings import SETTINGS_FILE, ProjectSettings, load_environment, load_settings
 from agentflow.project.tools import (
     MOST_TRIES,
@@ -70,9 +71,11 @@ from agentflow.project.tools import (
 from agentflow.protocols import LLMProvider
 from agentflow.session.scratchpad import Scratchpad
 from agentflow.storage.filesystem import FileSystemStorage
-from agentflow.tools._call import Called, WebServiceTool
+from agentflow.tools._call import WebServiceTool
+from agentflow.tools._safe import Called, ToolFailed
 from agentflow.tools.mcp_server import ServerTool, secrets_of
 from agentflow.tools.registry import ToolRegistry
+from agentflow.tools.web_service import WebTool
 from agentflow.transcript import messages_to_json
 from agentflow.types import Message, NodeOutput
 from agentflow.workflow.executor import HandlerFn, WorkflowExecutor, WorkflowNodeError
@@ -110,6 +113,7 @@ class Project:
         self._active: set[Run] = set()
         self._providers: dict[tuple[str, str, str], LLMProvider] = {}
         self._tries = 0  # Going on now
+        self._open_connections: set[Connections] = set()  # Of looks and tries
         self._file_labels: dict[str, str] = {}  # As their files were last read
         self.editor = Editor(self)  # Changes agents and shared text
         self._git: tuple[str, Git] | None = None  # For the config folder with this name
@@ -139,7 +143,9 @@ class Project:
         context, self._setup_context = self._setup_context, None
         self._setup = None
         try:
-            await asyncio.gather(*(run.cancel() for run in list(self._active)))
+            await asyncio.gather(
+                *(run.cancel() for run in list(self._active)),
+                *(each.close() for each in list(self._open_connections)))
         finally:
             if context is not None:
                 # The error isn't passed on: raised at the ``yield``, it would skip
@@ -207,6 +213,10 @@ class Project:
                 replace(tool, problems=self._hide(tool.problems))
                 for tool in tools_of(self._python, self._registry, found)
             ]
+            description.servers = [
+                replace(server, problems=self._hide(server.problems))
+                for server in servers_of(found, description.tools)
+            ]
             description.tool_labels = {
                 tool.name: tool.label for tool in description.tools if tool.kind != "project"
             }
@@ -234,7 +244,10 @@ class Project:
             replace(each, git=view.file(each.file)) if each.file else each
             for each in description.tools
         ]
+        description.servers = [
+            replace(each, git=view.file(each.file)) for each in description.servers]
         description.to_commit = view.to_commit({
+            **{each.file: each.label for each in description.servers if each.kind == "address"},
             **{tool.file: tool.label for tool in description.tools if tool.kind in ("web", "server")},
             **{text.file: text.label for text in description.texts},
             **{each.file: each.name for each in (*description.workflows, *description.agents)},
@@ -313,10 +326,89 @@ class Project:
         found = self._inspect(running=False, variables=None)[2]
         tools = tools_of(self._python, self._registry, found) if found else []
         for tool in tools:
-            if address in (tool.address, tool.file if tool.kind == "web" else None):
+            if address in (tool.address, tool.file if tool.kind in ("web", "server") else None):
                 assert found is not None
                 return found, tool
         raise KeyError(address)
+
+    def server_page(self, address: str) -> ServerPage:
+        """Return everything about a server, without connecting to it or starting it.
+
+        Args:
+            address: Its name, or its file if others have the same name.
+
+        Raises:
+            KeyError: if there isn't one.
+        """
+        found, server, tools = self._find_server(address)
+        return self._hide_in(server_page_of(server, found, tools, self._env))
+
+    def _find_server(self, address: str) -> tuple[ProjectChecker, ServerTarget, list[ToolTarget]]:
+        found = self._inspect(running=False, variables=None)[2]
+        if found is not None:
+            tools = tools_of(self._python, self._registry, found)
+            for server in servers_of(found, tools):
+                # Several programs share one file, so it can't be used to find them
+                if address in (server.address, server.file if server.kind == "address" else None):
+                    return found, server, tools
+        raise KeyError(address)
+
+    async def look_at(self, name: str, edit: Edit | None = None) -> Looked:
+        """Connect to a server, or start it, to see its tools. None of them is used.
+
+        Args:
+            name: Its name or file, as for ``server_page``. Not used with ``edit``.
+            edit: A change to a server, to look without saving it.
+
+        Raises:
+            KeyError: if there isn't one.
+            ProjectError: if ``edit`` has mistakes.
+            TooManyTries: if many others are going on.
+            NotThere, Changed: as for ``Editor.preview``.
+        """
+        with self._trying():
+            if edit is not None:
+                found, name = await in_thread(self._with_edit, edit)
+                server = found.servers.get(name)
+                problems: list[Problem] = []
+            else:
+                found, target, _ = await in_thread(self._find_server, name)
+                server = (found.settings.programs[target.name] if target.kind == "program"
+                          else found.servers_by_file[target.file])
+                problems = [p for p in target.problems if p.severity == "error"]
+            if server is None:
+                first = problems[0] if problems else None
+                return self._hide_in(Looked(
+                    problem=f"{first.message} {first.fix or ''}".strip() if first else "It has a mistake."))
+            async with self._connected() as connections:
+                try:
+                    offered = await connections.offered(server)
+                except ToolFailed as exc:
+                    return self._hide_in(Looked(problem=str(exc)))
+            return self._hide_in(seen_in(server, offered, found))
+
+    @contextlib.contextmanager
+    def _trying(self) -> Iterator[None]:
+        if self._setup is None:
+            raise RuntimeError("Open the project first, with 'async with project:'")
+        if self._tries >= MOST_TRIES:
+            raise TooManyTries
+        self._tries += 1
+        try:
+            yield
+        finally:
+            self._tries -= 1
+
+    @contextlib.asynccontextmanager
+    async def _connected(self) -> AsyncIterator[Connections]:
+        """Return what connects to servers, for one look or try."""
+        connections = self._connections()
+        self._open_connections.add(connections)
+        try:
+            yield connections
+        finally:
+            await connections.close()
+            self._open_connections.discard(connections)
 
     async def try_tool(
         self, name: str, values: Mapping[str, Any], edit: Edit | None = None
@@ -325,7 +417,7 @@ class Project:
 
         Args:
             name: Its name or file, as for ``tool_page``. Not used with ``edit``.
-            edit: A change to a web service tool, to try without saving it.
+            edit: A change to a tool that has a file, to try without saving it.
 
         Raises:
             KeyError: if there isn't one.
@@ -333,38 +425,37 @@ class Project:
             TooManyTries: if many others are going on.
             NotThere, Changed: as for ``Editor.preview``.
         """
-        if self._setup is None:
-            raise RuntimeError("Open the project first, with 'async with project:'")
-        if self._tries >= MOST_TRIES:
-            raise TooManyTries
-        self._tries += 1
-        try:
-            web: WebServiceTool | None = None
+        with self._trying():
+            tool: WebTool | ServerTool | None = None
             if edit is not None:
-                web = await in_thread(self._tool_in, edit)
+                found, name = await in_thread(self._with_edit, edit)
+                tool = found.file_tools[name][1]
             else:
                 found, target = await in_thread(self._find_tool, name)
-                if target.kind == "web":
+                name = target.name
+                if target.kind in ("web", "server"):
                     tool = found.tools_by_file[target.file]
                     if tool is None:
                         raise ProjectError(self._hide(
                             [p for p in target.problems if p.severity == "error"]))
-                    web = WebServiceTool(tool, self._env)
-                name = target.name
-            called = await (web.try_it(values) if web else try_python(
-                self._setup.registry, name, values))
+            if isinstance(tool, ServerTool):
+                async with self._connected() as connections:
+                    called = await connections.use(tool, values)
+            elif tool is not None:
+                called = await WebServiceTool(tool, self._env).try_it(values)
+            else:
+                assert self._setup is not None
+                called = await try_python(self._setup.registry, name, values)
             return self._hide_in(called)
-        finally:
-            self._tries -= 1
 
-    def _tool_in(self, edit: Edit) -> WebServiceTool:
-        """Return a tool as an edit would leave it."""
+    def _with_edit(self, edit: Edit) -> tuple[ProjectChecker, str]:
+        """Return the project as an edit would leave it, and the name of what was edited."""
         plan = self.editor.plan(edit)
         if plan.preview.blocked:
             raise ProjectError([p for p in plan.preview.problems if p.severity == "error"])
         found = self._inspect(running=False, variables=None, files=plan.files)[2]
         assert found is not None
-        return WebServiceTool(found.file_tools[plan.preview.name][1], self._env)
+        return found, plan.preview.name
 
     @property
     def _registry(self) -> ToolRegistry | None:

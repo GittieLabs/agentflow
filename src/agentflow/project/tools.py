@@ -65,6 +65,7 @@ class ToolPage:
     keys: list[dict[str, Any]] = field(default_factory=list)
     gives_back: list[dict[str, Any]] | None = None  # None for the whole answer
     form: dict[str, Any] | None = None  # The inputs as JSON Schema, for trying it
+    server: dict[str, str] | None = None  # The one it is from: its name, label and address
 
 
 def tools_of(
@@ -95,7 +96,7 @@ def tools_of(
                 same_name.append(others[name])
             tools.append(ToolTarget(
                 name, tool.label if tool else found.labels[file], tool.about if tool else "",
-                "server" if file in found.from_servers else "web", used_by(name),
+                "server" if file in found.server_of else "web", used_by(name),
                 tool.approval if tool else True,
                 address=file if len(files) > 1 or name in others else name, file=file,
                 same_name=same_name, problems=[p for p in found.problems if p.file == file],
@@ -123,13 +124,14 @@ def page_of(
         return _web_page(target, tool, env) if isinstance(tool, WebTool) else ToolPage(target)
     if target.kind == "server":
         tool = found.tools_by_file[target.file]
-        return _server_page(target, tool, env) if isinstance(tool, ServerTool) else ToolPage(target)
+        return _server_page(target, tool, env, found) if isinstance(
+            tool, ServerTool) else ToolPage(target)
     if target.kind == "python":
         form = python.tools[target.name].input_schema
     else:
         definition = dict(_added(python, setup))[target.name]
         form = definition.get("input_schema") or definition.get("parameters")
-    return ToolPage(target, inputs=_rows_in(form), form=form)
+    return ToolPage(target, inputs=rows_in(form), form=form)
 
 
 def _web_page(target: ToolTarget, tool: WebTool, env: Mapping[str, str]) -> ToolPage:
@@ -146,19 +148,25 @@ def _web_page(target: ToolTarget, tool: WebTool, env: Mapping[str, str]) -> Tool
                 ("query", always.query), ("header", always.headers), ("body", always.body))
             for name, value in values.items()
         ],
-        keys=_key_rows(tool.keys, env), gives_back=taken_rows(tool.take),
+        keys=key_rows(tool.keys, env), gives_back=taken_rows(tool.take),
         form=WebServiceTool(tool, {}).definition["input_schema"],
     )
 
 
-def _server_page(target: ToolTarget, tool: ServerTool, env: Mapping[str, str]) -> ToolPage:
+def _server_page(
+    target: ToolTarget, tool: ServerTool, env: Mapping[str, str], found: ProjectChecker
+) -> ToolPage:
+    server = tool.server
+    files = found.server_files[server.name]
     return ToolPage(
-        target, inputs=_rows_in(tool.inputs), calls=tool.calls, service=tool.server.label,
-        keys=_key_rows(tool.keys, env), gives_back=taken_rows(tool.take), form=dict(tool.inputs),
+        target, inputs=rows_in(tool.inputs), calls=tool.calls, service=tool.server.label,
+        keys=key_rows(tool.keys, env), gives_back=taken_rows(tool.take), form=dict(tool.inputs),
+        server={"name": server.name, "label": server.label,
+                "address": files[0] if len(files) > 1 else server.name},
     )
 
 
-def _key_rows(keys: Iterable[Key], env: Mapping[str, str]) -> list[dict[str, Any]]:
+def key_rows(keys: Iterable[Key], env: Mapping[str, str]) -> list[dict[str, Any]]:
     rows = []
     for key in keys:
         problem = key_problem(key, env.get(key.variable))
@@ -190,36 +198,51 @@ def _shown(value: Any) -> str:
 _KINDS = {"string": "text", "boolean": "yes or no", "number": "number", "integer": "number"}
 
 
-def _rows_in(form: Any) -> list[dict[str, Any]] | None:
-    """Describe the inputs of a Python tool, as well as their types say."""
+def rows_in(form: Any) -> list[dict[str, Any]] | None:
+    """Describe the inputs of a tool, as well as their types say.
+
+    A server can send anything here. What can't be described has no kind.
+    """
     parts = form.get("properties") if isinstance(form, Mapping) else None
     if not isinstance(parts, Mapping):
         return None
-    needed = form.get("required") or []
+    needed = form.get("required")
+    needed = needed if isinstance(needed, list) else []
     return [
         {
             "name": str(name), "kind": _kind_of(part), "about": str(part.get("description") or ""),
-            "choices": [str(each) for each in _main(part).get("enum", ())],
+            "choices": [str(each) for each in _listed(_main(part), "enum")],
             "optional": name not in needed,
         }
-        for name, part in parts.items() if isinstance(part, Mapping)
+        for name, given in parts.items() for part in [given if isinstance(given, Mapping) else {}]
     ]
 
 
 def _main(part: Mapping[str, Any]) -> Mapping[str, Any]:
     """Look past "or nothing", which Python types often have."""
-    options = [each for each in part.get("anyOf") or () if each.get("type") != "null"]
-    return options[0] if len(options) == 1 else part
+    options = [each for each in _listed(part, "anyOf")
+               if not isinstance(each, Mapping) or each.get("type") != "null"]
+    return options[0] if len(options) == 1 and isinstance(options[0], Mapping) else part
+
+
+def _listed(part: Mapping[str, Any], name: str) -> list[Any]:
+    found = part.get(name)
+    return found if isinstance(found, list) else []
 
 
 def _kind_of(part: Mapping[str, Any]) -> str | None:
     part = _main(part)
-    if all(isinstance(each, str) for each in part.get("enum") or (None,)):
+    if all(isinstance(each, str) for each in _listed(part, "enum") or (None,)):
         return "choice"
-    if part.get("type") == "array":
-        items = part.get("items") or {}
-        return "list" if items.get("type") == "string" and "enum" not in items else None
-    return None if "enum" in part else _KINDS.get(str(part.get("type")))
+    kind = part.get("type")
+    if isinstance(kind, list):
+        others = [each for each in kind if each != "null"]
+        kind = others[0] if len(others) == 1 else None
+    if kind == "array":
+        items = part.get("items")
+        return "list" if isinstance(items, Mapping) and items.get("type") == "string" and (
+            "enum" not in items) else None
+    return None if "enum" in part else _KINDS.get(str(kind))
 
 
 async def try_python(registry: ToolRegistry, name: str, values: Mapping[str, Any]) -> Called:
