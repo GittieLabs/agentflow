@@ -309,7 +309,9 @@ export interface RunSummary {
 }
 
 export interface StepRecord {
-  status: "running" | "completed" | "failed" | "cancelled";
+  status: "running" | "completed" | "failed" | "cancelled" | "not_chosen";
+  /** For a choice: the paths it took, or none if no path fitted, the steps those lead to, and why. */
+  chose?: { paths: string[]; to: string[]; why: string };
   input: string;
   output: string;
   error: string | null;

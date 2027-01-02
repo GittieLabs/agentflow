@@ -7,7 +7,7 @@ export const BOX = { width: 200, height: 76 };
 /** Room on a line for the button that adds a step there. */
 export const PLUS = 42;
 const BELOW = 26; // Room for the button under the lowest step
-const LABEL = { letter: 8, widest: 120, rule: 170, height: 22 };
+const LABEL = { letter: 8, widest: 120, rule: 170, height: 22, outcome: 106 }; // The last is for "(not chosen)", under a rule
 
 export interface Point {
   x: number;
@@ -41,15 +41,16 @@ export function labelOf({ carries, flaws, label }: Line): string {
 const wide = (label: string, isRule = false) => (label ? Math.min(isRule ? LABEL.rule : LABEL.widest, label.length * LABEL.letter + 10) : 0);
 
 /** Arrange steps in columns, left to right, with lines that go round them and room for labels, and for adding steps. */
-export function layout(steps: Step[], adding = false): Layout {
+export function layout(steps: Step[], adding = false, outcomes = false): Layout {
   const graph = new dagre.graphlib.Graph()
     .setGraph({ rankdir: "LR", nodesep: adding ? 32 : 24, edgesep: 24, ranksep: 64 })
     .setDefaultEdgeLabel(() => ({}));
   for (const { id } of steps) graph.setNode(id, { ...BOX });
-  const found = lines(steps).map((line) => ({ ...line, label: labelOf(line), room: wide(labelOf(line), line.label !== undefined) }));
-  for (const { from, to, label, room } of found) {
+  const found = lines(steps).map((line) => ({ ...line, label: labelOf(line), room: wide(labelOf(line), line.label !== undefined), isRule: line.label !== undefined }));
+  for (const { from, to, label, room, isRule } of found) {
     graph.setEdge(from, to, {
-      width: room + (adding ? PLUS : 0), height: adding ? PLUS : label ? LABEL.height : 0, labelpos: "c",
+      width: Math.max(room, isRule && outcomes ? LABEL.outcome : 0) + (adding ? PLUS : 0), labelpos: "c",
+      height: adding ? PLUS : label ? LABEL.height * (isRule && outcomes ? 2 : 1) : 0,
     });
   }
   dagre.layout(graph);

@@ -70,6 +70,7 @@ export function Timeline({ steps, run, times, approvals, shown, now, selected, o
       </button>
     </li>
   );
+  const left = steps.filter(({ id }) => run.steps[id]?.status === "not_chosen").length;
   const ticks = scale(total / 1000);
   return (
     <section className="timeline" aria-labelledby="times">
@@ -90,11 +91,12 @@ export function Timeline({ steps, run, times, approvals, shown, now, selected, o
             ))}
           </span>
         ), took(each.to - each.from)))}
-        {steps.filter(({ id }) => !times[id]).map(({ id }) => {
+        {steps.filter(({ id }) => !times[id] && run.steps[id]?.status !== "not_chosen").map(({ id }) => {
           const why = run.status === "running" ? "Waiting" : "Not run";
           return row(id, why.toLowerCase(), null, why);
         })}
       </ol>
+      {left > 0 && <p className="quiet">{left} step{left > 1 ? "s weren't" : " wasn't"} on the chosen path.</p>}
       {ran.some(({ waited }) => waited.length) && <p className="key-wait">Waiting for approval</p>}
     </section>
   );

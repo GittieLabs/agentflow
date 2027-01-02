@@ -141,6 +141,7 @@ returns:
   amount: number
 ---
 sorter""",
+    "context/agents/answerer.prompt.md": "---\nname: answerer\ndescription: Answers a customer\n---\nanswerer",
     "context/workflows/support.workflow.md": """---
 name: Support
 description: Answers a customer, by what the message is about
@@ -156,9 +157,9 @@ nodes:
         when: {value: sort.artifacts.team, is: [technical]}
         to: fix
     otherwise: reply
-  - {id: refund, agent: editor, inputs: {message: __initial__.text}, next: reply}
-  - {id: fix, agent: editor, inputs: {message: __initial__.text}, next: reply}
-  - {id: reply, agent: editor, inputs: {money: refund.text, repair: fix.text, asked: __initial__.text}}
+  - {id: refund, agent: answerer, inputs: {message: __initial__.text}, next: reply}
+  - {id: fix, agent: answerer, inputs: {message: __initial__.text}, next: reply}
+  - {id: reply, agent: answerer, inputs: {money: refund.text, repair: fix.text, asked: __initial__.text}}
 ---
 """,
     "context/workflows/repeat.workflow.md": """---
