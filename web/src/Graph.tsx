@@ -69,7 +69,7 @@ const whatItDoes = ({ agent, handler, choice }: Step) =>
   (choice ? "Choice" : agent ? `Agent: ${agent}` : handler ? `Python: ${handler}` : "Nothing chosen");
 
 function StepBox({ data: { step, shown, marks: said, selected, onSelect, pulling, canStart, faded, onAdd } }: NodeProps<StepNode>) {
-  const words = step.choice
+  const words = step.title !== undefined ? [step.title, shown?.words ?? step.note, shown ? step.note : ""] : step.choice
     ? [step.id, whatItDoes(step), [shown?.words, ...said].filter(Boolean).join(", ")] : [step.id, shown?.words ?? whatItDoes(step), said.join(", ")];
   const look = `step ${shown?.state ?? ""} ${step.repeats ? "repeats" : ""} ${step.choice ? "chooses" : ""} ${faded ? "faded" : ""}`;
   const from = pulling?.from ?? null;
@@ -88,7 +88,7 @@ function StepBox({ data: { step, shown, marks: said, selected, onSelect, pulling
         className={from !== null && from !== step.id ? "goal" : ""} onClick={() => pulling?.pressStep(step.id)}
       />
       {onSelect ? (
-        <button type="button" className={`${look} nodrag nopan`} title={title} aria-pressed={selected} onClick={() => onSelect(step.id)}>
+        <button type="button" className={`${look} nodrag nopan`} title={title} aria-pressed={step.title === undefined ? selected : undefined} onClick={() => onSelect(step.id)}>
           {content}
         </button>
       ) : <div className={look} title={title}>{content}</div>}
@@ -200,7 +200,7 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
   };
   const nodes: StepNode[] = steps.map((step, index) => ({
     id: step.id, type: "step", position: boxes[index]!, ...SIZED,
-    data: { step, shown: shown?.[step.id], marks: marks(steps, step.id), selected: selected === step.id,
+    data: { step, shown: shown?.[step.id], marks: step.title === undefined ? marks(steps, step.id) : [], selected: selected === step.id,
       onSelect: onSelect && ((id) => { stop(); onSelect(id); }),
       pulling: drawing && pulling, canStart: !!drawing?.canStart(step.id),
       onAdd: () => drawing!.onAdd({ after: step.id, branch: step.next.length > 0 }),

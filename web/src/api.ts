@@ -24,6 +24,9 @@ export interface Step {
   repeats_for?: From | null;
   /** How a choice is made, and what each line from it says. Null or missing for other steps. */
   choice?: { take: Choice["take"]; lines: { to: string; label: string }[] } | null;
+  /** Shown in place of its id and what it does, when it isn't a step but a place for a message. */
+  title?: string;
+  note?: string;
 }
 
 /** One at a time with others like it, as soon as it's ready, or together with a group. */
@@ -76,7 +79,7 @@ export interface Project {
   servers: ServerTarget[];
   domains: DomainTarget[];
   /** Whether a message can be sent to the project itself. Null without domains. */
-  asking: { problems: Problem[]; otherwise: Member | null; has_router: boolean; git?: GitFile | null } | null;
+  asking: { problems: Problem[]; otherwise: Member | null; has_router: boolean; /** Of what says where messages go. */ file: string | null; git?: GitFile | null } | null;
   problems: Problem[];
   texts: TextTarget[];
   /** The last version of everything that was deleted, newest first. */
@@ -350,7 +353,8 @@ export interface WorkflowConfig {
 
 export interface RunSummary {
   id: string;
-  kind: Kind;
+  /** "ask" until it has chosen what answers. Its target is then empty. */
+  kind: Kind | "ask";
   target: string;
   message: string;
   status: RunStatus;
@@ -385,6 +389,10 @@ export interface Run extends Omit<RunSummary, "waiting"> {
   graph: Step[];
   /** Missing from runs saved before 0.21.0, and empty without Git. */
   files?: FileUsed[];
+  /** Where its message went, if it began by choosing. Missing before 0.26.0. */
+  asked?: Asked[] | null;
+  /** Values that it lacked. */
+  needs?: string[];
 }
 
 /** Which version of a file a run used. */
@@ -420,7 +428,7 @@ export interface RunState {
 
 /** What to run, before it is started. */
 export interface Draft {
-  kind: Kind;
+  kind: Kind | "ask";
   target: string;
   message: string;
   variables: Record<string, string>;

@@ -57,6 +57,7 @@ class Asking:
     problems: list[Problem]
     otherwise: dict[str, str] | None
     has_router: bool
+    file: str | None = None  # The router's
     git: GitFile | None = None  # Of the router
 
 
@@ -166,7 +167,7 @@ def asking_of(found: ProjectChecker) -> Asking | None:
     top = found.top_level()
     return Asking(
         found.problems_for_asking(), _place(top.otherwise) if top.otherwise else None,
-        found.asking.router_file is not None,
+        found.asking.router_file is not None, found.asking.router_file,
     ) if top else None
 
 

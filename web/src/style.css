@@ -240,6 +240,10 @@ figcaption { margin-bottom: 0.4rem; overflow-wrap: anywhere; }
 .went, .rule-list { display: grid; gap: 0.6rem; }
 .went li { padding-left: 0.9rem; border-left: 4px solid var(--run); overflow-wrap: anywhere; }
 .went li > p:first-child { font-weight: 650; }
+.places { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); }
+.places details summary { cursor: pointer; font-weight: 650; }
+.places details ul { display: grid; gap: 0.75rem; margin-top: 0.75rem; overflow-wrap: anywhere; }
+.places details ul ul { padding-left: 1rem; border-left: 4px solid var(--edge); }
 .found { display: grid; gap: 0.75rem; }
 .found:empty { display: none; }
 .goes-to { display: grid; gap: 0.5rem; justify-items: start; }
