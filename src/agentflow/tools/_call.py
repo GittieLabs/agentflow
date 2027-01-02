@@ -11,71 +11,36 @@ import codecs
 import contextlib
 import copy
 import functools
-import html
 import http
-import ipaddress
 import json
-import logging
 import re
-import socket
 import ssl
 import time
 import zlib
-from collections.abc import Awaitable, Callable, Iterator, Mapping
-from contextvars import ContextVar
-from dataclasses import dataclass
+from collections.abc import Mapping
 from typing import Any
-from urllib.parse import quote, quote_plus, unquote, urlencode
+from urllib.parse import quote, unquote, urlencode
 
 import httpx
 
 from agentflow.results import INPUTS, ResultError, check_values, form_of, joined
+from agentflow.tools._safe import (
+    LONGEST_ERROR,
+    MOST_BYTES,
+    Called,
+    Hider,
+    Resolve,
+    ToolFailed,
+    allowed,
+    cut,
+    quiet,
+)
 from agentflow.tools._take import TakeError, take
 from agentflow.tools.web_service import WebTool, as_sent, key_problems, names_in
 
-HIDDEN = "[hidden]"
-MOST_BYTES = 1_000_000
-MOST_CHARACTERS = 20_000  # That a model reads
-LONGEST_ERROR = 2_000
 _CONNECT_SECONDS = 5  # Before the next address is tried
-
-# Cloud servers hand out their own passwords at these. Link-local ones are found by their kind
-_NEVER = frozenset(map(ipaddress.ip_address, (
-    "fd00:ec2::254", "fd20:ce::254", "100.100.100.200", "192.0.0.192", "168.63.129.16",
-)))
-_NEVER_NETWORKS = tuple(map(ipaddress.ip_network, ("0.0.0.0/8", "240.0.0.0/4")))
-# What OrbStack calls this computer in a container, as host.docker.internal
-_ORBSTACK = ipaddress.ip_network("0.250.250.254/32")
-_PRIVATE = (_ORBSTACK, *map(ipaddress.ip_network, (
-    "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7",
-)))
-_WITH_V4_AT_THE_END = tuple(map(ipaddress.ip_network, ("64:ff9b::/96", "::/96")))
-_6TO4 = ipaddress.ip_network("2002::/16")
 _FILES = ("image/", "audio/", "video/", "font/", "application/pdf", "application/zip",
           "application/octet-stream")
-
-Resolve = Callable[[str, int], Awaitable[list[str]]]
-
-
-class ToolFailed(Exception):
-    """A tool couldn't do what it was asked. The message never has a key in it."""
-
-    def __init__(self, message: str, status: int | None = None) -> None:
-        super().__init__(message)
-        self.status = status  # If the service answered
-
-
-@dataclass(frozen=True)
-class Called:
-    """What happened when a tool was used. Keys are hidden in all of it."""
-
-    status: int | None  # None if nothing answered
-    seconds: float
-    answer: Any  # From JSON, or else text
-    text: str  # What the model reads, or why it failed
-    failed: bool
-    cut: int = 0  # How many characters the model isn't given
-
 
 class WebServiceTool:
     """Calls one service, as one tool's file says."""
@@ -86,8 +51,8 @@ class WebServiceTool:
         self.tool = tool
         self._env = {key.variable: env.get(key.variable, "") for key in tool.keys}
         self._problems = key_problems(tool, env)
-        self._resolve = resolve or _look_up
-        self._forms = _forms(self._env.values())
+        self._resolve = resolve
+        self._hider = Hider(self._env.values())
 
     @property
     def definition(self) -> dict[str, Any]:
@@ -116,17 +81,15 @@ class WebServiceTool:
         status, answer = None, None
         try:
             request, private_only = self._request(values)
-            with _quiet():
+            with quiet():
                 status, text = await self._answer(request, private_only)
             answer, text = self._read(text)
             shown, failed = self._for_model(answer, text), False
         except (ToolFailed, TakeError) as exc:
             shown, failed = self._hide(str(exc)), True
             status = status or getattr(exc, "status", None)
-        cut = max(0, len(shown) - MOST_CHARACTERS)
-        if cut:
-            shown = f"{shown[:MOST_CHARACTERS]}\n\n[{cut:,} more characters aren't shown]"
-        return Called(status, round(time.monotonic() - began, 3), answer, shown, failed, cut)
+        shown, left_out = cut(shown)
+        return Called(status, round(time.monotonic() - began, 3), answer, shown, failed, left_out)
 
     # ── The request ──────────────────────────────────────────────────────────
 
@@ -217,7 +180,8 @@ class WebServiceTool:
         tool, began = self.tool, False
         try:
             async with asyncio.timeout(tool.seconds):
-                addresses = await self._allowed(request.url, private_only)
+                addresses = await allowed(
+                    request.url.host, _port(request.url), private_only, self._resolve)
                 async with httpx.AsyncHTTPTransport(
                     verify=_certificates() if request.url.scheme == "https" else False
                 ) as transport:
@@ -235,24 +199,6 @@ class WebServiceTool:
         except Exception as exc:  # Their messages can have an address in them, with its key
             problem = self._in_words(exc, began)
         raise ToolFailed(problem)
-
-    async def _allowed(self, url: httpx.URL, private_only: bool) -> list[str]:
-        """Return the addresses a name leads to, if all of them may be called."""
-        port = url.port or (443 if url.scheme == "https" else 80)
-        try:
-            found = await self._resolve(url.host, port)
-        except (OSError, UnicodeError, OverflowError):
-            found = []
-        if not found:
-            raise ToolFailed(f"Couldn't find {url.host}. Check the address.") from None
-        if not all(map(may_be_called, found)):
-            raise ToolFailed(f"{url.host} leads to an address that tools may not call.")
-        if private_only and not all(map(is_private, found)):
-            raise ToolFailed(
-                f"{url.host} isn't on this computer or a private network, so a key is only sent to "
-                "it over https. Start the address with https://."
-            )
-        return list(dict.fromkeys(found))
 
     async def _connect(
         self, transport: httpx.AsyncHTTPTransport, request: httpx.Request, addresses: list[str]
@@ -322,7 +268,7 @@ class WebServiceTool:
         except (ValueError, RecursionError):
             hidden = self._hide(text)
             return hidden, hidden
-        hidden = self._hide_in(answer)
+        hidden = self._hider.within(answer)
         # A key can be written in JSON with codes that only reading it finds
         return hidden, self._hide(text) if hidden == answer else json.dumps(hidden, ensure_ascii=False)
 
@@ -339,91 +285,7 @@ class WebServiceTool:
     # ── Keys ─────────────────────────────────────────────────────────────────
 
     def _hide(self, text: str) -> str:
-        return self._forms.sub(HIDDEN, text) if self._forms else text
-
-    def _hide_in(self, value: Any) -> Any:
-        if isinstance(value, str):
-            return self._hide(value)
-        if isinstance(value, list):
-            return [self._hide_in(item) for item in value]
-        if isinstance(value, dict):
-            return {self._hide(name): self._hide_in(item) for name, item in value.items()}
-        if isinstance(value, (int, float)) and not isinstance(value, bool) and (
-            self._hide(str(value)) != str(value)
-        ):
-            return HIDDEN
-        return value
-
-
-def _forms(values: Any) -> re.Pattern[str] | None:
-    """Return a pattern for keys in every way that a service might repeat them."""
-    forms: set[str] = set()
-    for value in filter(None, values):
-        escaped = {value, json.dumps(value)[1:-1], json.dumps(value, ensure_ascii=False)[1:-1]}
-        escaped |= {form.replace("/", "\\/") for form in escaped}
-        escaped |= {json.dumps(form)[1:-1] for form in escaped}
-        forms |= escaped | {
-            quote(value, safe=""), quote(value), quote_plus(value), html.escape(value),
-            html.escape(value, quote=False),
-        }
-    if not forms:
-        return None
-    # Longest first, as one may be inside another. Codes such as %2F can also be written small
-    longest = sorted(forms, key=len, reverse=True)
-    return re.compile("|".join([
-        *(re.sub(r"%[0-9A-F]{2}", lambda found: f"(?i:{found[0]})", re.escape(form))
-          for form in longest),
-        *("".join(map(_in_any_code, value)) for value in sorted(filter(None, values), key=len, reverse=True)),
-    ]))
-
-
-def _in_any_code(char: str) -> str:
-    """Return a pattern for one character of a key, as some services write only a few in codes."""
-    # At most 4, or a long run of backslashes would take very long to search
-    units = char.encode("utf-16-be").hex()
-    json_code = "".join(rf"\\{{1,4}}u{units[at:at + 4]}" for at in range(0, len(units), 4))
-    percent = "".join(f"%{byte:02x}" for byte in char.encode())
-    return (rf"(?:\\{{0,4}}{re.escape(char)}|(?i:{json_code}|&#0*{ord(char)};|&#x0*{ord(char):x};|{percent})"
-            rf"|{re.escape(html.escape(char))})")
-
-
-# ── Addresses ────────────────────────────────────────────────────────────────
-
-
-def may_be_called(address: str) -> bool:
-    """Whether tools may call an address, whichever way it is written."""
-    return not any(
-        ip in _NEVER or ip.is_link_local or ip.is_multicast or ip.is_unspecified
-        or (ip not in _ORBSTACK and any(
-            ip in network for network in _NEVER_NETWORKS if network.version == ip.version
-        ))
-        for ip in _all_forms(address)
-    )
-
-
-def is_private(address: str) -> bool:
-    """Whether an address is this computer, or on a private network."""
-    ip = _all_forms(address)[-1]
-    return any(ip in network for network in _PRIVATE if network.version == ip.version)
-
-
-def _all_forms(address: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
-    """Return an address, and the older kind of address that is inside it, if there is one."""
-    ip = ipaddress.ip_address(address.partition("%")[0])
-    if isinstance(ip, ipaddress.IPv4Address) or ip.is_loopback or ip.is_unspecified:
-        return [ip]
-    if ip.ipv4_mapped:
-        return [ip, ip.ipv4_mapped]
-    if any(ip in network for network in _WITH_V4_AT_THE_END):
-        return [ip, ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)]
-    if ip in _6TO4:
-        return [ip, ipaddress.IPv4Address(int(ip) >> 80 & 0xFFFFFFFF)]
-    return [ip]
-
-
-async def _look_up(name: str, port: int) -> list[str]:
-    found = await asyncio.get_running_loop().getaddrinfo(name, port, type=socket.SOCK_STREAM)
-    return [str(each[4][0]) for each in found]
+        return self._hider.text(text)
 
 
 @functools.lru_cache(maxsize=1)
@@ -485,6 +347,10 @@ def _decoded(response: httpx.Response, body: bytes) -> str | None:
         return body.decode("cp1252", errors="replace")
 
 
+def _port(url: httpx.URL) -> int:
+    return url.port or (443 if url.scheme == "https" else 80)
+
+
 def _pairs(values: Mapping[str, Any]) -> list[tuple[str, str]]:
     """Return values as a form has them. A list has its name again for each item."""
     return [
@@ -508,26 +374,3 @@ def _version() -> str:
     import agentflow  # Not at the top, because it imports this
 
     return agentflow.__version__
-
-
-# ── Logs ─────────────────────────────────────────────────────────────────────
-
-_calling: ContextVar[bool] = ContextVar("calling", default=False)
-
-
-def _not_ours(record: logging.LogRecord) -> bool:
-    return not _calling.get()
-
-
-for _name in ("httpcore.connection", "httpcore.http11", "httpcore.http2", "httpcore.proxy"):
-    logging.getLogger(_name).addFilter(_not_ours)
-
-
-@contextlib.contextmanager
-def _quiet() -> Iterator[None]:
-    """Keep what is sent and received out of the log, where keys would be written."""
-    token = _calling.set(True)
-    try:
-        yield
-    finally:
-        _calling.reset(token)

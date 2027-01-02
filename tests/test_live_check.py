@@ -113,6 +113,6 @@ async def test_a_model_that_did_not_call_the_service_proves_nothing():
 
 
 async def test_a_key_that_the_model_was_given_is_a_failure(monkeypatch):
-    monkeypatch.setattr("agentflow.tools._call.WebServiceTool._hide", lambda self, value: value)
+    monkeypatch.setattr("agentflow.tools._safe.Hider.text", lambda self, text: text)
     with pytest.raises(AssertionError, match="KEY"):
         await checks(Caller()).web_service()
