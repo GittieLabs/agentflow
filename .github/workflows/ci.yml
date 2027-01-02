@@ -11,8 +11,10 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.11", "3.12"]
+        # Only a list, as GitHub would add "without" to a 3.12 that is set elsewhere
         include:
+          - python-version: "3.11"
+          - python-version: "3.12"
           - python-version: "3.12"
             without: mcp
 
