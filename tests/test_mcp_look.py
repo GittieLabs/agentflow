@@ -184,3 +184,56 @@ async def test_inputs_inside_inputs(page, library, levels):
     async with page() as open_page:
         found = await look(open_page)
     assert found["problem"] or [each["state"] for each in found["tools"]][0] == "same"
+
+
+# ── Before it is saved ───────────────────────────────────────────────────────
+
+
+async def opened(page, kind, name):
+    response = await page.post("/api/edit/open", kind=kind, start={"source": "file", "name": name})
+    return {"kind": kind, "start": {"source": "file", "name": name}, "hash": response.json()["hash"]}
+
+
+async def test_looking_at_a_new_server(page, library):
+    edit = {"kind": "server", "start": {"source": "new"}, "hash": None, "changes": {
+        "name": "city", "address": library.address}}
+    async with page() as open_page:
+        response = await open_page.post("/api/servers/look", edit=edit)
+        found = response.json()
+        assert found["problem"] is None
+        assert [(each["name"], each["state"]) for each in found["tools"]][:1] == [("city_search_books", "new")]
+        edit["changes"]["address"] = "nowhere"
+        assert (await open_page.post("/api/servers/look", edit=edit)).status_code == 422
+    assert not (open_page.project.folder / "context/tools/city.server.md").exists()
+
+
+async def test_looking_with_changes(page, library):
+    async with page(files={SERVER: server_file("http://127.0.0.1:1/mcp")}) as open_page:
+        edit = {**await opened(open_page, "server", "library"), "changes": {
+            "name": "city", "address": library.address}}
+        found = (await open_page.post("/api/servers/look", edit=edit)).json()
+        assert (found["tools"][0]["name"], found["tools"][0]["state"]) == ("library_search_books", "same")
+        edit = {**await opened(open_page, "server", "files"), "changes": {"command": "rm"}}
+        assert (await open_page.post("/api/servers/look", edit=edit)).status_code == 422
+
+
+async def test_what_was_seen_can_be_saved(page, library):
+    async with page() as open_page:
+        edit = await opened(open_page, "server", "library")
+        seen = (await look(open_page))["tools"][1]
+        rows = (await open_page.post("/api/edit/open", kind="server", start=edit["start"])).json()["values"]["tools"]
+        rows.append({"tool": seen["tool"], "was": None, "name": seen["name"], "label": seen["title"],
+                     "about": seen["about"], "inputs": seen["form"]})
+        response = await open_page.post("/api/edit/save", **edit, changes={"tools": rows})
+        assert response.status_code == 200, response.text
+        assert (await look(open_page))["tools"][1]["state"] == "same"
+
+
+async def test_trying_a_tool_with_changes(page, library):
+    library.answers["search_books"] = text("x", structuredContent={"n": 1, "m": 2})
+    async with page() as open_page:
+        edit = {**await opened(open_page, "tool", "library_search_books"), "changes": {
+            "take": [{"name": "", "from": "m", "each": None}]}}
+        response = await open_page.post("/api/tools/try", edit=edit, inputs={"query": "tea"})
+        assert response.status_code == 200, response.text
+        assert response.json()["text"] == "2"

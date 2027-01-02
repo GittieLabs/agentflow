@@ -1,4 +1,4 @@
-"""Changing a project's agents, shared text and workflows, for people who don't edit files.
+"""Changing a project's agents, shared text, workflows, tools and servers, for people who don't edit files.
 
 An edit is some changed fields, and what to start from. It is turned into new
 file contents in memory, and the whole project is checked with those in place.
@@ -10,7 +10,7 @@ import difflib
 import hashlib
 import re
 import threading
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -20,6 +20,19 @@ from pydantic import ValidationError
 from agentflow.config.parser import parse_prompt_string
 from agentflow.config.schemas import AgentConfig
 from agentflow.project.checks import ALWAYS_FILLED_IN, ProjectChecker, name_of
+from agentflow.project.chosen_tools import (
+    NOT_READ,
+    SERVER_FIELDS,
+    Chosen,
+    can_read_rows,
+    chosen_from,
+    ended,
+    kept_changes,
+    new_tool,
+    removed_from,
+    row_of,
+    wrong_tools,
+)
 from agentflow.project.config_files import ConfigFiles
 from agentflow.project.describe import workflow_target
 from agentflow.project.git import GitFile
@@ -28,7 +41,7 @@ from agentflow.project.problems import Problem
 from agentflow.project.python_files import SETUP_FILE
 from agentflow.project.runs import HIDDEN
 from agentflow.project.saving import FileChange, NotSaved, Version, Versions, write_all
-from agentflow.project.settings import PROVIDER_TYPES, ProjectSettings, value_problem
+from agentflow.project.settings import PROVIDER_TYPES, SETTINGS_FILE, ProjectSettings, value_problem
 from agentflow.project.settings_text import (
     REMOVE,
     CantEdit,
@@ -55,13 +68,21 @@ from agentflow.project.tool_form import (
     wrong_rows,
 )
 from agentflow.results import INPUTS, RESULTS, Results, Words, name_problem, read_results, rows_of, setting_of
-from agentflow.tools.web_service import KEY_IN_TEXT, NOTHING_SAID, names_in
+from agentflow.tools.mcp_server import (
+    KEY_IN_NOTES,
+    NOT_INSTALLED,
+    McpServer,
+    ServerTool,
+    is_same,
+    is_server_tool,
+)
+from agentflow.tools.web_service import KEY_IN_TEXT, NOTHING_SAID, WebTool, names_in
 from agentflow.workflow.node import is_plain_text
 
 if TYPE_CHECKING:
     from agentflow.project.project import Project
 
-EditKind = Literal["agent", "text", "workflow", "tool"]
+EditKind = Literal["agent", "text", "workflow", "tool", "server"]
 LIMITS = ("max_tokens", "max_tool_rounds", "max_total_tokens", "max_seconds")
 LISTS = ("tools", "require_approval", "context_files")
 _TOOL_LISTS = ("tools", "require_approval", "requireApproval")
@@ -74,18 +95,18 @@ RUNS_TO_LEARN_FROM = 50
 _AGENT_ENDING, _TEXT_ENDING = ".prompt.md", ".context.md"
 _FIELDS: dict[EditKind, tuple[str, ...]] = {
     "agent": AGENT_FIELDS, "text": TEXT_FIELDS, "workflow": WORKFLOW_FIELDS,
-    "tool": TOOL_FIELDS,
+    "tool": TOOL_FIELDS, "server": SERVER_FIELDS,
 }
 _PLACES = {
     "agent": ("agents", _AGENT_ENDING), "workflow": ("workflows", ".workflow.md"),
-    "tool": ("tools", ".tool.md"),
+    "tool": ("tools", ".tool.md"), "server": ("tools", ".server.md"),
 }
 _AGENT_NAME = re.compile(r"[^\W_][\w -]{0,59}")
 _TEXT_NAME = re.compile(r"[^\W_][\w-]{0,59}")
 _HOLDS_A_KEY = "This contains an API key, so it can't be shown or edited here."
-
-
-_NOT_READ = "This change couldn't be read."
+_IN_SETTINGS = f"This is set in {SETTINGS_FILE}."
+_SERVERS_WORDS = "These are the server's words."
+_FROM_A_SERVER = ("approval", "label", "name", "seconds", "take")  # What people choose about such a tool
 
 
 class NotThere(KeyError):
@@ -108,7 +129,7 @@ class Start:
 
 @dataclass(frozen=True)
 class Edit:
-    """Changes to one agent, shared text, workflow or tool. None means going back to the default."""
+    """Changes to one agent, shared text, workflow, tool or server. None means going back to the default."""
 
     kind: EditKind
     start: Start
@@ -127,7 +148,7 @@ class Use:
 
 @dataclass(frozen=True)
 class Editable:
-    """An agent, shared text, workflow or tool, as its file has it, with secrets hidden."""
+    """An agent, shared text, workflow, tool or server, as its file has it, with secrets hidden."""
 
     kind: EditKind
     name: str
@@ -246,6 +267,16 @@ class _Opened:
     current: str | None  # What is there now
     text: str  # What the edit starts from
     name: str | None  # What it is called now, if that is known
+    is_program: bool = False  # A server whose settings are in agentflow.yaml
+    chosen: tuple[Chosen, ...] = ()  # A server's tools, which are edited with it
+
+    @property
+    def hash(self) -> str | None:
+        """What tells whether anything that an edit could change has changed."""
+        if self.current is None:
+            return None
+        return hash_of("\0".join([
+            self.current, *(part for tool in self.chosen for part in (tool.file, tool.text))]))
 
 
 @dataclass(frozen=True)
@@ -297,11 +328,13 @@ class Editor:
             locked.pop("name", None)
         file = found.show(opened.path) if opened.path and opened.current is not None else None
         problems = [p for p in found.problems if p.file == file] if start.source == "file" else []
-        if kind == "tool":
+        if opened.is_program and file:
+            problems = found.server_problems_in(file, name or "")
+        if kind in ("tool", "server"):
             problems = _at_rows(problems, file, values)
         return Editable(
             kind=kind, name=name or "", file=file,
-            hash=None if opened.current is None else hash_of(opened.current),
+            hash=opened.hash,
             values=self._project._hide_in(values), others=self._project._hide_in(others),
             problems=self._project._hide(problems), locked=locked,
             unreadable=None if unreadable is None else self._project.runs.hide(unreadable),
@@ -430,10 +463,20 @@ class Editor:
             found = self._inspect()
             opened = self._open(found, kind, Start("file", name))
             assert opened.path is not None and opened.current is not None
-            if hash_of(opened.current) != hash:
+            if opened.hash != hash:
                 raise Changed
+            if opened.is_program:
+                raise NotSaved(f"This is set in {SETTINGS_FILE}, so it can't be deleted here.")
             file = found.show(opened.path)
-            if opened.name and not self._same_name(found, kind, opened.name, file):
+            last = opened.name and not self._same_name(found, kind, opened.name, file)
+            if kind == "server":
+                chosen = opened.chosen if last else ()
+                if used := list(self._tools_used(found, chosen)):
+                    raise NotSaved(f"{' '.join(used)[:-1]}, so this can't be deleted.")
+                self._write([FileChange(path, text, None, why="deleted") for path, text in (
+                    (opened.path, opened.current), *((tool.path, tool.text) for tool in chosen))])
+                return
+            if opened.name and last:
                 uses, in_the_way = self._uses(found, kind, opened.name)
                 if files := [*(use.file for use, _, _ in uses), *in_the_way]:
                     raise NotSaved(f"This is used in {', '.join(files)}, so it can't be deleted.")
@@ -442,8 +485,11 @@ class Editor:
     def versions(self, kind: EditKind, name: str) -> list[Version]:
         """Return the earlier versions of something, newest first."""
         found = self._inspect()
-        path = self._open(found, kind, Start("file", name)).path
+        opened = self._open(found, kind, Start("file", name))
+        path = opened.path
         assert path is not None
+        if opened.is_program:
+            return []
         return self._versions.of(path.relative_to(found.root))
 
     def deleted(self) -> list[Version]:
@@ -474,6 +520,8 @@ class Editor:
     def _open(self, found: ProjectChecker, kind: EditKind, start: Start) -> _Opened:
         if start.source == "new":
             return _Opened(None, None, "", None)
+        if kind == "server" and start.source == "copy":  # Two would differ in nothing but their names
+            raise NotThere(start.name)
         if start.source == "version":
             version = self._versions.find(start.version or "")
             if version is None or version.kind != kind:
@@ -481,7 +529,14 @@ class Editor:
             path, text = found.root / version.path, self._versions.text(version)
         elif kind != "text":
             try:
-                path = found.paths[found.files_for(kind, start.name or "")[1][0]]
+                called, files = found.files_for(kind, start.name or "")
+                if files[0] == SETTINGS_FILE:
+                    if called != start.name:  # Several programs share it
+                        raise KeyError(start.name)
+                    path = found.folder / SETTINGS_FILE
+                    text = _read(path)
+                    return _Opened(path, text, text, called, True, self._chosen(found, called))
+                path = found.paths[files[0]]
             except KeyError as exc:
                 raise NotThere(start.name) from exc
             text = _read(path)
@@ -493,7 +548,13 @@ class Editor:
         if start.source == "copy":
             return _Opened(None, None, text, None)
         current = _read(path) if path.exists() else None
-        return _Opened(path, current, text, self._name_now(found, kind, path, current))
+        name = self._name_now(found, kind, path, current)
+        return _Opened(
+            path, current, text, name,
+            chosen=self._chosen(found, name) if kind == "server" and name else ())
+
+    def _chosen(self, found: ProjectChecker, server: str) -> tuple[Chosen, ...]:
+        return tuple(chosen_from(found, server, _read))
 
     def _name_now(
         self, found: ProjectChecker, kind: EditKind, path: Path, current: str | None
@@ -524,6 +585,9 @@ class Editor:
         The last is the text of a file whose settings can't be read.
         """
         names = _FIELDS[kind]
+        if opened.is_program:
+            return {"tools": [row_of(tool) for tool in opened.chosen]}, {}, {
+                name: _IN_SETTINGS for name in names if name != "tools"}, None
         why = ""
         try:
             _plain(opened.text)
@@ -546,9 +610,11 @@ class Editor:
             others = {name: value for name, value in settings.items() if name not in names}
             values["body"] = body
         wrong = {}
-        if kind == "tool":
+        if kind in ("tool", "server"):
             rows, wrong = values_of(values)
             values |= rows
+        if kind == "server":
+            values["tools"] = [row_of(tool) for tool in opened.chosen]
         if "returns" in values:
             try:
                 values["returns"] = [
@@ -563,6 +629,9 @@ class Editor:
         if wrong:
             locked = {**wrong, **locked}
             values |= {name: [] for name in wrong}
+        if kind == "tool" and is_server_tool(settings):
+            locked |= {name: _SERVERS_WORDS for name in (*TOOL_FIELDS, "server", "tool", "schema")
+                       if name not in _FROM_A_SERVER and name not in locked}
         if kind == "workflow":
             nodes = others.pop("nodes", None)
             try:
@@ -594,8 +663,7 @@ class Editor:
             if edit.start.source == "file" and edit.hash:  # It was there before
                 raise Changed from exc
             raise
-        now = None if opened.current is None else hash_of(opened.current)
-        if now != edit.hash:
+        if opened.hash != edit.hash:
             raise Changed
         try:
             return self._work_out(found, opened, edit)
@@ -615,6 +683,7 @@ class Editor:
         left: list[str] = []  # Other files with the name it had
         moved = opened.current is not None and path != opened.path
         planned = [FileChange(path, None if moved else opened.current, text, why="edited")]
+        rows: dict[str, str] = {}  # Where a server's tools are in the form, by file
         if moved:
             assert opened.path is not None
             planned.append(
@@ -624,7 +693,13 @@ class Editor:
         )  # A broken file is known by its file name, which nothing meant to use
         results = self._results_renamed(before, opened, changes, text) if (
             edit.kind == "agent") else {}
-        if opened.name and (renamed or results):
+        if edit.kind == "server":
+            renamed = renamed and not opened.is_program
+            follows = bool(renamed) and not self._same_name(
+                before, "server", opened.name or "", before.show(opened.path or path))
+            others, rows = self._with_tools(before, opened, name, follows, changes.get("tools"))
+            planned += others
+        elif opened.name and (renamed or results):
             planned += self._follow(
                 before, edit.kind, opened.name, name if renamed else opened.name, results)
         if renamed and opened.name:
@@ -637,6 +712,8 @@ class Editor:
         blocked = self._blocking(before, after, opened, edit, before.show(path), changes)
         known = {_same_problem(problem) for problem in before.problems}
         touched = {before.show(change.path) for change in planned} | {before.show(path)}
+        if opened.is_program:
+            touched.discard(SETTINGS_FILE)
         users = [name] if edit.kind == "agent" else [
             agent for agent, (_, config, _) in after.agents.items()
             if edit.kind == "text" and name in after.texts_used(config)
@@ -651,6 +728,8 @@ class Editor:
         ):
             tries = [Tryable(name, workflow_target(after, name).variables)]
         matter = after.problems_for(edit.kind, name) if edit.kind in ("agent", "workflow") else []
+        if opened.is_program:
+            matter = after.server_problems_in(SETTINGS_FILE, name)
         problems = [
             problem for problem in after.problems
             if problem in matter or problem.file in touched or _same_problem(problem) not in known
@@ -658,6 +737,12 @@ class Editor:
         if left and opened.name:
             problems += self._now_used(before, edit.kind, opened.name, left)
         says = []
+        if edit.kind == "server":
+            values = {**self._fields("server", _Opened(path, None, text, None))[0], **changes}
+            problems = [
+                replace(each, setting=rows[each.file]) if each.file in rows else each
+                for each in _at_rows(problems, before.show(path), values)]
+            says = _server_says(before, after, before.show(path), opened, changes.get("tools"))
         if edit.kind == "tool":
             if renamed and opened.name and not left:
                 problems += _mentions(after, opened.name)
@@ -690,10 +775,16 @@ class Editor:
         problems = []
         changes = {}
         for name, value in edit.changes.items():
-            if name not in allowed:
-                wrong = "This can't be changed here."
-            elif name in locked:
+            if name in locked:
                 wrong = locked[name]
+            elif name not in allowed:
+                wrong = "This can't be changed here."
+            elif name == "tools" and edit.kind == "server":
+                mistakes = self._wrong_tools(found, opened, value)
+                problems += [_mistake(each, why, found, opened.path) for each, why in mistakes]
+                if not mistakes:
+                    changes[name] = value
+                continue
             elif name == "steps":
                 steps, wrong_steps = self._steps(found, opened, value, locked)
                 problems += wrong_steps
@@ -702,7 +793,7 @@ class Editor:
                 continue
             elif name in ("always", "keys", "take"):
                 value = [] if value is None and name != "take" else value
-                mistakes = [("", _NOT_READ)] if not can_read(name, value) else list(
+                mistakes = [("", NOT_READ)] if not can_read(name, value) else list(
                     wrong_rows(name, value, self._not_allowed))
                 problems += [
                     _mistake(f"{name}.{place}" if place else name, why, found, opened.path)
@@ -745,7 +836,7 @@ class Editor:
         """Return a workflow's changed steps, or None if they are the same, and mistakes."""
         nodes = read_settings(opened.text)[0].get("nodes") if opened.text else None
         if not isinstance(changes, dict):
-            return None, [_mistake("steps", _NOT_READ, found, opened.path)]
+            return None, [_mistake("steps", NOT_READ, found, opened.path)]
         changed = changes.get("changed")
         problems = [
             _mistake(f"nodes.{step}.{SETTINGS.get(name, name)}", why, found, opened.path)
@@ -780,7 +871,7 @@ class Editor:
         if not readable or any(name not in names for name in was) or (
             any(was.count(name) > 1 for name in was)
         ):
-            return [], [_mistake(setting, _NOT_READ, found, opened.path)]
+            return [], [_mistake(setting, NOT_READ, found, opened.path)]
         wrong = [
             _mistake(f"{setting}.{place}", message, found, opened.path)
             for place, message in self._wrong_rows(rows, words.one, words)
@@ -836,7 +927,7 @@ class Editor:
         """Say why a field can't have a value."""
         if why := self._not_allowed(value):
             return why
-        if name == "name" and kind == "tool":
+        if name == "name" and kind in ("tool", "server"):
             if not value:
                 return "Give it a name."
             problem = name_problem(str(value), of_part=True)
@@ -892,6 +983,8 @@ class Editor:
             return _text_key(found.root, path), path
 
         path = opened.path
+        if opened.is_program and opened.name and path:
+            return opened.name, path
         settings = (_settings_of(text) or {}) if _is_as_kept(edit) else read_settings(text)[0]
         files = _files(found, edit.kind)
         folder_name, ending = _PLACES[edit.kind]
@@ -902,17 +995,65 @@ class Editor:
                 raise _Refused(
                     _mistake("name", f"Another {edit.kind} has this name.", found, path))
         if path is None:
-            slug = name if edit.kind == "tool" else (
+            slug = name if edit.kind in ("tool", "server") else (
                 re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or edit.kind)
-            names = [slug, *(f"{slug}-{number}" for number in range(2, 1000))]
-            folder = found.root / folder_name
-            used = {
-                other.name.lower() for other in (folder.iterdir() if folder.is_dir() else ())
-            }
-            path = folder / next(
-                f"{each}{ending}" for each in names if f"{each}{ending}".lower() not in used
-            )
+            path = _free_path(found.root / folder_name, slug, ending)
         return name, path
+
+    def _wrong_tools(
+        self, found: ProjectChecker, opened: _Opened, rows: Any
+    ) -> list[tuple[str, str]]:
+        """Return what is wrong with the tools chosen from a server, and where."""
+        chosen = list(opened.chosen)
+        if opened.name and len(found.server_files[opened.name]) > 1:
+            return [("tools", f"Two servers are called '{opened.name}'. Rename one first.")]
+        twice = next((each.name for each in chosen if len(found.tool_files[each.name]) > 1), None)
+        if twice:
+            return [("tools", f"Two tools are called '{twice}'. Rename one first.")]
+        if not can_read_rows(rows, chosen):
+            return [("tools", NOT_READ)]
+        taken = {name.lower() for name in _files(found, "tool")}
+        wrong = [(f"tools.{place}", why)
+                 for place, why in wrong_tools(rows, chosen, taken, self._not_allowed)]
+        return wrong + [
+            ("tools", f"{used[:-1]}, so it can't be removed.")
+            for used in self._tools_used(found, removed_from(chosen, rows))]
+
+    def _tools_used(self, found: ProjectChecker, tools: Iterable[Chosen]) -> Iterator[str]:
+        """Say who uses each of some tools, if anyone does."""
+        for tool in tools:
+            uses, in_the_way = self._uses(found, "tool", tool.name)
+            if users := [*(use.name for use, _, _ in uses), *in_the_way]:
+                yield f"{' and '.join(users)} use{'s' if len(users) == 1 else ''} {tool.name}."
+
+    def _with_tools(
+        self, found: ProjectChecker, opened: _Opened, server: str, renamed: bool,
+        rows: list[dict[str, Any]] | None,
+    ) -> tuple[list[FileChange], dict[str, str]]:
+        """Return the changes to a server's tools, and where each is in the form, by its file."""
+        chosen, changes, places, problems = list(opened.chosen), [], {}, []
+        for number, done in kept_changes(chosen, rows, server, renamed):
+            place = "name" if number is None else f"tools.{number}"
+            if isinstance(done, CantEdit):
+                problems.append(_mistake(place, str(done), found, None))
+                continue
+            changes.append(done)
+            if number is not None:
+                places[found.show(done.path)] = place
+        for number, row in enumerate(rows or ()):
+            if row.get("was"):
+                continue
+            path = _free_path(found.root / _PLACES["tool"][0], row["name"], _PLACES["tool"][1])
+            try:
+                changes.append(FileChange(path, None, new_tool(row, server), why="edited"))
+            except CantEdit as exc:
+                problems.append(_mistake(f"tools.{number}", str(exc), found, None))
+            places[found.show(path)] = f"tools.{number}"
+        if problems:
+            raise _Refused(*problems)
+        changes += [FileChange(tool.path, tool.text, None, why="deleted")
+                    for tool in removed_from(chosen, rows)]
+        return changes, places
 
     def _follow(
         self, found: ProjectChecker, kind: EditKind, old: str, new: str,
@@ -1046,7 +1187,14 @@ class Editor:
             might, and can't be changed.
         """
         uses: list[tuple[Use, Path, list[SettingPath]]] = []
-        in_the_way = []
+        in_the_way: list[str] = []
+        if kind == "server":  # By way of its tools
+            for tool in {each: None for each, files in found.tool_files.items()
+                         if any(found.server_of.get(file) == name for file in files)}:
+                more, mentions = self._uses(found, "tool", tool)
+                uses += [each for each in more if each[0] not in [use for use, _, _ in uses]]
+                in_the_way += [each for each in mentions if each not in in_the_way]
+            return uses, in_the_way
 
         def look(user: Any, paths: list[Path]) -> None:
             for path in paths:
@@ -1106,11 +1254,12 @@ class Editor:
             "text": True, "agent": opened.name in before.agents,
             "workflow": file in before.sound_workflows,
             "tool": before.tools_by_file.get(file) is not None,
+            "server": opened.is_program or before.servers_by_file.get(file) is not None,
         }[edit.kind]
         blocking = []
         for problem in after.problems:
-            if problem.severity != "error":
-                continue
+            if problem.severity != "error" or problem.message == NOT_INSTALLED:
+                continue  # Nothing in a project's files can put that right
             new = _same_problem(problem) not in known
             setting = (problem.setting or "").split(".")[0]
             setting = "require_approval" if setting == "requireApproval" else setting
@@ -1135,8 +1284,8 @@ class Editor:
         moved = {change.moved_to: change for change in changes if change.moved_to}
         shown = []
         for each in changes:
-            if each.after is None:
-                continue
+            if each.after is None and each.moved_to:
+                continue  # Shown with where it goes
             old = moved.get(each.path)
             before = old.before if old else each.before
             shown.append(ShownChange(
@@ -1152,7 +1301,8 @@ class Editor:
 def _files(found: ProjectChecker, kind: EditKind) -> dict[str, list[str]]:
     """Return the files that define each agent, workflow or tool."""
     if kind != "tool":
-        return found.agent_files if kind == "agent" else found.workflow_files
+        return {"agent": found.agent_files, "server": found.server_files}.get(
+            kind, found.workflow_files)
     # Two tools can't have the same name, whatever kind they are
     files = {**{name: [SETUP_FILE] for name in found.from_setup},
              **{name: [file] for name, file in found.python_tools.items()}}
@@ -1166,7 +1316,8 @@ def _at_rows(
     """Say where the problems of a tool's file are in the form."""
     return [
         problem if problem.file != file
-        else replace(problem, setting="body") if problem.message in (NOTHING_SAID, KEY_IN_TEXT)
+        else replace(problem, setting="body") if problem.message in (
+            NOTHING_SAID, KEY_IN_TEXT, KEY_IN_NOTES)
         else replace(problem, setting=place_of(problem.setting, values)) if problem.setting
         else problem
         for problem in problems
@@ -1189,16 +1340,48 @@ def _says(
     old, new = before.tools_by_file.get(was or ""), after.tools_by_file.get(file)
     if new is None:
         return []
-    known = {(key.variable, key.header, key.query, old.service) for key in old.keys} if old else set()
-    says = list(dict.fromkeys(
-        f"Sends {key.variable} to {new.service}." for key in new.keys
-        if (key.variable, key.header, key.query, new.service) not in known
-    ))
+    says = [] if isinstance(new, ServerTool) else _sends(
+        None if isinstance(old, ServerTool) else old, new)
     if not new.approval and (old is None or old.approval):
         users = sorted(agent for agent, (_, config, _) in after.agents.items() if name in config.tools)
         says.append("It will run without asking, for every agent that uses it"
                     f"{': ' if users else ''}{', '.join(users)}.")
     return says
+
+
+def _sends(old: WebTool | McpServer | None, new: WebTool | McpServer) -> list[str]:
+    """Say which keys would go where they didn't before."""
+    known = {(key.variable, key.header, key.query, old.service) for key in old.keys} if old else set()
+    return list(dict.fromkeys(
+        f"Sends {key.variable} to {new.service}." for key in new.keys
+        if (key.variable, key.header, key.query, new.service) not in known
+    ))
+
+
+def _server_says(
+    before: ProjectChecker, after: ProjectChecker, file: str, opened: _Opened,
+    rows: list[dict[str, Any]] | None,
+) -> list[str]:
+    """Say where a server's keys would go, and what would happen to its tools."""
+    new = after.servers_by_file.get(file)
+    says = _sends(None if opened.current is None else before.servers_by_file.get(file), new) if new else []
+    says += [f"Adds the tool {row['name']}." for row in rows or () if not row.get("was")]
+    for tool in opened.chosen:
+        now = after.tools_by_file.get(tool.file)
+        if isinstance(now, ServerTool) and not (
+            tool.now and is_same(tool.now, now.about, now.inputs)
+        ):
+            says.append(f"Changes what the model is told about {tool.name}.")
+    return says + [
+        f"Removes the tool {tool.name}." for tool in removed_from(list(opened.chosen), rows)]
+
+
+def _free_path(folder: Path, name: str, ending: str) -> Path:
+    """Return where a new file can go."""
+    names = [name, *(f"{name}-{number}" for number in range(2, 1000))]
+    used = {other.name.lower() for other in (folder.iterdir() if folder.is_dir() else ())}
+    return folder / next(
+        f"{each}{ending}" for each in names if f"{each}{ending}".lower() not in used)
 
 
 def _touched(opened: _Opened, changes: Mapping[str, Any]) -> set[str]:
@@ -1229,7 +1412,9 @@ def _apply(edit: Edit, opened: _Opened, changes: Mapping[str, Any]) -> str:
     """Return a file's new text."""
     if _is_as_kept(edit):
         return opened.text
-    if edit.kind == "tool":
+    if opened.is_program:
+        return opened.text
+    if edit.kind in ("tool", "server"):
         return _apply_to_tool(edit, opened, changes)
     settings = {
         name: value for name, value in changes.items() if name not in ("body", "steps", "returns")
@@ -1258,6 +1443,9 @@ def _apply(edit: Edit, opened: _Opened, changes: Mapping[str, Any]) -> str:
 
 
 def _apply_to_tool(edit: Edit, opened: _Opened, changes: Mapping[str, Any]) -> str:
+    if edit.start.source == "new" and edit.kind == "server":
+        settings = {name: value for name, value in settings_from(changes).items() if value}
+        return ended(new_file(settings, changes.get("body") or "", spread=True))
     if edit.start.source == "new":
         return new_file(settings_for_new(changes), changes.get("body") or "", spread=True)
     _plain(opened.text)

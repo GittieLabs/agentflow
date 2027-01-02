@@ -37,6 +37,7 @@ SERVER_TOOL_SETTINGS = (
     "name", "label", "server", "tool", "schema", "take", "approval", "seconds",
 )
 PROGRAM_SETTINGS = ("command", "args", "env")
+NOT_INSTALLED = "The mcp package isn't installed."
 KEY_IN_NOTES = "These notes have something that looks like a key in them."
 
 # What a program is given that is no secret, such as a folder, a number or a word
@@ -67,6 +68,11 @@ class McpServer:
     def place(self) -> str:
         """What a person is told about where it is."""
         return self.address or "a program on this computer"
+
+    @property
+    def service(self) -> str:
+        """Where its keys go, as a browser would ask for it."""
+        return httpx.URL(self.address).netloc.decode() if self.address else ""
 
     @property
     def variables(self) -> tuple[str, ...]:
@@ -287,5 +293,5 @@ def key_in_arguments(args: Iterable[str]) -> bool:
 def package_problem() -> tuple[str, str] | None:
     """Say so if the package that speaks to servers isn't installed."""
     if importlib.util.find_spec("mcp") is None:
-        return "The mcp package isn't installed.", "Run: pip install 'gittielabs-agentflow[mcp]'"
+        return NOT_INSTALLED, "Run: pip install 'gittielabs-agentflow[mcp]'"
     return None
