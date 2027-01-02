@@ -45,6 +45,7 @@ Install the extras for the LLM providers you plan to use:
 | Extra | Install command | What it adds |
 |-------|----------------|--------------|
 | `serve` | `pip install "gittielabs-agentflow[serve]"` | [The browser page](../guides/browser.md) (`starlette`, `uvicorn`) |
+| `mcp` | `pip install "gittielabs-agentflow[mcp]"` | [Tools from MCP servers](../guides/servers.md) (`mcp`) |
 | `s3` | `pip install "gittielabs-agentflow[s3]"` | S3 storage backend (`boto3`) |
 | `vector` | `pip install "gittielabs-agentflow[vector]"` | Vector memory with Qdrant (`qdrant-client`) |
 | `orchestration` | `pip install "gittielabs-agentflow[orchestration]"` | Anthropic SDK for `ComplexityClassifier(api_key=...)`; not needed with `llm=` |

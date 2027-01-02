@@ -413,7 +413,8 @@ button.step { pointer-events: all; } /* React Flow turns this off for steps that
 .choose-tools .about:empty, .choose-tools .notes:empty { display: none; }
 .choose-tools .tick span { min-width: 0; }
 .lines { white-space: pre-line; }
-.setup .changed { display: grid; gap: 0.75rem; justify-items: start; grid-template-columns: minmax(0, 1fr); }
+.setup .changed { display: grid; gap: 0.75rem; grid-template-columns: minmax(0, 1fr); }
+.changed > button { justify-self: start; }
 .setup > section { display: grid; gap: 0.5rem; grid-template-columns: minmax(0, 1fr); }
 .setup > .look { justify-items: start; }
 .notice pre { white-space: pre-wrap; overflow-wrap: anywhere; }

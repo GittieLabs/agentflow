@@ -30,7 +30,7 @@ supports. The page gains features in an order where each release is useful alone
 | Send a message to the right domain, then agent or workflow | Yes (`router.prompt.md`, `*.domain.md`), but only from Python. Project runs don't use it | No | No |
 | Tools: Python functions | Yes, with `@tool` in `tools/`. Any agent can use them | 0.23.0, each with its own page | In Python |
 | Tools: a web service | Yes, since 0.23.0, from a file in `context/tools/` | 0.23.0 | 0.23.0 |
-| Tools: MCP | No | | |
+| Tools: MCP servers | Yes, since 0.24.0, from a file in `context/tools/`, or a program in `agentflow.yaml` | 0.24.0 | 0.24.0. Programs only in the file |
 | Which version of a file is in Git | Yes, read only | 0.21.0, with what to commit | |
 | Two agents or workflows with one name | No. It is a mistake, and a project runs neither. From Python, only the last file is used | 0.21.0, both are listed | 0.21.0, to rename or delete one |
 | Sessions and memory | From Python. Project runs start afresh each time | | |
@@ -145,8 +145,8 @@ before each use until someone turns that off. See the [design](2027-01-01-releas
 ### 0.24.0: Tools from MCP servers
 An address, or a command to start a server. Its tools are then listed to choose from, and each works like the other tools. This
 was part of 0.23.0, and was moved out because it has risks of its own: other people's tools, and commands that run on the computer.
-Its [design](2027-01-01-release-0.24.0-design.md) proposes that only `agentflow.yaml` can have a command, that a tool which its server changed stops until
-someone has looked, and that servers that need you to sign in with an account come later.
+In its [design](2027-01-01-release-0.24.0-design.md), only `agentflow.yaml` can have a command, a tool which its server changed stops until
+someone has looked, and servers that need you to sign in with an account come later.
 
 ### 0.25.0: Choose a path
 A choice step sends the run down one path or several, by rules on named values, or by asking a model. There is always an

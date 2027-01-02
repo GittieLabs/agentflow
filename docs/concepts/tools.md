@@ -53,6 +53,7 @@ def web_search(query: Annotated[str, "Search query"]) -> str:
 
 In a [project](../guides/projects.md), decorated functions in `tools/` are registered for you. A project can also have tools that call a
 web service, [made in the page or in a file](../guides/tools.md), without code.
+Agents can also use the tools of an [MCP server](../guides/servers.md).
 
 ### Registering Dispatchers
 

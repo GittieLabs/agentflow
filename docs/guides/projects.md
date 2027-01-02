@@ -53,7 +53,15 @@ providers:                    # optional: other services
     type: openai
     base_url: http://localhost:11434/v1
     api_key_env: LOCAL_API_KEY
+
+servers:                      # optional: programs that offer tools
+  files:
+    command: uvx
+    args: [example-files-server==1.4.0, ./documents]
+    env: [FILES_TOKEN]
 ```
+
+The programs under `servers` are explained in [A server that is a program](servers.md#a-server-that-is-a-program).
 
 `provider` and `model` are for agents that don't name their own. An agent that names only a model uses
 the project's provider. An agent that names a different provider must also name a model. If nothing says
@@ -103,7 +111,8 @@ tools: [search_documents]
 - With the `agentflow` command, tools can read keys from `.env` with `os.environ`. From Python, load them
   yourself first, with `dotenv.load_dotenv("my-project/.env")`.
 
-To call a web service without writing a function, [make a tool for it](tools.md) in `context/tools/`.
+To call a web service without writing a function, [make a tool for it](tools.md) in `context/tools/`. To use tools that someone else offers, [connect an
+MCP server](servers.md).
 
 `@handler` marks a function for a workflow's `handler` steps. It takes the message and earlier outputs,
 and returns text, a `NodeOutput`, or nothing:

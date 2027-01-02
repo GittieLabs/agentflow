@@ -3,6 +3,8 @@
 An agent can only do what its [tools](../concepts/tools.md) let it do. In the page, you can make a tool that calls a web service, try it,
 and give it to any agent, without writing code. Tools written in Python are in the same list.
 
+If the service has an MCP server, [connect that](servers.md) instead. It describes its tools itself.
+
 Start the page first, as in [Using a Project in Your Browser](browser.md).
 
 ![A tool's page, with its description, what it needs, what it calls and who uses it](../images/browser-tool.png)
@@ -11,7 +13,7 @@ Start the page first, as in [Using a Project in Your Browser](browser.md).
 
 This finds where a place is, with [Open-Meteo](https://open-meteo.com/en/docs/geocoding-api).
 
-1. Choose **New tool** in the sidebar.
+1. Choose **New tool** in the sidebar, then **A web service**.
 2. **What it's called:** `Find a place`. Agents then know it as `find_a_place`.
 3. **What it does:** `Finds a city's country, population and time zone.` The model reads this to decide when to use the tool.
 4. **Address:** paste `https://geocoding-api.open-meteo.com/v1/search?name={city}&count=1`.

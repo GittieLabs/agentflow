@@ -1,7 +1,9 @@
 """The checks that people run with their own keys, here with a stand-in for the model."""
+import argparse
 import importlib.util
 import json
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -116,3 +118,28 @@ async def test_a_key_that_the_model_was_given_is_a_failure(monkeypatch):
     monkeypatch.setattr("agentflow.tools._safe.Hider.text", lambda self, text: text)
     with pytest.raises(AssertionError, match="KEY"):
         await checks(Caller()).web_service()
+
+
+async def test_using_an_mcp_server():
+    pytest.importorskip("mcp.server", exc_type=ImportError)
+    assert "the model never saw it" in await checks(Caller()).mcp_server()
+
+
+async def test_a_made_up_answer_of_an_mcp_server_is_a_failure():
+    pytest.importorskip("mcp.server", exc_type=ImportError)
+    with pytest.raises(AssertionError, match="code"):
+        await checks(Caller(says="It is 12345678.")).mcp_server()
+
+
+async def test_without_the_package_it_says_what_to_install(monkeypatch):
+    monkeypatch.setitem(sys.modules, "mcp.server", None)
+    with pytest.raises(live_check.NotInstalled, match="pip install"):
+        await checks(Caller()).mcp_server()
+
+
+async def test_a_missing_package_is_not_a_failure(monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "mcp.server", None)
+    monkeypatch.setitem(live_check.PROVIDERS, "pretend", (lambda **options: Caller(), "KEY", "pretend"))
+    args = argparse.Namespace(provider="pretend", model=None, base_url=None, params={}, temperature=0.7)
+    await live_check.run(args, "a-pretend-key")
+    assert re.search(r"SKIPPED +mcp server", capsys.readouterr().out)

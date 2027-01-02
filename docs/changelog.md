@@ -2,6 +2,30 @@
 
 All notable changes to AgentFlow are documented here.
 
+## 0.24.0
+
+See [Connecting MCP Servers](guides/servers.md).
+
+Tools from MCP servers haven't been tried with a real model yet.
+
+### Added
+
+- **Tools from MCP servers, without code.** Add a server by its address, look at its tools, and choose the ones that agents can use. This needs
+  the new `mcp` extra, which new Docker projects have.
+- **Servers in the sidebar.** Each has a page with where it is, its keys, and its tools with who uses them.
+- **A tool that its server changed isn't used** until someone accepts the change. The page shows what it said before and what it says now.
+- **Servers that are programs,** set under `servers` in `agentflow.yaml`. The page shows the exact command, and can't add or change one.
+- **Keys stay in `.env`.** A server gets only the ones that are named for it, and they are removed from what it answers.
+- `agentflow check` finds mistakes in servers and their tools, without connecting to one or starting one.
+
+### Changed
+
+- **New tool** in the page first asks for the kind: a web service or an MCP server.
+- In a project, text in `context/tools/` whose name ends in `.server.md` is now read as a server.
+
+0.23.0 and earlier can't read a project that uses them, so everyone who runs one needs 0.24.0. For an existing Docker project, a server's page shows the line
+of the `Dockerfile` to change.
+
 ## 0.23.0
 
 See [Connecting Web Services](guides/tools.md).
