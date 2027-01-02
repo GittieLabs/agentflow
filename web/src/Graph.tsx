@@ -9,6 +9,7 @@ import { useDrawing, type Drawing, type Pulling } from "./drawing";
 import { fartherBack, marks } from "./flow";
 import type { Fill } from "./fill";
 import { BOX, layout, pathOf, type Layout, type Point } from "./layout";
+import { inWords } from "./steps";
 import { bringIn, fit, hold, inside, inView, move, reach, zoomBy, ZOOM, type View } from "./view";
 
 const EDGE = 6; // Room for the outline of a selected step
@@ -16,7 +17,7 @@ const SHOWN_FROM = 0.59; // The zoom below which there is no room for what is pr
 const NEAR = 24; // How wide a line is to press
 const STEP = 40; // How far an arrow key moves the diagram
 
-export type State = "waiting" | "running" | "held" | "completed" | "failed" | "cancelled" | "skipped";
+export type State = "waiting" | "running" | "held" | "completed" | "failed" | "cancelled" | "skipped" | "not_chosen";
 
 const WORDS: Record<State, string> = {
   waiting: "Waiting",
@@ -26,13 +27,15 @@ const WORDS: Record<State, string> = {
   failed: "Failed",
   cancelled: "Stopped",
   skipped: "Not run",
+  not_chosen: "Not chosen",
 };
 
-export function stepState(run: Run, step: Step, approvals: Approval[], total?: number): { state: State; words: string } {
+export function stepState(run: Run, step: Step, approvals: Approval[], total?: number): Shown {
   const record = run.steps[step.id];
   let state: State = record?.status ?? (run.status === "running" ? "waiting" : "skipped");
   if (state === "running" && approvals.some((approval) => approval.node === step.id)) state = "held";
   let words = WORDS[state];
+  if (record?.chose) return { state, words: tookIn(record.chose.paths), to: record.chose.to };
   if (record && step.repeats && total) {
     const busy = state === "running" || state === "held" ? 1 : 0;
     words += `, ${Math.min(record.iterations + busy, total)} of ${total}`;
@@ -40,10 +43,21 @@ export function stepState(run: Run, step: Step, approvals: Approval[], total?: n
   return { state, words };
 }
 
+/** What a choice took, in a few words. */
+export const tookIn = (paths: string[]) => `Took ${inWords(paths.length ? paths : ["otherwise"])}`;
+
 export interface Shown {
   state: State;
   words: string;
+  /** Where a choice led to, once it has been made. */
+  to?: string[];
 }
+
+/** Whether a line is known not to be on the path that a run took. */
+const isLeft = (shown: Record<string, Shown> | undefined, from: string, to: string) => {
+  const source = shown?.[from];
+  return source?.state === "not_chosen" || shown?.[to]?.state === "not_chosen" || (!!source?.to && !source.to.includes(to));
+};
 
 type StepNode = Node<{
   step: Step; shown?: Shown; marks: string[]; selected: boolean; onSelect?: (id: string) => void;
@@ -51,16 +65,17 @@ type StepNode = Node<{
   pulling?: Pulling; canStart: boolean; faded: boolean; onAdd?: () => void;
 }, "step">;
 
-const whatItDoes = ({ agent, handler }: Step) =>
-  (agent ? `Agent: ${agent}` : handler ? `Python: ${handler}` : "Nothing chosen");
+const whatItDoes = ({ agent, handler, choice }: Step) =>
+  (choice ? "Choice" : agent ? `Agent: ${agent}` : handler ? `Python: ${handler}` : "Nothing chosen");
 
 function StepBox({ data: { step, shown, marks: said, selected, onSelect, pulling, canStart, faded, onAdd } }: NodeProps<StepNode>) {
-  const words = [step.id, shown?.words ?? whatItDoes(step), said.join(", ")];
-  const look = `step ${shown?.state ?? ""} ${step.repeats ? "repeats" : ""} ${faded ? "faded" : ""}`;
+  const words = step.choice
+    ? [step.id, whatItDoes(step), [shown?.words, ...said].filter(Boolean).join(", ")] : [step.id, shown?.words ?? whatItDoes(step), said.join(", ")];
+  const look = `step ${shown?.state ?? ""} ${step.repeats ? "repeats" : ""} ${step.choice ? "chooses" : ""} ${faded ? "faded" : ""}`;
   const from = pulling?.from ?? null;
   const content = (
     <>
-      <span className="step-name">{words[0]}</span>
+      <span className="step-name">{step.choice && <Fork />}{words[0]}</span>
       <span className="step-words">{words[1]}</span>
       {words[2] && <span className="step-words">{words[2]}</span>}
     </>
@@ -90,6 +105,13 @@ function StepBox({ data: { step, shown, marks: said, selected, onSelect, pulling
   );
 }
 
+/** One line that becomes two. */
+const Fork = () => (
+  <svg className="fork" aria-hidden="true" width="18" height="14" viewBox="0 0 18 14" fill="none" stroke="currentColor" strokeWidth="2.5">
+    <path d="M0 7h5M5 7c4 0 4-5 8-5h4M5 7c4 0 4 5 8 5h4" />
+  </svg>
+);
+
 /** Not for the keyboard, which has “Add after” in the list. */
 const Plus = ({ title, className = "", style, onAdd }: { title: string; className?: string; style?: CSSProperties; onAdd: () => void }) => (
   <button type="button" className={`plus nodrag nopan ${className}`} style={style} title={title} aria-hidden="true" tabIndex={-1}
@@ -99,17 +121,18 @@ const Plus = ({ title, className = "", style, onAdd }: { title: string; classNam
   </button>
 );
 
-type LineEdge = Edge<{ points: Point[]; label: string; at: Point; flaws?: object; plus?: Point; pressable: boolean; onAdd?: () => void }, "line">;
+type LineEdge = Edge<{ points: Point[]; label: string; at: Point; flaws?: object; plus?: Point; pressable: boolean; taken?: boolean; left?: boolean; onAdd?: () => void }, "line">;
 
 function LineDrawing({ data, source, target }: EdgeProps<LineEdge>) {
-  const { points, label, at, flaws, plus, pressable, onAdd } = data!;
+  const { points, label, at, flaws, plus, pressable, taken, left, onAdd } = data!;
+  const outcome = taken && left ? "(not chosen)" : "";
   return (
     <>
       <BaseEdge path={pathOf(points)} interactionWidth={pressable ? NEAR : 0} />
       {label && (
         <EdgeLabelRenderer>
-          <span className={`line-label ${flaws ? "bad" : ""}`} title={label} style={{ transform: `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)` }}>
-            {label}
+          <span className={`line-label ${flaws ? "bad" : ""} ${taken ? "taken" : ""}`} title={`${label} ${outcome}`.trim()} style={{ transform: `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)` }}>
+            {label}{outcome && <> <span>{outcome}</span></>}
           </span>
         </EdgeLabelRenderer>
       )}
@@ -164,9 +187,10 @@ export const Graph = (props: Props) => <ReactFlowProvider><Diagram {...props} />
 function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine, fill, chosenStep, again = 0, held, fresh, said, drawing, buttons }: Props) {
   const frame = useRef<HTMLDivElement>(null);
   const adding = !!drawing;
+  const outcomes = !!shown;
   // Polling brings an equal graph each time, and arranging it is the slow part
   const shape = JSON.stringify(steps);
-  const { boxes, lines, width, height } = useMemo(() => layout(JSON.parse(shape), adding), [shape, adding]);
+  const { boxes, lines, width, height } = useMemo(() => layout(JSON.parse(shape), adding, outcomes), [shape, adding, outcomes]);
   const moved = useRef(() => {});
   const pulling = useDrawing(drawing, steps, frame, () => moved.current());
   const stop = () => {
@@ -184,13 +208,16 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
     },
   }));
   const pressable = !!onSelectLine;
+  const isChoice = (id: string) => !!steps.find((step) => step.id === id)!.choice;
   const chosen = (from: string, to: string) => (selectedLine?.[0] === from && selectedLine[1] === to ? "chosen" : "");
   const edges: LineEdge[] = lines.map(({ from, to, carries, ...data }) => {
     const reached = shown?.[to]?.state ?? "waiting";
+    const taken = isChoice(from);
+    const left = isLeft(shown, from, to);
     return {
       id: JSON.stringify([from, to]), source: from, target: to, type: "line",
-      data: { ...data, pressable, ...(drawing?.canStart(from) && { onAdd: () => drawing.onAdd({ after: from, before: to }) }) },
-      className: `${chosen(from, to)} ${fresh?.[0] === from && fresh[1] === to ? "new" : ""} ${reached === "skipped" ? "waiting" : reached} ${carries?.length === 0 ? "order" : ""}`,
+      data: { ...data, pressable, taken, left, ...(drawing?.canStart(from) && { onAdd: () => drawing.onAdd({ after: from, before: to }) }) },
+      className: `${chosen(from, to)} ${fresh?.[0] === from && fresh[1] === to ? "new" : ""} ${left ? "left" : reached === "skipped" ? "waiting" : reached} ${taken ? "taken" : carries?.length === 0 ? "order" : ""}`,
     };
   });
   const place = (id: string) => boxes.find((box) => box.id === id)!;
@@ -201,7 +228,7 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
     const points = [{ x: start.x + BOX.width, y: start.y + BOX.height / 2 }, { x: end.x, y: end.y + BOX.height / 2 }];
     edges.unshift({
       id: JSON.stringify([from, to, "farther"]), source: from, target: to, type: "line", // While editing, what it passes is changed in the step's form
-      className: `farther ${drawing ? "still" : ""} ${chosen(from, to)}`,
+      className: `farther ${isLeft(shown, from, to) ? "left" : ""} ${drawing ? "still" : ""} ${chosen(from, to)}`,
       data: { points, label: "", at: points[0]!, pressable: pressable && !drawing },
     });
   }
@@ -259,8 +286,9 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
       {said !== undefined && <p className="said" role="status">{said}</p>}
       <div className="below">
         <Key
-          passes={lines.some(({ carries }) => carries?.length)} order={lines.some(({ carries }) => carries?.length === 0)}
-          farther={farther.length > 0}
+          passes={lines.some(({ carries }) => carries?.length)} order={lines.some(({ from, carries }) => carries?.length === 0 && !isChoice(from))}
+          taken={lines.some(({ from }) => isChoice(from))}
+          farther={farther.length > 0} left={lines.some(({ from, to }) => isLeft(shown, from, to))}
         />
         {look.partly && <div className="map" aria-hidden="true" onPointerDown={look.moved}><MiniMap pannable position="bottom-right" /></div>}
       </div>
@@ -272,12 +300,14 @@ function Diagram({ steps, shown, selected, onSelect, selectedLine, onSelectLine,
 export const Marks = ({ of }: { of: string[] }) => (of.length ? <> <span className="marks">{of.join(", ")}</span></> : null);
 
 /** What the lines mean, for those that are there. */
-function Key({ passes, order, farther }: { passes: boolean; order: boolean; farther: boolean }) {
-  if (!passes && !order && !farther) return null;
+function Key({ passes, order, taken, farther, left }: Record<"passes" | "order" | "taken" | "farther" | "left", boolean>) {
+  if (!passes && !order && !taken && !farther && !left) return null;
   return (
     <ul className="key" aria-label="What the lines mean">
       {passes && <li className="passes">Passes its output, or the result named on it</li>}
       {order && <li className="order"><strong>then:</strong> Only sets the order</li>}
+      {taken && <li className="taken">Taken when what is written on it fits</li>}
+      {left && <li className="left">Not on the chosen path</li>}
       {farther && <li className="farther">Also receives from further back</li>}
     </ul>
   );

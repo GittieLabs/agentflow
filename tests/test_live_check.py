@@ -75,7 +75,7 @@ async def test_it_says_when_the_provider_refused_the_form():
 
 
 def test_the_text_says_how_many_calls_it_makes():
-    assert re.search(r"about 20 short\s+model calls", live_check.__doc__)
+    assert re.search(r"about 25 short\s+model calls", live_check.__doc__)
 
 
 async def test_it_says_when_the_form_was_not_sent():
@@ -143,3 +143,25 @@ async def test_a_missing_package_is_not_a_failure(monkeypatch, capsys):
     args = argparse.Namespace(provider="pretend", model=None, base_url=None, params={}, temperature=0.7)
     await live_check.run(args, "a-pretend-key")
     assert re.search(r"SKIPPED +mcp server", capsys.readouterr().out)
+
+
+class Support:
+    """Sorts a message, and answers it. It can sort it wrongly."""
+
+    def __init__(self, team="billing"):
+        self.team = team
+
+    async def chat(self, messages, system="", answer_form=None, **options):
+        text = json.dumps({"team": self.team}) if "Sort" in system else "We will pay it back."
+        return AgentResponse(text=text, usage={"input_tokens": 1})
+
+
+async def test_choosing_a_path():
+    made = checks(Support())
+    assert await made.choose_a_path() == "took billing, and the step for technical didn't run"
+    assert made.total_tokens == 3
+
+
+async def test_a_wrong_path_is_a_failure():
+    with pytest.raises(AssertionError, match="technical"):
+        await checks(Support("technical")).choose_a_path()

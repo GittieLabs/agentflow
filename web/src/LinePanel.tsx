@@ -1,8 +1,10 @@
 /** What a line between two steps passes. It takes the place of the step's form. */
 import { useEffect, useRef } from "react";
 import type { Choices } from "./api";
+import { labelsOf } from "./choice";
 import { asStep, carried, flawsIn, inFull, OUTPUT } from "./flow";
-import { findFlaws, listIn, ResultName, resultsOf } from "./Sources";
+import { listIn, resultsOf } from "./giving";
+import { findFlaws, ResultName } from "./Sources";
 import { Group, Radio } from "./StepForm";
 import { inWords, pass, type EditedStep } from "./steps";
 
@@ -27,8 +29,16 @@ interface Props {
 
 const called = (names: string[], flaws?: Record<string, string>) => names.map((name) => (name === OUTPUT ? "its output" : inFull(name, flaws)));
 
+/** When a line from a choice is taken, or null if it comes from another step. */
+const takenFor = (steps: EditedStep[], from: string, to: string) => {
+  const choice = steps.find(({ id }) => id === from)?.choice;
+  return choice ? labelsOf(choice).find((line) => line.to === to)?.label ?? "" : null;
+};
+
 /** What a line passes, in a few words. */
 export function passes(steps: EditedStep[], choices: Choices, from: string, to: string): string {
+  const taken = takenFor(steps, from, to);
+  if (taken !== null) return taken === "otherwise" ? "taken otherwise" : `taken for ${taken}`;
   const following = asStep(steps.find(({ id }) => id === to)!, findFlaws(steps, choices));
   const carries = carried(from, following)!;
   return carries.length ? `passes ${called(carries, flawsIn(from, following)).join(", ")}` : "only sets the order";
@@ -39,7 +49,8 @@ export function LinePanel({ from, to, steps, choices, lockedInputs, lockedLine, 
   useEffect(() => {
     if (takesFocus) heading.current!.focus();
   }, [takesFocus, from, to]);
-  const { inputs, repeats } = steps.find(({ id }) => id === to)!;
+  const taken = takenFor(steps, from, to);
+  const { inputs, repeats, choice } = steps.find(({ id }) => id === to)!;
   const parts = inputs.filter(({ step }) => step === from);
   const [part] = parts;
   const name = part && listIn(from, part.value);
@@ -53,7 +64,15 @@ export function LinePanel({ from, to, steps, choices, lockedInputs, lockedLine, 
   return (
     <section className="detail step-form" aria-labelledby="line-heading">
       <h4 id="line-heading" ref={heading} tabIndex={-1}>From {from} to {to}</h4>
-      <Group legend="What it passes" id="passes" locked={lockedInputs}>
+      {taken !== null && (
+        <Group legend="When it is taken" id="passes">
+          <p className="lines">{taken}</p>
+          <p className="quiet">A choice passes nothing on. {choice ? "" : `What ${to} receives is chosen there.`}</p>
+          <button type="button" onClick={() => onOpen(from)}>Change how {from} chooses</button>
+        </Group>
+      )}
+      {taken === null && choice && <p>A choice receives nothing. Its rules look at earlier steps.</p>}
+      {taken === null && !choice && <Group legend="What it passes" id="passes" locked={lockedInputs}>
         {isMore ? (
           <>
             {list !== null && <p>{to} repeats for each item in {list}.</p>}
@@ -77,7 +96,7 @@ export function LinePanel({ from, to, steps, choices, lockedInputs, lockedLine, 
             <Radio name="passes" label="Nothing. It only sets the order." checked={!part} disabled={!!lockedInputs} onChange={() => set("nothing")} />
           </div>
         )}
-      </Group>
+      </Group>}
       <Group id="line" locked={lockedLine}>
         <div className="buttons">
           <button type="button" disabled={!!lockedLine} onClick={onAdd}>Add a step here</button>

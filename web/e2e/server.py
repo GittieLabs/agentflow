@@ -131,6 +131,37 @@ nodes:
   - {id: partners, agent: sender, mode: parallel}
 ---
 """,
+    "context/agents/sorter.prompt.md": """---
+name: sorter
+description: Decides who should answer
+returns:
+  team:
+    kind: choice
+    choices: [billing, technical, other]
+  amount: number
+---
+sorter""",
+    "context/agents/answerer.prompt.md": "---\nname: answerer\ndescription: Answers a customer\n---\nanswerer",
+    "context/workflows/support.workflow.md": """---
+name: Support
+description: Answers a customer, by what the message is about
+nodes:
+  - {id: sort, agent: sorter, next: which}
+  - id: which
+    choose: first
+    paths:
+      # Money first
+      - when: {value: sort.artifacts.team, is: [billing]}
+        to: refund
+      - name: Needs a fix
+        when: {value: sort.artifacts.team, is: [technical]}
+        to: fix
+    otherwise: reply
+  - {id: refund, agent: answerer, inputs: {message: __initial__.text}, next: reply}
+  - {id: fix, agent: answerer, inputs: {message: __initial__.text}, next: reply}
+  - {id: reply, agent: answerer, inputs: {money: refund.text, repair: fix.text, asked: __initial__.text}}
+---
+""",
     "context/workflows/repeat.workflow.md": """---
 name: Each one
 nodes:
@@ -299,7 +330,10 @@ class Pretend:
             await asyncio.sleep(600)
         await asyncio.sleep(0.3 if "busy" not in asked else 0)
         if answer_form:
-            return reply(json.dumps(filled(answer_form, "")))
+            answer = filled(answer_form, "")
+            if system.startswith("sorter"):
+                answer["team"] = "technical" if "broken" in asked else "billing"
+            return reply(json.dumps(answer))
         if system.startswith("sender") and rounds == 0:
             return reply("", ToolCall("same", "send_email", {
                 "to": "team@example.com", "body": "Hello all,\nthe report is ready.\u202e"}))

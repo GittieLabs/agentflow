@@ -1,0 +1,39 @@
+{
+ "choice": [
+  "is",
+  "is_not",
+  "left_out"
+ ],
+ "yes or no": [
+  "is",
+  "left_out"
+ ],
+ "number": [
+  "is",
+  "above",
+  "at_least",
+  "below",
+  "at_most",
+  "left_out"
+ ],
+ "text": [
+  "is",
+  "contains",
+  "left_out"
+ ],
+ "list": [
+  "has_items",
+  "left_out"
+ ],
+ "": [
+  "is",
+  "is_not",
+  "above",
+  "at_least",
+  "below",
+  "at_most",
+  "contains",
+  "has_items",
+  "left_out"
+ ]
+}

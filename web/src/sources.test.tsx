@@ -51,7 +51,7 @@ test("only what a step can have is offered", () => {
 test("a later step is offered only steps that have finished", () => {
   open("last");
   expect(options(from())).toEqual([
-    "The output of draft", "The output of cut", "The output of each", "A named result of cut",
+    "The run's message", "The output of draft", "The output of cut", "The output of each", "A named result of cut",
     "A named result of each", "Fixed text", "Nothing"]);
 });
 

@@ -2,6 +2,30 @@
 
 All notable changes to AgentFlow are documented here.
 
+## 0.25.0
+
+See [Choosing a path](guides/browser.md#choosing-a-path).
+
+Choices haven't been tried with a real model yet. `examples/live_check.py` now has a check for that.
+
+### Added
+
+- **Choose a path.** A new kind of step sends the run one way or another, by what earlier steps found. It uses no model. Add it with **+**, like any
+  other step, or write it [in the file](concepts/workflows.md#choosing-a-path).
+- **Rules from lists, without code.** They suit what they look at: one of a list, yes or no, a number, a list, or text. **Add a path for each answer**
+  fills in a whole choice at once.
+- **Runs show the path they took, and why.** Steps on other paths say "Not chosen", don't run and cost nothing.
+- **Every step can use the run's message,** not only the first ones.
+- `agentflow check` finds rules that can't fit, paths that are never taken, and steps that take something from one that doesn't always run.
+- The events `path_chosen` and `node_skipped`.
+
+### Changed
+
+- Deleting or disconnecting a step keeps comments in more places in the file.
+
+0.24.0 and earlier refuse a workflow that has a choice, so everyone who runs one needs 0.25.0. Workflows without one run as before, unless an
+ordinary step has a setting called `paths` or `otherwise`. That was a warning, and is now a mistake.
+
 ## 0.24.0
 
 See [Connecting MCP Servers](guides/servers.md).

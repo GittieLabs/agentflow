@@ -1,5 +1,5 @@
 /** Earlier states of an edit, and words for what changed between two of them. */
-import type { Source, Values } from "./api";
+import type { Choice, Source, Values } from "./api";
 import { inWords, RUN, type EditedStep } from "./steps";
 
 const MOST = 100;
@@ -80,6 +80,7 @@ function inLines(before: EditedStep[], after: EditedStep[]): string {
   const gone = line ? undefined : whatChanged({ steps: after }, { steps: before }).line;
   const [from, to] = line ?? gone ?? [];
   if (!from) return "";
+  if (after.find(({ id }) => id === from)?.choice) return line ? `${from} now has a path to ${to}.` : `${from} no longer leads to ${to}.`;
   const [was, is] = [before, after].map((steps) => steps.find(({ id }) => id === to)!);
   const receives = ({ inputs, repeats }: EditedStep) => [...inputs, repeats].some((source) => source?.step === from);
   if (line) {
@@ -116,6 +117,19 @@ function inSteps(before: EditedStep[], after: EditedStep[]): Change {
     some.filter(([from, to]) => !others.some((other) => other[0] === from && other[1] === to));
   const [was, now] = [lines(before), lines(after)];
   const [drawn, gone] = [only(now, was), only(was, now)];
+  // Its lines come and go with its paths. Steps that it leads to may say that they use the run's message
+  const chosen = after.flatMap((step, index) => (isEqual(step.choice ?? null, before[index]!.choice ?? null) ? [] : [index]));
+  const [one] = chosen;
+  if (one !== undefined) {
+    const { id, choice } = after[one]!;
+    const { choice: old } = before[one]!;
+    if (chosen.length > 1 || !choice || !old || [...drawn, ...gone].some(([from]) => from !== id)) return SOMETHING;
+    const typed = typedInChoice(old, choice);
+    return {
+      did: `change how ${id} chooses`, step: id, typing: typed && `choice ${one} ${typed}`,
+      ...(drawn.length === 1 && !gone.length && { line: drawn[0]! }),
+    };
+  }
   if (drawn.length + gone.length > 1) return SOMETHING;
   if (drawn[0]) return { did: `connect ${drawn[0][0]} to ${drawn[0][1]}`, step: drawn[0][1], typing: null, line: drawn[0] };
   if (gone[0]) return { did: `remove the connection from ${gone[0][0]} to ${gone[0][1]}`, step: gone[0][1], typing: null };
@@ -144,6 +158,21 @@ function inStep(before: EditedStep, after: EditedStep, index: number): Change {
   if (differs("when")) return change(`change when ${id} runs`);
   if (differs("stops_run")) return change(`change what happens if ${id} fails`);
   return SOMETHING;
+}
+
+/** Which name or value of a choice was typed in, if only one was. */
+function typedInChoice(before: Choice, after: Choice): string | null {
+  const texts = ({ paths }: Choice) => new Map(paths.flatMap(({ name, when }, path): [string, unknown][] => [
+    [`${path} name`, name], ...when.flatMap(({ values }, rule) => (values.length ? values : [""]).map((value, at): [string, unknown] => [`${path} ${rule} ${at}`, value])),
+  ]));
+  const shape = (choice: Choice) => ({
+    ...choice, paths: choice.paths.map((path) => ({ ...path, name: "", when: path.when.map((rule) => ({ ...rule, values: [] })) })),
+  });
+  const [was, now] = [texts(before), texts(after)];
+  const changed = [...now].filter(([place, value]) => was.get(place) !== value);
+  const [place, value] = changed[0] ?? [];
+  const isText = typeof value !== "boolean" && typeof was.get(place!) !== "boolean";
+  return changed.length === 1 && was.size === now.size && isText && isEqual(shape(before), shape(after)) ? place! : null;
 }
 
 /** Which text of a source was typed in, if only one was. */

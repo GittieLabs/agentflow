@@ -33,6 +33,7 @@ export function Passed({ from, to, run, rounds, onClose }: Props) {
 function What({ from, to, run, rounds }: Omit<Props, "onClose">) {
   const [source, target]: (StepRecord | undefined)[] = [run.steps[from], run.steps[to]];
   const running = run.status === "running";
+  const isChoice = (id: string) => !!run.graph.find((step) => step.id === id)?.choice;
   const following = run.graph.find(({ id }) => id === to);
   const carries = following ? carried(from, following) : null;
   if (!carries) return <p>This run is from an earlier version, which didn't record what was passed.</p>;
@@ -41,7 +42,16 @@ function What({ from, to, run, rounds }: Omit<Props, "onClose">) {
     return <p>{from} {running ? "hasn't finished" : "didn't finish"}.</p>;
   }
   const failed = source.status === "failed";
+  if (isChoice(from) && !source.chose) return <p>{from} failed, so no path was taken.</p>;
+  if (source.chose) {
+    const { paths, to: led, why } = source.chose;
+    const took = paths.length ? inWords(paths) : "otherwise";
+    return led.includes(to) ? <p className="lines">{from} took {took}, which leads to {to}. {why}.</p> : <p>{from} took {took}, which doesn't lead to {to}.</p>;
+  }
+  const left = [[from, source], [to, target]].find(([, record]) => (record as StepRecord | undefined)?.status === "not_chosen");
+  if (left) return <p>{left[0] as string} wasn't on the chosen path, so nothing was passed.</p>;
   if (failed && !target && !running) return <p>{from} failed, so nothing was passed to {to}.</p>;
+  if (isChoice(to)) return <p>{to} {target ? "started" : "starts"} after {from}. Its rules can look at what earlier steps found.</p>;
   const verb = target ? "passed" : "passes";
   const ending = target ? "." : `, which ${running ? "hasn't started" : "didn't run"}.`;
   if (!carries.length) {

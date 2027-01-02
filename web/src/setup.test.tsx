@@ -117,6 +117,23 @@ test("a workflow's setup, in words", async () => {
   expect(last!.textContent).toContain("Receives an empty message");
 });
 
+test("a choice's setup, in words", async () => {
+  const choice = {
+    take: "first", lines: [], otherwise: [],
+    paths: [
+      { label: "Money", to: ["refund", "reply"], rules: ["team from sort is billing", "amount is above 100"] },
+      { label: "fix", to: [], rules: ["team from sort is fix"] },
+    ],
+  };
+  const steps = [{ ...WORKFLOW.steps[0], id: "which", agent: null, handler: null, label: "", description: "", inputs: [], next: ["refund", "reply"], results: null, choice }];
+  open("#/workflow/report", { "GET /api/config/workflow/report": { body: { ...WORKFLOW, steps } } });
+  const shown = await setup();
+  expect(shown.textContent).toContain("Takes the first path that fits");
+  expect(within(within(shown).getByRole("list", { name: "Paths" })).getAllByRole("listitem").map(({ textContent }) => textContent)).toEqual([
+    "Money: if team from sort is billing and amount is above 100. Goes to refund and reply.", "fix: if team from sort is fix. Nothing more runs.", "Otherwise: nothing more runs."]);
+  expect(shown.textContent).not.toMatch(/Receives|Python|Then |same time/);
+});
+
 test("it stays up to date, and keeps what it has if the server can't be reached", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   let agent: object = AGENT;

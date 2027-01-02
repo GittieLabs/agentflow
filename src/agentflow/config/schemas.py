@@ -6,10 +6,12 @@ has a corresponding schema that validates and types the front-matter.
 """
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, Literal
 
 from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
 
+from agentflow.config.choices import ChoicePath, read_choice
 from agentflow.results import Results, read_results
 
 
@@ -93,7 +95,9 @@ class RouterConfig(BaseModel):
 class WorkflowNode(BaseModel):
     """A single node in a workflow DAG.
 
-    Each node must have exactly one of ``agent`` (LLM execution) or
+    A node with ``choose`` is a choice: it runs nothing, and sends the run down the
+    first of its ``paths`` that fits, or every one that does, or to ``otherwise``.
+    Every other node must have exactly one of ``agent`` (LLM execution) or
     ``handler`` (registered Python function).  Optionally, ``foreach``
     references a list artifact from an upstream node — the executor runs
     this node once per item in that list, collecting results into
@@ -108,11 +112,21 @@ class WorkflowNode(BaseModel):
     mode: str = "sync"  # "sync" | "parallel" | "async"
     on_error: str = Field(default="continue", alias="onError")  # "continue" | "abort"
     inputs: dict[str, str] = Field(default_factory=dict)
+    choose: Literal["first", "every"] | None = None
+    paths: list[ChoicePath] = Field(default_factory=list)
+    otherwise: list[str] | None = None
 
     model_config = {"populate_by_name": True}
 
+    @model_validator(mode="before")
+    @classmethod
+    def _read_choice(cls, settings: Any) -> Any:
+        return read_choice(settings) if isinstance(settings, Mapping) else settings
+
     @model_validator(mode="after")
     def _check_agent_or_handler(self) -> "WorkflowNode":
+        if self.choose:
+            return self
         if self.agent and self.handler:
             raise ValueError(
                 f"Node '{self.id}': set either 'agent' or 'handler', not both"
@@ -134,7 +148,10 @@ class WorkflowNode(BaseModel):
         return self
 
     def next_nodes(self) -> list[str]:
-        """Normalize next to a list."""
+        """Return every node that this one can lead to. A choice may not take them all."""
+        if self.choose:
+            places = [place for path in self.paths for place in path.to]
+            return list(dict.fromkeys([*places, *(self.otherwise or [])]))
         if self.next is None:
             return []
         if isinstance(self.next, str):

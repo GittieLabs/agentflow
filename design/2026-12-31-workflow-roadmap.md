@@ -2,7 +2,7 @@
 
 **Status:** Keith chose drawing before routing. On 31 December 2026 Keith asked for tools, domains, Git versions and a
 better sidebar too. They are placed below as a proposal, so releases after 0.20.0 have new numbers. Each release still
-needs its own design and approval. 0.17.0 to 0.22.0 are published, and 0.23.0 is built. On 1 January 2027
+needs its own design and approval. 0.17.0 to 0.24.0 are published, and 0.25.0 is built. On 1 January 2027
 MCP servers moved from 0.23.0 to 0.24.0, and later releases down by one.
 
 **Goal:** a technical person who doesn't write Python can build, understand and run any workflow AgentFlow
@@ -21,7 +21,7 @@ supports. The page gains features in an order where each release is useful alone
 | Approve a tool | Yes | Yes | 0.17.0, on the agent |
 | Draw steps and connections | Not needed | | 0.20.0 |
 | Agents that return lists or named values | Yes, since 0.22.0 | 0.22.0, in the diagram and in runs | 0.22.0, on the agent |
-| Choose a path (routing) | **Not inside a workflow.** Rules and a model can choose an agent for a message, but only from Python | | |
+| Choose a path (routing) | Yes, since 0.25.0, by rules on what earlier steps found | 0.25.0, with what was chosen and why | 0.25.0 |
 | Pause for a person | Only to approve a tool | | |
 | Retry, or a time limit for a step | No. Agents have a time limit | | |
 | Repeat several items at once | No | | |
@@ -150,7 +150,8 @@ someone has looked, and servers that need you to sign in with an account come la
 
 ### 0.25.0: Choose a path
 A choice step sends the run down one path or several, by rules on named values, or by asking a model. There is always an
-"otherwise" path. A join waits only for paths that were taken.
+"otherwise" path. A join waits only for paths that were taken. In its [design](2027-01-01-release-0.25.0-design.md),
+a model is asked by an ordinary agent before the choice, and every step can use the run's message.
 **Hardest engine work here:** skipped steps, what a join receives when a path wasn't taken, and checks that find a source
 that may not exist.
 

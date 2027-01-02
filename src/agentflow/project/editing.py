@@ -53,6 +53,7 @@ from agentflow.project.settings_text import (
     new_file,
     read_settings,
 )
+from agentflow.project.choice_values import rule_values
 from agentflow.project.steps import SETTINGS, StepProblem, apply_steps, steps_of
 from agentflow.project.tools import ToolKind, tools_of
 from agentflow.project.tool_form import (
@@ -184,6 +185,7 @@ class NamedResult:
 
     name: str
     kind: str
+    choices: list[str] = field(default_factory=list)  # The answers it can have, if only some
 
 
 @dataclass(frozen=True)
@@ -1156,6 +1158,7 @@ class Editor:
                     (("foreach",), node.get("foreach")),
                     *((("inputs", key), value) for key, value in (
                         inputs.items() if isinstance(inputs, dict) else ())),
+                    *rule_values(node),
                 ]:
                     if not isinstance(reference, str) or is_plain_text(reference):
                         continue
@@ -1522,7 +1525,8 @@ def _are_rows(rows: Any) -> bool:
 def _named(results: Results | None) -> list[NamedResult] | None:
     if results is None:
         return None
-    return [NamedResult(name, result.kind) for name, result in results.items()]
+    return [
+        NamedResult(name, result.kind, list(result.choices or ())) for name, result in results.items()]
 
 
 def _read(path: Path) -> str:

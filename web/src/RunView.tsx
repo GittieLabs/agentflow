@@ -67,7 +67,7 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
   const active = steps.find(({ id: name }) => ["running", "held"].includes(shown[name]!.state));
   const failed = steps.find(({ id: name }) => shown[name]!.state === "failed");
   const step = steps.find(({ id: name }) => name === picked)
-    ?? active ?? failed ?? steps.findLast(({ id: name }) => run.steps[name]) ?? steps[0];
+    ?? active ?? failed ?? steps.findLast(({ id: name }) => run.steps[name] && run.steps[name].status !== "not_chosen") ?? steps[0];
   const tokens = Object.values(run.tokens).reduce((sum, count) => sum + count, 0);
 
   const exists = (run.kind === "agent" ? project.agents : project.workflows).some(({ name }) => name === run.target);
@@ -149,7 +149,7 @@ export function RunView({ id, project, onRunAgain, onChanged, onSignedOut }: Pro
             {step && !line?.open && (
               <StepDetail
                 key={step.id} step={step} steps={steps} onReceived={(from) => openLine(from, step.id)}
-                returnTo={line?.ends[0] ?? null} record={run.steps[step.id]} rounds={activity[step.id] ?? []}
+                returnTo={line?.ends[0] ?? null} record={run.steps[step.id]} records={run.steps} rounds={activity[step.id] ?? []}
                 words={shown[step.id]!.words} project={project}
               />
             )}

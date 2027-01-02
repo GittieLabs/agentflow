@@ -21,7 +21,7 @@ export function useListFocus<List extends HTMLElement, Otherwise extends HTMLEle
     const wanted = last.did === "up" ? up : last.did === "down" ? down : buttons.at(-1);
     // A button that can't be pressed any more would lose the focus
     const usable = wanted?.disabled ? (wanted === up ? down : up) : wanted;
-    (item ? (last.did === "added" ? item.querySelector("input") : usable) : otherwise.current)?.focus();
+    (item ? (last.did === "added" ? item.querySelector<HTMLElement>("input, select") : usable) : otherwise.current)?.focus();
     setLast(null);
   }, [last]);
   /** Say what was done, and where that item is now. */

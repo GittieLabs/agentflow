@@ -15,6 +15,7 @@ from typing import Any
 import yaml
 
 from agentflow.config.parser import parse_prompt_string
+from agentflow.project.choice_values import likeness, pair
 
 SettingPath = tuple[str | int, ...]  # Such as ("tools",) or ("context_files", 0)
 
@@ -361,7 +362,12 @@ def _change_settings(
     for name, value in new.items():
         if name in now and _same(now[name], value):
             continue
-        if name in now and _keeps_order(now[name], value):
+        if _has_rows(value) and _in_lines(text, path) and (
+            not now.get(name) or _in_lines(text, (*path, name))
+        ):
+            text = _change_block(text, (*path, name), now[name], value) if name in now else (
+                _edited(text, lambda *found: _new_block(*found, path, name, value)))
+        elif name in now and _keeps_order(now[name], value):
             text = _change_settings(text, (*path, name), now[name], value)
         elif name in now:
             text = _edited(text, lambda block, root, newline: _replacement(
@@ -397,7 +403,9 @@ def _first_steps(block: str, root: Any, newline: str, steps: list[dict[str, Any]
 
 def _step_lines(step: Mapping[str, Any], indent: str, newline: str) -> str:
     return "".join(
-        f"{indent}{'  ' if number else '- '}{_written(name)}: {_written(value)}{newline}"
+        f"{indent}{'  ' if number else '- '}" + (
+            _rows({name: value}, f"{indent}  ", newline).lstrip(" ") if _has_rows(value)
+            else f"{_written(name)}: {_written(value)}{newline}")
         for number, (name, value) in enumerate(step.items())
     )
 
@@ -411,7 +419,7 @@ def _new_step(
     else:
         at = _after_name(block, nodes)
     indent = " " * nodes.start_mark.column
-    if all(other.flow_style for other in nodes.value):
+    if all(other.flow_style for other in nodes.value) and not any(map(_has_rows, step.values())):
         return at, at, f"{indent}- {_written(dict(step))}{newline}"
     return at, at, _step_lines(step, indent, newline)
 
@@ -467,13 +475,44 @@ def _change_block(text: str, path: SettingPath, now: Any, new: Any) -> str:
             if name not in new:
                 text = _edited(text, lambda block, root, _: _dropped(block, _node(root, path), name))
         return text
-    if in_lines and isinstance(now, list) and isinstance(new, list) and len(now) == len(new) and all(
-        _keeps_order(one, other) for one, other in zip(now, new)
-    ):
-        for number, value in enumerate(new):
-            text = _change_block(text, (*path, number), now[number], value)
-        return text
+    if in_lines and _has_rows(now) and _has_rows(new):
+        return _change_items(text, path, now, new)
     return _edited(text, lambda *found: _whole_block(*found, path, new))
+
+
+def _in_lines(text: str, path: SettingPath) -> bool:
+    """Whether a setting has lines of its own, and not brackets."""
+    return not _node(_compose(_split(text)[1]), path).flow_style
+
+
+def _has_rows(value: Any) -> bool:
+    """Whether a value is a list of things with settings, such as paths."""
+    return isinstance(value, list) and _has_lines(value)
+
+
+def _change_items(text: str, path: SettingPath, now: list[Any], new: list[Any]) -> str:
+    """Change a list of things with settings. Each one that stays keeps its lines and comments."""
+    places = pair(now, new, _same, lambda one, other: likeness(one, other) if _keeps_order(one, other) else 0)
+
+    def put_in_order(block: str, root: Any, newline: str) -> _Edit:
+        node = _node(root, path)
+        start = at = _after_name(block, node)
+        lines = []  # Of each one there is now, with the comments above it
+        for item in node.value:
+            end = _line_end(block, _end(block, item))
+            lines.append(block[at:end] if block[at:end].endswith("\n") else block[at:end] + newline)
+            at = end
+        indent = " " * node.start_mark.column
+        gone = "".join(_comments(each) for place, each in enumerate(lines) if place not in places)
+        return start, at, gone + "".join(
+            _inside([value], indent, newline) if place is None else lines[place]
+            for place, value in zip(places, new))
+
+    text = _edited(text, put_in_order)
+    for number, (place, value) in enumerate(zip(places, new)):
+        if place is not None and not _same(now[place], value):
+            text = _change_settings(text, (*path, number), now[place], value)
+    return text
 
 
 def _whole_block(block: str, root: Any, newline: str, path: SettingPath, value: Any) -> _Edit:

@@ -437,7 +437,8 @@ test("a new step is chosen from a list that can be searched", async () => {
   expect(screen.queryByLabelText("Step name")).toBeNull();
   const search = screen.getByRole("searchbox", { name: "Find an agent or a Python function" });
   expect(document.activeElement).toBe(search);
-  expect(offered()).toEqual(["checker Checks poems and facts", "poet Rhymes", "writer Writes drafts", "Split into parts Cuts at commas"]);
+  expect(offered()).toEqual([
+    "Choose a path Send the run one way or another, by what an earlier step found.", "checker Checks poems and facts", "poet Rhymes", "writer Writes drafts", "Split into parts Cuts at commas"]);
   await userEvent.type(search, "PO");
   expect(offered()).toEqual(["poet Rhymes", "checker Checks poems and facts"]);
   await userEvent.keyboard("{ArrowDown}{ArrowDown}");

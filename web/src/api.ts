@@ -22,6 +22,8 @@ export interface Step {
   when?: When;
   inputs?: (From & { name: string })[];
   repeats_for?: From | null;
+  /** How a choice is made, and what each line from it says. Null or missing for other steps. */
+  choice?: { take: Choice["take"]; lines: { to: string; label: string }[] } | null;
 }
 
 /** One at a time with others like it, as soon as it's ready, or together with a group. */
@@ -234,6 +236,8 @@ export interface ResultValues extends ResultConfig {
 export interface NamedResult {
   name: string;
   kind: ResultKind;
+  /** The answers it can have, if it is one of a list. */
+  choices?: string[];
 }
 
 /** What one gave back in a run. Null if it was left out. */
@@ -280,6 +284,8 @@ export interface StepConfig {
   stops_run: boolean;
   /** Null if nobody can tell. */
   results: ResultConfig[] | null;
+  /** How a choice is made, with its rules in words. */
+  choice?: { take: Choice["take"]; otherwise: string[]; paths: { label: string; to: string[]; rules: string[] }[] } | null;
 }
 
 export interface WorkflowConfig {
@@ -303,7 +309,9 @@ export interface RunSummary {
 }
 
 export interface StepRecord {
-  status: "running" | "completed" | "failed" | "cancelled";
+  status: "running" | "completed" | "failed" | "cancelled" | "not_chosen";
+  /** For a choice: the paths it took, or none if no path fitted, the steps those lead to, and why. */
+  chose?: { paths: string[]; to: string[]; why: string };
   input: string;
   output: string;
   error: string | null;
@@ -379,6 +387,34 @@ export interface StepValues {
   stops_run: boolean;
   /** Settings that have no field. */
   others: Values;
+  /** Null for steps that do something. Changes kept by 0.24.0 don't have it. */
+  choice?: Choice | null;
+}
+
+export type Test = "is" | "is_not" | "above" | "at_least" | "below" | "at_most" | "contains" | "has_items" | "left_out";
+
+export interface ChoiceRule {
+  /** Its value is empty until something is chosen. */
+  source: Source;
+  test: Test | "";
+  values: (string | number | boolean)[];
+  /** Settings that nobody knows. They are kept. */
+  others: Values;
+}
+
+export interface ChoicePath {
+  name: string;
+  when: ChoiceRule[];
+  /** Null if it isn't decided, and empty if nothing more runs. */
+  to: string[] | null;
+  others: Values;
+}
+
+/** Where a run goes, by what earlier steps found. */
+export interface Choice {
+  take: "first" | "every";
+  paths: ChoicePath[];
+  otherwise: string[] | null;
 }
 
 /** Changes to a workflow's steps. Those in the file are known by the names they have there. */

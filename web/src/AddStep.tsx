@@ -30,6 +30,7 @@ export function AddStep({ place, agents, handlers, onChoose, onClose }: Props) {
   useEffect(() => (panel.current!.querySelector("input") ?? panel.current!.querySelector("h4"))!.focus(), [title]);
 
   const options: Option[] = [
+    { key: "choice", label: "Choose a path", description: "Send the run one way or another, by what an earlier step found.", does: { choice: true } },
     ...agents.map(({ name, description }) => ({ key: `agent ${name}`, label: name, description, does: { agent: name } })),
     ...handlers.map(({ name, label, description }) => ({ key: `handler ${name}`, label, description, does: { handler: name } })),
   ];
@@ -54,25 +55,24 @@ export function AddStep({ place, agents, handlers, onChoose, onClose }: Props) {
   return (
     <section ref={panel} className="detail step-form add-step" aria-labelledby={id} onKeyDown={press}>
       <h4 id={id} tabIndex={-1}>{title}</h4>
-      {options.length > 0 ? (
-        <>
-          <div className="field">
-            <label htmlFor={`${id}search`}>Find an agent or a Python function</label>
-            <input id={`${id}search`} type="search" autoComplete="off" value={search} onChange={({ target }) => setSearch(target.value)} />
-          </div>
-          <p role="status" className={found.length ? "announce" : undefined}>{found.length ? "" : "Nothing matches."}</p>
-          <ul aria-label="What it can do">
-            {found.map(({ key, label, description, does }) => (
-              <li key={key}>
-                <button type="button" onClick={() => onChoose(does)}>
-                  <span className="choice-name">{label}</span>{" "}
-                  {description && <span className="quiet">{description}</span>}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
-      ) : <p>Make an agent first, as steps choose from them. <a href="#/new/agent">New agent</a></p>}
+      {options.length === 1 && <p>Make an agent first, as steps choose from them. <a href="#/new/agent">New agent</a></p>}
+      {options.length > 1 && (
+        <div className="field">
+          <label htmlFor={`${id}search`}>Find an agent or a Python function</label>
+          <input id={`${id}search`} type="search" autoComplete="off" value={search} onChange={({ target }) => setSearch(target.value)} />
+        </div>
+      )}
+      <p role="status" className={found.length ? "announce" : undefined}>{found.length ? "" : "Nothing matches."}</p>
+      <ul aria-label="What it can do">
+        {found.map(({ key, label, description, does }) => (
+          <li key={key}>
+            <button type="button" onClick={() => onChoose(does)}>
+              <span className="choice-name">{label}</span>{" "}
+              {description && <span className="quiet">{description}</span>}
+            </button>
+          </li>
+        ))}
+      </ul>
       <div className="buttons">
         <button type="button" onClick={() => onChoose()}>Decide later</button>
         <button type="button" className="plain" onClick={onClose}>Don't add a step</button>

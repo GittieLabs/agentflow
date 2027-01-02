@@ -24,6 +24,8 @@ from agentflow.project.create import add_docker, create_project
 from agentflow.project.models import KINDS, is_installed
 from agentflow.project.runs import valid_unicode
 from agentflow.project.settings import PROVIDER_TYPES, load_environment
+from agentflow.results import joined
+from agentflow.workflow.choice import OTHERWISE
 
 COULD_NOT_START = 2
 CANCELLED = 130  # What shells use for Ctrl-C
@@ -245,6 +247,8 @@ def _show_outcome(record: RunRecord) -> None:
 
 
 def _progress(label: Callable[[str], str]) -> Callable[[RunEvent], Awaitable[None]]:
+    choices: set[str] = set()  # Each is told in one line
+
     async def show(event: RunEvent) -> None:
         data = event.data
         step = data.get("node")
@@ -253,7 +257,13 @@ def _progress(label: Callable[[str], str]) -> Callable[[RunEvent], Awaitable[Non
         tool = label(data["tool"]) if "tool" in data else ""
         text = None
         if event.type == events.NODE_STARTED:
-            text = "started"
+            if data.get("choice"):
+                choices.add(step)
+            else:
+                text = "started"
+        elif event.type == events.PATH_CHOSEN:
+            why = data["why"] if data["paths"] else data["why"].replace("No", "no", 1)
+            text = f"took {joined(data['paths'] or [OTHERWISE])}, as {why}"
         elif event.type == events.TOOL_CALLED:
             text = f"{tool} {json.dumps(data['input'], ensure_ascii=False)}"
         elif event.type == events.TOOL_RESULT and data["is_error"]:
@@ -264,7 +274,7 @@ def _progress(label: Callable[[str], str]) -> Callable[[RunEvent], Awaitable[Non
             text = f"reached {data['limit']}, so it is answering now"
         elif event.type == events.ERROR:
             text = f"failed: {data['error']}"
-        elif event.type == events.NODE_COMPLETED and not data["error"]:
+        elif event.type == events.NODE_COMPLETED and not data["error"] and step not in choices:
             text = "done"
         if text:
             _say(_shorten(f"{step}: {text}"))

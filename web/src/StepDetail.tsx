@@ -5,6 +5,7 @@ import { Markdown } from "./Markdown";
 import { Results } from "./Results";
 import { SetupLink } from "./Setup";
 import type { Item, Round, ToolItem } from "./run";
+import { inWords as all } from "./steps";
 import { asText, duration } from "./text";
 
 const AT_FIRST = 200;
@@ -17,12 +18,14 @@ interface Props {
   /** Whose button to go to, after looking at what it passed. */
   returnTo: string | null;
   record?: StepRecord;
+  /** Those of all steps. */
+  records: Record<string, StepRecord>;
   rounds: Round[];
   words: string;
   project: Project;
 }
 
-export function StepDetail({ step, steps, onReceived, returnTo, record, rounds, words, project }: Props) {
+export function StepDetail({ step, steps, onReceived, returnTo, record, records, rounds, words, project }: Props) {
   const [shown, setShown] = useState(AT_FIRST);
   const all = rounds.flatMap((round, index) => rowsOf(round, index, step.repeats ? round.output : record?.output, !!record?.results?.length));
   const items = all.slice(-shown);
@@ -33,7 +36,7 @@ export function StepDetail({ step, steps, onReceived, returnTo, record, rounds, 
       <header>
         <h3>{step.id}</h3>
         <p>
-          {words}. {step.agent ? `Agent: ${step.agent}.` : `Handler: ${step.handler}.`}
+          {words}. {step.choice ? "Choice." : step.agent ? `Agent: ${step.agent}.` : `Handler: ${step.handler}.`}
           {tokens > 0 && ` ${tokens.toLocaleString("en-US")} tokens.`}
         </p>
         <SetupLink agent={step.agent} project={project} />
@@ -45,7 +48,7 @@ export function StepDetail({ step, steps, onReceived, returnTo, record, rounds, 
             {before.map((from) => (
               <li key={from}>
                 <button type="button" className="plain" autoFocus={from === returnTo} onClick={() => onReceived(from)}>
-                  {from}: {inWords(carried(from, step))}
+                  {from}: {wasChosen(from, step, records, steps) ?? inWords(carried(from, step))}
                 </button>
               </li>
             ))}
@@ -53,6 +56,8 @@ export function StepDetail({ step, steps, onReceived, returnTo, record, rounds, 
         </div>
       )}
       {!record && <p className="quiet">This step hasn't started.</p>}
+      {record?.status === "not_chosen" && <p className="quiet">This step wasn't on the chosen path.</p>}
+      {record?.chose && <Took chose={record.chose} />}
       {record?.error && <p className="notice bad">{record.error}</p>}
       {record?.input && <Text title="Input" text={record.input} open={!record.output} />}
       {all.length > 0 && (
@@ -75,9 +80,23 @@ export function StepDetail({ step, steps, onReceived, returnTo, record, rounds, 
         </div>
       )}
       {!!record?.results?.length && <Results titled results={record.results} />}
-      {record?.output && <Text title="Output" text={record.output} open={!record.results?.length} />}
+      {record?.output && !record.chose && <Text title="Output" text={record.output} open={!record.results?.length} />}
     </section>
   );
+}
+
+/** Which way a choice went. What its rules saw is from a model, so it is shown as it is. */
+export function Took({ chose: { paths, why } }: { chose: NonNullable<StepRecord["chose"]> }) {
+  return <p className="lines">Took <strong>{paths.length ? all(paths) : "otherwise"}</strong>{paths.length ? ":" : "."} {why}.</p>;
+}
+
+/** What to say about an earlier step when a path was chosen, or null if that makes no difference. */
+function wasChosen(from: string, step: Step, records: Record<string, StepRecord>, steps: Step[]): string | null {
+  const record = records[from];
+  if (record?.chose) return record.chose.to.includes(step.id) ? "chose this step" : "took another path";
+  if (record?.status === "not_chosen") return "not chosen";
+  if (records[step.id]?.status === "not_chosen") return "nothing";
+  return steps.find(({ id }) => id === from)?.choice ? "decides whether this runs" : null;
 }
 
 function inWords(carries: string[] | null): string {

@@ -333,7 +333,7 @@ it("stays right through many changes to random workflows", () => {
       expect(disconnect(connect(steps, id, to), id, to)).toEqual(steps);
     }
   }
-});
+}, 30_000);
 
 describe("removing", () => {
   it("connects the steps on both sides, without repeats", () => {

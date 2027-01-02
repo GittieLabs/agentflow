@@ -7,11 +7,12 @@ prior node outputs and writing results to session scratchpads.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from agentflow.agent.runtime import AgentExecutor
 from agentflow.config.schemas import WorkflowNode
-from agentflow.results import ResultError, as_text
+from agentflow.results import ResultError, as_text, joined
 from agentflow.session.scratchpad import Scratchpad
 from agentflow.types import NodeOutput
 
@@ -32,6 +33,28 @@ def is_plain_text(value: str) -> bool:
     if field in ("text", "artifacts"):
         return False
     return not field or len(value.split()) > 1
+
+
+class NotChosen(ValueError):
+    """Everything that a step takes is from steps that weren't on a chosen path."""
+
+
+class Outputs(dict[str, NodeOutput]):
+    """What the steps of a run gave back, and which steps weren't on a chosen path.
+
+    Those are kept apart, so that code which goes through the outputs finds only
+    steps that ran.
+    """
+
+    def __init__(
+        self, outputs: Mapping[str, NodeOutput] | None = None, skipped: Iterable[str] = ()
+    ) -> None:
+        super().__init__(outputs or {})
+        self.skipped = frozenset(skipped) | getattr(outputs, "skipped", frozenset())
+
+
+def _was_skipped(ref: str, outputs: Mapping[str, NodeOutput]) -> bool:
+    return not is_plain_text(ref) and ref.split(".")[0] in getattr(outputs, "skipped", ())
 
 
 class NodeRunner:
@@ -166,7 +189,8 @@ class NodeRunner:
               message: "research.text"
 
         **Rule 2 — named inputs (no ``message`` key):**
-        Resolve each key in YAML-definition order.  Deliver as labeled
+        Resolve each key in YAML-definition order, without those of steps
+        that weren't on a chosen path.  Deliver as labeled
         sections so the agent's system prompt can reference each input by
         name.  The format is::
 
@@ -190,6 +214,8 @@ class NodeRunner:
         if inputs:
             parts = []
             for key, ref in inputs.items():
+                if _was_skipped(ref, prior_outputs):
+                    continue
                 value = NodeRunner.resolve_ref(ref, prior_outputs)
                 parts.append(f"[{key}]\n{value}")
             return "\n\n".join(parts)
@@ -253,6 +279,24 @@ class NodeRunner:
             return output.artifacts.get(parts[2])
 
         return output.text
+
+    @staticmethod
+    def check_ran(node: WorkflowNode, outputs: Mapping[str, NodeOutput]) -> None:
+        """Check that this node has something to work with.
+
+        Named parts from steps that weren't chosen are left out, if another is there.
+
+        Raises:
+            NotChosen: if none of the steps it takes from was on a chosen path.
+        """
+        inputs = node.inputs
+        refs = [inputs["message"]] if "message" in inputs else list(inputs.values())
+        for needed in (refs, [node.foreach] if node.foreach else []):
+            taken = [ref for ref in needed if not is_plain_text(ref)]
+            if taken and all(_was_skipped(ref, outputs) for ref in taken):
+                names = list(dict.fromkeys(f"'{ref.split('.')[0]}'" for ref in taken))
+                was, have = ("wasn't", "it has") if len(names) == 1 else ("weren't", "they have")
+                raise NotChosen(f"{joined(names)} {was} on the chosen path, so {have} no output.")
 
     @staticmethod
     def check_promised(node: WorkflowNode, prior_outputs: dict[str, NodeOutput]) -> None:

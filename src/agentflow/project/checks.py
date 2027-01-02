@@ -19,6 +19,7 @@ from agentflow.agent.prompt import PromptTemplate
 from agentflow.config.schemas import AgentConfig, ContextProfile, WorkflowConfig, WorkflowNode
 from agentflow.project.config_files import ConfigFiles
 from agentflow.project.models import choose_model, key_problem, package_problem
+from agentflow.project.paths import all_before, can_run_without, covering, rule_problem
 from agentflow.project.problems import Problem, closest, listed, suggest
 from agentflow.project.python_files import SETUP_FILE, PythonFiles
 from agentflow.project.runs import RunKind, secret_values
@@ -456,11 +457,11 @@ class ProjectChecker:
                 self.missing_code(
                     "handler", node.handler, self.handlers, file, f"nodes.{node.id}.handler"
                 )
-            for following in node.next_nodes():
+            for setting, following in _places_of(node):
                 if following not in steps:
                     graph_is_sound = False
                     self.error(
-                        f"There is no step called '{following}'.", file, f"nodes.{node.id}.next",
+                        f"There is no step called '{following}'.", file, f"nodes.{node.id}.{setting}",
                         suggest(following, steps, "steps"),
                     )
         if not graph_is_sound:
@@ -476,11 +477,14 @@ class ProjectChecker:
             )
             return
         for node in config.nodes:
-            self.check_inputs(file, node, dag)
+            if node.choose:
+                self.check_choice(file, node, dag)
+            else:
+                self.check_inputs(file, node, dag)
         self.sound_workflows.add(file)
 
     def check_inputs(self, file: str, node: WorkflowNode, dag: WorkflowDAG) -> None:
-        earlier = _all_before(dag, node.id)
+        earlier = all_before(dag, node.id)
         if node.foreach:
             self.check_reference(file, f"nodes.{node.id}.foreach", node.foreach, node, dag, earlier)
         for name, reference in node.inputs.items():
@@ -488,12 +492,88 @@ class ProjectChecker:
                 setting = f"nodes.{node.id}.inputs.{name}"
                 self.check_reference(file, setting, reference, node, dag, earlier)
         if node.agent and not node.inputs and not node.foreach and earlier:
+            source = next((step for step in sorted(earlier) if not dag.nodes[step].choose), "")
+            what = f"the output of '{source}'" if source else "the run's message"
             self.warn(
                 f"The step '{node.id}' would be given an empty message.", file,
                 f"nodes.{node.id}.inputs",
-                f"Say what it should receive, such as the output of '{sorted(earlier)[0]}' "
-                f"(inputs: {{message: {sorted(earlier)[0]}.text}}).",
+                f"Say what it should receive, such as {what} "
+                f"(inputs: {{message: {source or '__initial__'}.text}}).",
             )
+        if any(dag.nodes[step].choose for step in earlier):
+            self.check_it_receives(file, node, dag, earlier)
+
+    def check_it_receives(
+        self, file: str, node: WorkflowNode, dag: WorkflowDAG, earlier: set[str]
+    ) -> None:
+        """Say which of what a step takes may not exist, as paths without it lead here."""
+        takes = [(f"inputs.{name}", ref) for name, ref in node.inputs.items()
+                 if name == "message" or "message" not in node.inputs]
+        for lists, given in ((True, [("foreach", node.foreach)] if node.foreach else []), (False, takes)):
+            given = [(setting, ref.split(".")[0]) for setting, ref in given if not is_plain_text(ref)]
+            steps = {step for _, step in given}
+            if not steps or not steps <= earlier or any(dag.nodes[step].choose for step in steps):
+                continue  # There's nothing to miss, or another message about it
+            if not can_run_without(dag, node.id, steps):
+                continue
+            fix = ("Repeat for a list from a step that runs on every path." if lists
+                   else "Add what the other paths give.")
+            if len(given) == 1:
+                [(setting, step)] = given
+                self.warn(f"'{step}' doesn't run on every path to '{node.id}'.", file,
+                          f"nodes.{node.id}.{setting}", fix)
+            else:
+                self.warn(f"On some paths to '{node.id}', none of what it receives exists.", file,
+                          f"nodes.{node.id}.inputs", fix)
+
+    def check_choice(self, file: str, node: WorkflowNode, dag: WorkflowDAG) -> None:
+        earlier = all_before(dag, node.id)
+        for number, path in enumerate(node.paths):
+            place = f"nodes.{node.id}.paths.{number}.when"
+            for at, rule in enumerate(path.when):
+                if is_plain_text(rule.value):
+                    self.error("This rule doesn't say what to look at.", file, f"{place}.{at}",
+                               "Use a result of an earlier step, such as sort.artifacts.team.")
+                    continue
+                step, *what = rule.value.split(".")
+                is_result = len(what) == 2 and what[0] == "artifacts" and step != "__initial__"
+                if what != ["text"] and not is_result and (step in dag.nodes or step == "__initial__"):
+                    self.error(
+                        f"'{rule.value}' isn't something a rule can look at.", file, f"{place}.{at}",
+                        f"Use {step}.text" + ("." if step == "__initial__" else
+                                              f", or a result such as {step}.artifacts.{what[-1]}."))
+                    continue
+                self.check_reference(file, f"{place}.{at}", rule.value, node, dag, earlier)
+                result = self.result_at(rule.value, dag, earlier)
+                if result and (found := rule_problem(rule, *result)):
+                    self.error(found[0], file, f"{place}.{at}", found[1])
+            before = covering(node.paths, number) if node.choose == "first" else None
+            if before is not None:
+                self.error(
+                    f"This path is never taken, as path {before + 1} takes everything that fits it.",
+                    file, place, "Move it up, or change its rules.",
+                )
+        for setting, step in _places_of(node):
+            always = next((
+                other for other in dag.predecessors(step)
+                if not dag.nodes[other].choose and node.id not in all_before(dag, other)
+                and can_run_without(dag, node.id, {other}) is False
+            ), None)
+            if always:
+                self.warn(f"'{step}' always runs, as '{always}' leads to it too.", file,
+                          f"nodes.{node.id}.{setting}", "Remove one of the two lines.")
+
+    def result_at(
+        self, reference: str, dag: WorkflowDAG, earlier: set[str]
+    ) -> tuple[str, Result] | None:
+        """Return the name and kind of what a rule looks at, if they are known."""
+        step, field, *names = reference.split(".")
+        if step != "__initial__" and (step not in earlier or dag.nodes[step].choose):
+            return None
+        if field != "artifacts" or not names:
+            return ("The run's message" if step == "__initial__" else reference), Result(kind="text")
+        results = self.results_of(dag.nodes[step]) if step != "__initial__" else None
+        return (names[0], results[names[0]]) if results and names[0] in results else None
 
     def check_reference(
         self, file: str, setting: str, reference: str, node: WorkflowNode, dag: WorkflowDAG,
@@ -507,11 +587,9 @@ class ProjectChecker:
                     "Make this step repeat, with foreach, or use another step's output.",
                 )
         elif step == "__initial__":
-            if earlier:
-                self.error(
-                    "Only a workflow's first steps can use '__initial__'.", file, setting,
-                    "Use an earlier step's output.",
-                )
+            if setting.endswith(".foreach"):
+                self.error("A step can only repeat for a list.", file, setting,
+                           "Use a list that an earlier step gives back.")
         elif step not in dag.nodes:
             self.error(
                 f"There is no step called '{step}'.", file, setting,
@@ -522,8 +600,11 @@ class ProjectChecker:
                 f"The step '{step}' may not have finished before '{node.id}' starts.", file, setting,
                 f"Make '{node.id}' come after '{step}', with a 'next' setting.",
             )
+        elif dag.nodes[step].choose:
+            self.error(f"'{step}' is a choice, so it passes nothing on.", file, setting,
+                       "Use the output of a step before it.")
         else:
-            self.check_result(file, setting, reference, dag.nodes[step])
+            self.check_result(file, setting, reference, dag.nodes[step], required=bool(node.choose))
 
     def results_of(self, node: WorkflowNode) -> Results | None:
         """Return what a step is known to give back, or None if nobody can tell."""
@@ -538,12 +619,12 @@ class ProjectChecker:
         return found[1].returns if found and node.agent not in self.broken else None
 
     def check_result(
-        self, file: str, setting: str, reference: str, source: WorkflowNode
+        self, file: str, setting: str, reference: str, source: WorkflowNode, required: bool = False
     ) -> None:
         """Check that an earlier step gives back what this one takes from it."""
         results = self.results_of(source)
         # Without named results such a workflow runs today, so it only gets a warning
-        report = self.error if self._named_by(source) else self.warn
+        report = self.error if required or self._named_by(source) else self.warn
         step, field, *names = reference.split(".") + [""]
         repeats = setting.endswith(".foreach")
         name = names[0] if field == "artifacts" else ""
@@ -870,13 +951,11 @@ def _setting_names(kind: type[BaseModel]) -> set[str]:
     return names
 
 
-def _all_before(dag: WorkflowDAG, step: str) -> set[str]:
-    """Return every step that has always finished before this one starts."""
-    before: set[str] = set()
-    waiting = list(dag.predecessors(step))
-    while waiting:
-        found = waiting.pop()
-        if found not in before:
-            before.add(found)
-            waiting += dag.predecessors(found)
-    return before
+def _places_of(node: WorkflowNode) -> list[tuple[str, str]]:
+    """Return the steps that a node can lead to, each with the setting that names it."""
+    if not node.choose:
+        return [("next", step) for step in node.next_nodes()]
+    return [
+        *((f"paths.{number}.to", step) for number, path in enumerate(node.paths) for step in path.to),
+        *(("otherwise", step) for step in node.otherwise or []),
+    ]

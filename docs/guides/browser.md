@@ -255,7 +255,7 @@ When that can happen, the page names the steps, and a button changes them all.
 
 | Choice | What the step is given |
 |---|---|
-| The run's message | What the person typed to start the run. Only for first steps |
+| The run's message | What the person typed to start the run |
 | The output of a step | That step's whole answer. Only steps that have always finished by then are listed |
 | A named result of a step | One part of what the step gives back, which you choose from a list. Only steps that have some are offered. For a Python function that doesn't say what it gives back, type the name that its developer tells you |
 | Fixed text | The same text each time |
@@ -293,6 +293,52 @@ any code.
 
 In the run, select `plan` to read the title and each section's plan. Select `write` to read each section. The answer has all of them, in
 order.
+
+### Choosing a path
+
+A choice sends the run one way or another, by what earlier steps found. This workflow reads a customer's message, and then answers questions
+about money and about repairs in different ways.
+
+1. Choose **New agent**, and call it `sort`. Instructions: "Decide which team should answer this message."
+2. Under **Gives back**, choose **Named results**. Call the first `team`, and choose **One of a list** as its kind. Write `billing`, `technical` and
+   `other` under **Choices**, one on each line. Save the agent.
+3. Make three more agents: `refund`, which answers questions about payments, `look-up`, which helps with repairs, and `reply`, whose instructions
+   are "Write a friendly reply to the customer, using any notes you get."
+4. Choose **New workflow**. Its first step runs `sort`. Call the step `sort` too.
+5. Press **Add a step to follow this**, and choose **Choose a path**. Call the step `which-team`.
+6. Press **Add a path for each answer of team**. There is now a path for each of the three.
+7. Press **Add a step for the next path**, and choose `refund`. It goes on the first path, and receives the run's message. Select `which-team` in the
+   list of steps again, and do the same for `look-up` and then for `reply`.
+8. Select `which-team`. Under **Otherwise**, choose `reply` at **Goes to**.
+9. Select `refund`, and tick `reply` under **Then**. Do the same for `look-up`. `reply` now receives three parts: the run's message, and what each of the
+   two gave back. It gets only those of steps that ran.
+10. Press **Review and save**, and run it with "I was charged twice" as the message. Then try "My lamp is broken".
+
+![A run that took the path for repairs](../images/browser-choice.png)
+
+In the run, the choice says which path it took and why. Steps and lines on the others are grey and dashed, and say **Not chosen**. They cost
+nothing.
+
+A choice uses no model. An agent before it decides, as `sort` does here, so you can read and try its instructions by themselves.
+
+**Take** is either the first path that fits, in order, or every path that fits. The arrows move a path up or down. Each path has one rule or
+more, and all of them have to fit:
+
+| What it looks at | The rule can say |
+|---|---|
+| One of a list | That it is, or isn't, one of the answers you tick |
+| Yes or no | Which it is |
+| A number | That it is this number, or above, at least, below or at most this number |
+| A list | That it has items, or none |
+| Text, a whole output or the run's message | That it is exactly this, or contains it. Capitals don't matter |
+| Anything | That it was left out, or that its step wasn't on the chosen path |
+
+Be careful with **contains**: "refund" also fits "This is not a refund". A named result is safer.
+
+Paths can lead to the same step, and a path can lead to several. A step that follows from two paths runs once, after those that were taken, and
+receives only what those gave back. To draw a path, drag from the choice's dot to a step. Its form then opens, for you to fill in the rule.
+
+Deleting a choice connects the steps around it directly, so all of them will run.
 
 ## Saving changes
 

@@ -119,13 +119,18 @@ def test_nothing_changed(make):
     assert change(editor, name="report", **steps(changed={"check": {"inputs": [OUTPUT]}})).files == []
 
 
+def test_a_later_step_can_use_the_runs_message(make, tmp_path):
+    editor = make({REPORT_FILE: COMMENTED})
+    asked = {**OUTPUT, "value": "__initial__.text", "step": "__initial__"}
+    editor.save(edit(editor, "workflow", "report", **steps(changed={"check": {"inputs": [asked]}})))
+    assert "message: __initial__.text" in (tmp_path / REPORT_FILE).read_text()
+
+
 @pytest.mark.parametrize("sent, setting", [
     (steps(changed={"check": {"next": ["draft"]}}), "nodes"),
     (steps(changed={"check": {"next": ["gone"]}}), "nodes.check.next"),
     (steps(removed=["draft"]), "nodes.check.inputs.message"),
     (steps(changed={"draft": {"next": []}}), "nodes.check.inputs.message"),
-    (steps(changed={"check": {"inputs": [{**OUTPUT, "value": "__initial__.text", "step": "__initial__"}]}}),
-     "nodes.check.inputs.message"),
     (steps(changed={"check": {"agent": "gone"}}), "nodes.check.agent"),
     (steps(changed={"check": {"handler": "gone"}}), "nodes.check.handler"),
     (steps(removed=["draft", "check"]), "nodes"),

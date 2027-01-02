@@ -114,6 +114,7 @@ nav li .state { font-size: 0.875rem; grid-column: 1 / -1; }
 nav li a:not(:has(time)) .state { display: block; }
 
 .state { font-weight: 650; color: var(--soft); }
+.state.not_chosen { color: var(--soft); }
 .state.running { color: var(--run); }
 .state.completed { color: var(--done); }
 .state.held, .state.completed_with_errors { color: var(--held); }
@@ -224,6 +225,20 @@ figcaption { margin-bottom: 0.4rem; overflow-wrap: anywhere; }
 .step-form .field > input + datalist + .quiet { margin-top: 0.35rem; }
 .step-form .field > :not(label) ~ label { margin-top: 0.75rem; }
 .step-form .above { gap: 1rem; }
+.paths { list-style: none; margin: 0; padding: 0; display: grid; gap: 1.25rem; grid-template-columns: minmax(0, 1fr); }
+.step-form .path { position: relative; gap: 1rem; padding: 1rem; border: 1px solid var(--edge); border-radius: 4px; }
+.path > legend { float: left; margin: 0; padding: 0; min-height: 2.5rem; font-size: 1rem; }
+.path > .move { position: absolute; top: 0.75rem; right: 1rem; }
+.path > .move .remove { width: auto; padding-inline: 0.8rem; }
+.rule { display: grid; gap: 0.5rem 0.75rem; grid-template-columns: 3rem minmax(0, 1.5fr) minmax(0, 1fr); align-items: start; }
+.rule > .word { font-weight: 700; margin-top: 2.3rem; }
+.rule > :not(.word, .looks-at, .looks-at + .field) { grid-column: 2 / -1; }
+.rule > button { justify-self: start; }
+.answers { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; }
+.values { display: grid; gap: 0.75rem; justify-items: start; }
+.values > div { width: 100%; }
+.goes-to { display: grid; gap: 0.5rem; justify-items: start; }
+.goes-to > div { width: 100%; }
 .returns > div { display: grid; gap: 0.5rem; }
 .returns button { justify-self: start; }
 .returns .result { display: grid; gap: 0.75rem; grid-template-columns: minmax(0, 1fr); }
@@ -310,6 +325,8 @@ figcaption { margin-bottom: 0.4rem; overflow-wrap: anywhere; }
 .graph .react-flow__edge.failed .react-flow__edge-path { stroke: var(--bad); }
 .graph .react-flow__edge.held .react-flow__edge-path { stroke: var(--held); stroke-dasharray: 12 8; }
 .graph .react-flow__edge.order .react-flow__edge-path { stroke-width: 4; stroke-dasharray: 3 9; stroke-linecap: round; }
+.graph .react-flow__edge.taken .react-flow__edge-path { stroke-width: 4; }
+.graph .react-flow__edge.left .react-flow__edge-path { stroke: var(--edge); stroke-width: 3; stroke-dasharray: 12 8; stroke-linecap: butt; }
 .graph .react-flow__edge.farther .react-flow__edge-path { stroke: var(--soft); stroke-width: 2; }
 .graph .react-flow__edge.chosen .react-flow__edge-path { stroke: var(--ink); }
 .graph .react-flow__edge.new .react-flow__edge-path { stroke: var(--ink); stroke-width: 9; }
@@ -321,10 +338,14 @@ figcaption { margin-bottom: 0.4rem; overflow-wrap: anywhere; }
   background: var(--panel); font-size: 0.875rem; font-weight: 600; line-height: 1.4;
 }
 .line-label.bad { color: var(--bad); }
+.line-label.taken { max-width: 170px; text-align: center; }
+.line-label.taken > span { display: block; color: var(--soft); font-weight: 500; }
 .diagram { display: grid; gap: 0.5rem; grid-template-columns: minmax(0, 1fr); }
 .key { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; font-size: 0.875rem; color: var(--soft); }
 .key li::before { content: ""; display: inline-block; width: 1.75rem; margin-right: 0.5rem; vertical-align: middle; border-top: 7px solid var(--edge); }
 .key .order::before { border-top: 4px dotted var(--edge); }
+.key .taken::before { border-top-width: 4px; }
+.key .left::before { border-top: 3px dashed var(--edge); }
 .key .farther::before { border-top: 2px solid var(--soft); }
 .marks { color: var(--soft); font-size: 0.875rem; font-weight: 400; }
 .step.repeats { box-shadow: 6px 6px 0 -3px var(--plate), 6px 6px 0 0 var(--edge); }
@@ -335,7 +356,10 @@ figcaption { margin-bottom: 0.4rem; overflow-wrap: anywhere; }
 button.step { pointer-events: all; } /* React Flow turns this off for steps that can't be moved */
 .step-name, .step-words { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .step-name { font-weight: 700; }
+.fork { margin-right: 0.4rem; vertical-align: -1px; }
 .step-words { font-size: 0.875rem; font-weight: 500; color: var(--soft); }
+.step.not_chosen { background: none; border-style: dashed; }
+.step.not_chosen .step-name { color: var(--soft); }
 .step.running { border-color: var(--run); }
 .step.completed { border-color: var(--done); }
 .step.failed { border-color: var(--bad); }
@@ -479,6 +503,9 @@ button.step { pointer-events: all; } /* React Flow turns this off for steps that
   .page > main { padding: 1rem 1rem 3rem; min-height: 100vh; } /* Room to scroll to it while it loads */
   .steps { grid-template-columns: minmax(0, 1fr); }
   .returns .above > .move { margin-top: 0; }
+  .rule { grid-template-columns: minmax(0, 1fr); }
+  .rule > .word { margin: 0; }
+  .rule > :not(.word, .looks-at, .looks-at + .field) { grid-column: 1; }
   .address { grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
   .editor dl > div { grid-template-columns: minmax(0, 1fr); }
   h2 { font-size: 1.4rem; }

@@ -136,7 +136,7 @@ async def test_changing_what_an_agent_gives_back(make, tmp_path):
         assert saved.status_code == 200 and "about: Short" in (tmp_path / WRITER).read_text()
         assert (await opened(page))["values"]["returns"] == [{**row, "was": "title"}]
         choices = (await page.client.get("/api/edit/choices")).json()
-        assert choices["results"]["writer"] == [{"name": "title", "kind": "text"}]
+        assert choices["results"]["writer"] == [{"name": "title", "kind": "text", "choices": []}]
         assert choices["results"]["checker"] == []
         assert {each["name"]: each["results"] for each in choices["handlers"]} == dict.fromkeys(
             [each["name"] for each in choices["handlers"]])

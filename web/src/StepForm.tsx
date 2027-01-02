@@ -4,6 +4,7 @@ import type { Choices, Problem, StepValues } from "./api";
 import { OtherSettings } from "./AgentFields";
 import { Notes } from "./Field";
 import { addressOf } from "./Manage";
+import { ChoiceForm } from "./ChoiceForm";
 import { asStep, beside, heldUpBy } from "./flow";
 import { passes } from "./LinePanel";
 import { Receives, Repeats } from "./Sources";
@@ -19,7 +20,7 @@ export interface StepProps {
   onChange: (steps: EditedStep[]) => void;
 }
 
-interface Props extends StepProps {
+export interface Props extends StepProps {
   /** Whether it runs with its group in the file. Most never need that choice. */
   grouped: boolean;
   onRenamed: (name: string) => void;
@@ -30,6 +31,8 @@ interface Props extends StepProps {
   onDelete: () => void;
   /** Show the line between two steps. */
   onOpenLine: (from: string, to: string) => void;
+  /** A path of a choice that was just added, which gets the focus. */
+  startAt?: { path: number } | null;
 }
 
 const SETTINGS = ["id", "agent", "handler", "inputs", "foreach", "next", "mode", "on_error", "onError"];
@@ -42,7 +45,9 @@ export const problemsWith = (step: StepValues, problems: Problem[], ...settings:
 export const canNotReceive = (steps: EditedStep[], locked: Record<string, string>) =>
   steps.filter(({ was }) => was !== null && locked[`steps.${was}.inputs`]).map(({ id }) => id);
 
-export function StepForm(props: Props) {
+export const StepForm = (props: Props) => (props.step.choice ? <ChoiceForm {...props} /> : <OrdinaryForm {...props} />);
+
+function OrdinaryForm(props: Props) {
   const { step, steps, choices, problems, locked, onChange, onAddAfter } = props;
   const lockedField = (field: string) => locked[`steps.${step.was}.${field}`];
   const set = (values: Partial<StepValues>) => onChange(updateStep(steps, step.id, values));
@@ -88,7 +93,7 @@ export function StepForm(props: Props) {
 }
 
 /** Its lines, for those who can't press them in the diagram. */
-function Lines({ step, steps, choices, onOpenLine }: Props) {
+export function Lines({ step, steps, choices, onOpenLine }: Props) {
   const says = (from: string, to: string) => passes(steps, choices, from, to);
   const before = steps.filter(({ next }) => next.includes(step.id)).map(({ id }) => id);
   const after = step.next.filter((to) => steps.some(({ id }) => id === to));
@@ -101,7 +106,7 @@ function Lines({ step, steps, choices, onOpenLine }: Props) {
   );
 }
 
-function NameField({ step, steps, problems, onChange, onRenamed }: Props) {
+export function NameField({ step, steps, problems, onChange, onRenamed }: Props) {
   const [typed, setTyped] = useState<string | null>(null); // Only while it can't be used
   const [before, setBefore] = useState(step.id); // What it was called when typing began
   const handlers = handlersAfter(steps, step.id);
@@ -133,7 +138,7 @@ function NameField({ step, steps, problems, onChange, onRenamed }: Props) {
       />
       <Notes
         id="notes-step-id" problems={mistakes}
-        hint={handlers.length > 0 && `${inWords(handlers)} ${handlers.length > 1 ? "run Python functions" : "runs a Python function"} later, which may look this step up by name. Ask a developer before renaming it.`}
+        hint={handlers.length > 0 && !step.choice && `${inWords(handlers)} ${handlers.length > 1 ? "run Python functions" : "runs a Python function"} later, which may look this step up by name. Ask a developer before renaming it.`}
       />
     </div>
   );
@@ -230,9 +235,13 @@ function Does({ step, choices, problems, locked, set }: DoesProps) {
 }
 
 /** Whether to ask before deleting a step, as something else uses it. */
-export const isUsed = (steps: EditedStep[], id: string) => usersOf(steps, id).length + handlersAfter(steps, id).length > 0;
+export const isUsed = (steps: EditedStep[], id: string) => usersOf(steps, id).length + handlersAfter(steps, id).length > 0
+  || alwaysAfter(steps.find((step) => step.id === id)!).length > 0;
 
-function Delete({ step, steps, locked, asking, onAsk, onDelete }: Props) {
+/** Steps that a choice decides about, and that would run without it. */
+const alwaysAfter = ({ choice, next }: EditedStep) => (choice ? next : []);
+
+export function Delete({ step, steps, locked, asking, onAsk, onDelete }: Props) {
   const users = usersOf(steps, step.id);
   const handlers = handlersAfter(steps, step.id);
   if (!asking) {
@@ -243,10 +252,11 @@ function Delete({ step, steps, locked, asking, onAsk, onDelete }: Props) {
     );
   }
   const left = removeStep(steps, step.id, canNotReceive(steps, locked));
-  const before = steps.filter(({ next }) => next.includes(step.id)).map(({ id }) => id);
+  const before = steps.filter(({ next, choice }) => next.includes(step.id) && !choice).map(({ id }) => id);
+  const onlyChoices = !before.length && !isFirst(steps, step.id);
   const lost = users.filter((id) => lostSources(left, id).length);
   const others = users.filter((id) => !lost.includes(id));
-  const first = others.filter((id) => isFirst(left, id));
+  const first = others.filter((id) => isFirst(left, id) || (onlyChoices && step.next.includes(id)));
   const groups: [string[], string][] = [
     [others.filter((id) => !first.includes(id)), before.length ? `will receive ${inWords(before.map((id) => `${id}'s`))} instead` : "won't receive it any more"],
     [first, "will receive the run's message instead"], [lost, "will need something else"],
@@ -256,7 +266,8 @@ function Delete({ step, steps, locked, asking, onAsk, onDelete }: Props) {
       {groups.filter(([ids]) => ids.length).map(([ids, then]) => (
         <p key={then}>{inWords(ids)} {ids.length > 1 ? "use" : "uses"} its output, and {then}.</p>
       ))}
-      {handlers.length > 0 && <p>{inWords(handlers)} {handlers.length > 1 ? "run Python functions" : "runs a Python function"}, which may look this step up by name.</p>}
+      {alwaysAfter(step).length > 0 && <p>{inWords(alwaysAfter(step))} will then always run.</p>}
+      {handlers.length > 0 && !step.choice && <p>{inWords(handlers)} {handlers.length > 1 ? "run Python functions" : "runs a Python function"}, which may look this step up by name.</p>}
       <div className="buttons">
         <button type="button" className="danger" autoFocus onClick={onDelete}>Delete {step.id}</button>
         <button type="button" onClick={() => onAsk(false)}>Keep it</button>
