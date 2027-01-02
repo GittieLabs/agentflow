@@ -10,7 +10,7 @@ import { inShort } from "./Returns";
 import { inWords } from "./steps";
 import { TryTool } from "./TryTool";
 
-const KIND = { web: "Web service", python: "Python function", project: "Added by project.py" };
+const KIND = { web: "Web service", python: "Python function", project: "Added by project.py", server: "From a server" };
 const PLACE = { query: "After the ?", header: "As a header", body: "In the message sent" };
 
 interface Props {
@@ -139,7 +139,7 @@ function Parts({ page }: { page: ToolPage }) {
   );
 }
 
-function Needed({ input }: { input: ToolInput }) {
+export function Needed({ input }: { input: ToolInput }) {
   const { name, about, choices, to, sent_as } = input;
   const goes = to === "address" ? "Goes in the address" : to === "query" ? "Goes after the ?" : to === "body" ? "Goes in the message sent" : null;
   return (

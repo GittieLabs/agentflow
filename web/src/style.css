@@ -404,6 +404,17 @@ button.step { pointer-events: all; } /* React Flow turns this off for steps that
 .parts-found .found { flex: 1 1 12rem; }
 .parts-found button { min-height: 2rem; padding: 0.1rem 0.8rem; font-size: 0.875rem; max-width: 100%; }
 .parts-found .chosen { color: var(--on-strong); background: var(--done); border-color: var(--done); }
+.kinds { display: grid; gap: 0.75rem; max-width: 40rem; }
+.kinds li { display: grid; gap: 0.25rem; padding: 1rem; background: var(--plate); border-radius: 4px; }
+.kinds a { font-weight: 700; justify-self: start; }
+.look { display: grid; gap: 0.5rem; }
+.look > p:empty { display: none; }
+.choose-tools .about { margin: 0.35rem 0 0 1.85rem; display: grid; gap: 0.5rem; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.choose-tools .about:empty, .choose-tools .notes:empty { display: none; }
+.choose-tools .tick span { min-width: 0; }
+.lines { white-space: pre-line; }
+.before-after { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }
+.before-after > section { display: grid; gap: 0.5rem; align-content: start; padding-left: 0.75rem; border-left: 4px solid var(--edge); overflow-wrap: anywhere; }
 .tool-title { display: grid; gap: 0.35rem; }
 .tool-title p { display: flex; flex-wrap: wrap; gap: 0 1rem; overflow-wrap: anywhere; }
 .tool-title h2 { overflow-wrap: anywhere; }

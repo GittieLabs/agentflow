@@ -29,7 +29,7 @@ const preview = (changes: object = {}) => ({
   name: "get_forecast", files: [{ file: FILE, was: null, lines: [] }], problems: [] as Problem[], blocked: false, tries: [], says: [], ...changes });
 
 const open = async (values: object | null = VALUES, shown: object = {}, found: object = {}) => {
-  history.replaceState(null, "", values ? "/#/edit/tool/get_forecast" : "/#/new/tool");
+  history.replaceState(null, "", values ? "/#/edit/tool/get_forecast" : "/#/new/tool/web");
   const made = serve({
     "GET /api/session": { status: 204 }, "GET /api/project": { body: PROJECT }, "GET /api/runs": { body: { runs: [] } },
     "POST /api/edit/open": { body: {

@@ -3,7 +3,12 @@ import type { Problem } from "./api";
 import type { Editing } from "./edit";
 
 /** What is wrong with the thing being edited, but not with others. */
-export function ownProblems({ opened, preview }: Editing): Problem[] {
+export function ownProblems({ kind, opened, preview }: Editing): Problem[] {
+  if (kind === "server") {
+    // Those of its tools are in other files, and say which row they are about
+    const own = opened?.file ?? preview?.files.find(({ file }) => file.endsWith(".server.md"))?.file;
+    return (preview?.problems ?? opened?.problems ?? []).filter(({ file, setting }) => file === null || file === own || setting?.startsWith("tools."));
+  }
   const file = preview?.files[0]?.file ?? opened?.file;
   return (preview?.problems ?? opened?.problems ?? []).filter((problem) => problem.file === null || problem.file === file);
 }

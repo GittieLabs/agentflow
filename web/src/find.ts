@@ -53,7 +53,7 @@ export function toolSubtitles(tools: Project["tools"]): string[] {
 
 /** Everything of a kind that has a page found by its name or its file. */
 export const allOf = (project: Project, kind: Exclude<EditKind, "text">) =>
-  ({ agent: project.agents, workflow: project.workflows, tool: project.tools })[kind];
+  ({ agent: project.agents, workflow: project.workflows, tool: project.tools, server: project.servers })[kind];
 
 /** What an address leads to: a name, or a file if others have the same name. */
 export const findAt = <T extends { name: string; file: string; address?: string }>(items: T[], address: string): T | undefined =>

@@ -70,7 +70,7 @@ for (const width of WIDTHS) {
       await page.keyboard.type(words);
       await expect(list.locator("option:checked")).toHaveText(words);
     };
-    await page.goto("/#/new/tool");
+    await page.goto("/#/new/tool/web");
     await write(main.getByLabel("What it's called"), `Forecast ${width}`);
     await expect(main.getByLabel("Agents know it as")).toHaveValue(`forecast_${width}`);
     await write(main.getByLabel("What it does"), "The forecast for a city, up to 7 days ahead.");
@@ -155,7 +155,7 @@ for (const width of WIDTHS) {
       await press(page, review.getByRole("button", { name: "Save" }));
     };
 
-    await page.goto("/#/new/tool");
+    await page.goto("/#/new/tool/web");
     await write(main.getByLabel("What it's called"), `News ${width}`);
     await write(main.getByLabel("What it does"), "Finds the news about a topic.");
     await write(main.getByLabel("Address", { exact: true }), `${service}/news?q={topic}`);

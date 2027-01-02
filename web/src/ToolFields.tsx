@@ -13,10 +13,10 @@ const hasMessage = (method: string) => !["GET", "DELETE"].includes(method);
 
 type Input = Draft & { to: string | null; sent_as: string | null };
 interface Always { place: "query" | "header" | "body"; name: string; value: string | number | boolean }
-interface Key { variable: string; place: "header" | "query"; name: string; before: string }
+export interface Key { variable: string; place: "header" | "query"; name: string; before: string }
 
 const NEW_INPUT: Input = { ...NEW, to: null, sent_as: null };
-const NEW_KEY: Key = { variable: "", place: "header", name: "", before: "" };
+export const NEW_KEY: Key = { variable: "", place: "header", name: "", before: "" };
 const NEW_PART: TakenPart = { name: "", from: "", each: null };
 
 export function ToolFields({ editing, isNew }: { editing: Editing; isNew: boolean }) {
@@ -58,7 +58,15 @@ export function ToolFields({ editing, isNew }: { editing: Editing; isNew: boolea
         <textarea {...controlFor(editing, "body")} rows={3} value={String(values.body ?? "")} onChange={({ target }) => editing.set({ body: target.value })} />
       </Field>
       <div className="field">
-        <Address editing={editing} {...{ method, address }} onSettle={settle} />
+        <div className="address">
+          <Field editing={editing} field="method">
+            <label htmlFor={fieldId("method")}>Method</label>
+            <select {...controlFor(editing, "method")} value={method} onChange={({ target }) => editing.set({ method: target.value })}>
+              {[...new Set([...METHODS, method])].map((each) => <option key={each}>{each}</option>)}
+            </select>
+          </Field>
+          <AddressField editing={editing} address={address} hint="From the service's documentation. Write {city} where an input goes." onSettle={settle} />
+        </div>
         {!locked.inputs && namesIn(address).filter((name) => !inputs.rows.some((row) => row.name === name)).map((name) => (
           <button key={name} type="button" onClick={() => inputs.add(inputs.rows, { ...NEW_INPUT, name })}>Add {name} as an input</button>
         ))}
@@ -101,7 +109,9 @@ function More({ title, open, children }: { title: string; open: boolean; childre
   );
 }
 
-function Names({ editing, isNew }: { editing: Editing; isNew: boolean }) {
+export function Names({ editing, isNew, name: called = "Agents know it as", hint = "Letters without accents, numbers, - and _." }: {
+  editing: Editing; isNew: boolean; name?: string; hint?: string;
+}) {
   const label = String(editing.values.label ?? "");
   const name = String(editing.values.name ?? "");
   const follows = isNew && (!name || name === toolName(label));
@@ -114,12 +124,13 @@ function Names({ editing, isNew }: { editing: Editing; isNew: boolean }) {
           onChange={({ target }) => editing.set({ label: target.value || null, ...(follows && { name: toolName(target.value) }) })}
         />
       </Field>
-      <TextField editing={editing} field="name" label="Agents know it as" hint="Letters without accents, numbers, - and _." />
+      <TextField editing={editing} field="name" label={called} hint={hint} />
     </>
   );
 }
 
-function Address({ editing, method, address, onSettle }: { editing: Editing; method: string; address: string; onSettle: (text: string) => void }) {
+/** An address, which is taken apart once all of it is there. */
+export function AddressField({ editing, address, hint, onSettle }: { editing: Editing; address: string; hint: string; onSettle: (text: string) => void }) {
   // What comes after a ? could have a key in it, so it stays here until it is taken apart
   const [typed, setTyped] = useState<string | null>(null);
   const pasted = useRef(false);
@@ -139,22 +150,15 @@ function Address({ editing, method, address, onSettle }: { editing: Editing; met
     pasted.current = false;
   };
   return (
-    <div className="address">
-      <Field editing={editing} field="method">
-        <label htmlFor={fieldId("method")}>Method</label>
-        <select {...controlFor(editing, "method")} value={method} onChange={({ target }) => editing.set({ method: target.value })}>
-          {[...new Set([...METHODS, method])].map((each) => <option key={each}>{each}</option>)}
-        </select>
-      </Field>
-      <Field editing={editing} field="address" hint="From the service's documentation. Write {city} where an input goes.">
-        <label htmlFor={fieldId("address")}>Address</label>
-        <input
-          {...controlFor(editing, "address")} type="text" inputMode="url" autoComplete="off" spellCheck={false} placeholder="https://"
-          value={typed ?? address} onPaste={() => { pasted.current = true; }} onChange={({ target }) => change(target.value)}
-          onBlur={() => typed !== null && settle(typed)}
-        />
-      </Field>
-    </div>
+    <Field editing={editing} field="address" hint={hint}>
+      <label htmlFor={fieldId("address")}>Address</label>
+      <input
+        {...controlFor(editing, "address")} type="text" inputMode="url" autoComplete="off" spellCheck={false} placeholder="https://"
+        value={typed ?? address} disabled={"address" in (editing.opened?.locked ?? {})}
+        onPaste={() => { pasted.current = true; }} onChange={({ target }) => change(target.value)}
+        onBlur={() => typed !== null && settle(typed)}
+      />
+    </Field>
   );
 }
 
@@ -322,15 +326,17 @@ const NOT_A_VARIABLE: Problem = {
   fix: "The key goes in the file .env, which only this computer has.",
 };
 
-function Keys({ editing, moved }: { editing: Editing; moved: boolean }) {
-  const { rows, change, add, remove, list, otherwise } = useSmallRows<Key>(editing, "keys", NEW_KEY);
+export function Keys({ editing, moved, fresh = NEW_KEY, what = "service" }: {
+  editing: Editing; moved: boolean; fresh?: Key; what?: "service" | "server";
+}) {
+  const { rows, change, add, remove, list, otherwise } = useSmallRows<Key>(editing, "keys", fresh);
   // It could be the key itself, so it isn't sent or kept
   const [refused, setRefused] = useState<Record<number, string>>({});
   const locked = !!editing.opened?.locked.keys;
   return (
     <Group
       editing={editing} field="keys" title="Key" isShown={(problem) => isAt(problem, "keys", rows, ["variable", "name", "place", "before"])}
-      about="If the service needs one. Put the key in .env, and only its variable's name here."
+      about={`If the ${what} needs one. Put the key in .env, and only its variable's name here.`}
     >
       <p role="status">{moved && rows.some(({ variable }) => !variable) && "The key in this address wasn't kept. Put it in .env, and its variable's name here."}</p>
       <datalist id="key-headers"><option value="Authorization" /><option value="X-Api-Key" /></datalist>

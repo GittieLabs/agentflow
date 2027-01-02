@@ -5,6 +5,7 @@ import { Editor } from "./Editor";
 import { allOf, findAt } from "./find";
 import { usePolling } from "./live";
 import { addressOf, EditingOff, TextPage } from "./Manage";
+import { NewTool } from "./NewTool";
 import { RunView } from "./RunView";
 import { isNarrow, Sidebar } from "./Sidebar";
 import { SignIn, tokenIn } from "./SignIn";
@@ -14,14 +15,15 @@ import { ToolView } from "./ToolView";
 type Place =
   | { page: EditKind | "run"; name: string }
   | { page: "edit"; kind: EditKind; start: EditStart }
-  | { page: "commit" }
+  | { page: "commit" | "new tool" }
   | null;
 
-const KINDS = "agent|text|workflow|tool"; // What can be changed here
-const [MADE, PAGE, KIND] = [`^#/new/(${KINDS})$`, `^#/(${KINDS}|run|edit|copy|restore)/(.+)$`, `^(${KINDS})/(.+)$`].map((text) => new RegExp(text)) as [RegExp, RegExp, RegExp];
+const KINDS = "agent|text|workflow|tool|server"; // What can be changed here
+const [MADE, PAGE, KIND] = [`^#/new/(${KINDS})(?:/web)?$`, `^#/(${KINDS}|run|edit|copy|restore)/(.+)$`, `^(${KINDS})/(.+)$`].map((text) => new RegExp(text)) as [RegExp, RegExp, RegExp];
 
 function readPlace(): Place {
   if (location.hash === "#/commit") return { page: "commit" };
+  if (location.hash === "#/new/tool") return { page: "new tool" };
   const made = MADE.exec(location.hash);
   if (made) return { page: "edit", kind: made[1] as EditKind, start: { source: "new" } };
   const [, page, rest] = PAGE.exec(location.hash) ?? [];
@@ -71,7 +73,7 @@ export function App() {
       const [found, listed] = await Promise.all([
         call<Project>("/api/project"), call<{ runs: RunSummary[] }>("/api/runs"),
       ]);
-      setProject({ ...found, tools: found.tools ?? [] });
+      setProject({ ...found, tools: found.tools ?? [], servers: found.servers ?? [] });
       setRuns(listed.runs);
       setOffline("");
     } catch (error) {
@@ -129,6 +131,7 @@ export function App() {
           <p className="notice" role="status">Saved. It isn't committed yet. <a href="#/commit">See what to commit</a></p>
         )}
         {place?.page === "commit" && <CommitPage project={project} />}
+        {place?.page === "new tool" && <NewTool />}
         {place === null && <Welcome project={project} />}
         {place?.page === "run" && (
           <RunView
@@ -164,7 +167,7 @@ export function App() {
 
 /** Whether what a page shows has a version that Git doesn't have yet. */
 function isUncommitted(project: Project, place: Place): boolean {
-  if (place?.page !== "agent" && place?.page !== "workflow" && place?.page !== "text" && place?.page !== "tool") return false;
+  if (!place || !("name" in place) || place.page === "run") return false;
   const all = place.page === "text" ? project.texts : allOf(project, place.page);
   const state = findAt<{ name: string; file: string; git?: GitFile | null }>(all, place.name)?.git?.state;
   return state === "changed" || state === "new";

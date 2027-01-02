@@ -29,6 +29,7 @@ export function Sidebar({ project, runs, place }: Props) {
     workflow: workflows.map((target, index) => ({ ...target, label: target.name, about: about[index]! })),
     agent: agents.map((target, index) => ({ ...target, label: target.name, about: about[workflows.length + index]! })),
     tool: tools.map((tool, index) => ({ ...tool, about: toolAbout[index]! })),
+    server: [],
     text: texts.map((text) => ({ ...text, address: text.name, about: usedBy(text.used_by) })),
   };
   const found = (items: Listed[]) => items.filter(({ label, name = "", description = "", file }) => matches(query, label, name, description, baseName(file)));

@@ -71,6 +71,7 @@ export interface Project {
   workflows: Target[];
   agents: Target[];
   tools: ToolTarget[];
+  servers: ServerTarget[];
   problems: Problem[];
   texts: TextTarget[];
   /** The last version of everything that was deleted, newest first. */
@@ -102,7 +103,60 @@ export interface ToolTarget {
   git?: GitFile | null;
 }
 
-export type ToolKind = "python" | "web" | "project";
+export type ToolKind = "python" | "web" | "project" | "server";
+
+/** An MCP server, and who uses its tools. */
+export interface ServerTarget {
+  name: string;
+  label: string;
+  kind: "address" | "program";
+  /** Its address, or its exact command. Empty if its file has a mistake. */
+  place: string;
+  address: string;
+  file: string;
+  /** The names of those that were chosen. */
+  tools: string[];
+  used_by: string[];
+  same_name: string[];
+  problems: Problem[];
+  git?: GitFile | null;
+}
+
+/** A tool that a server has now, beside what was accepted of it. */
+export interface SeenTool {
+  tool: string;
+  title: string;
+  about: string;
+  inputs: ToolInput[];
+  /** The inputs, in the server's own words. */
+  form: Record<string, unknown>;
+  /** What the server claims, such as "only reads". */
+  says: string[];
+  name: string;
+  state: "new" | "same" | "changed" | "unusable";
+  /** What was accepted, if it has changed. */
+  before: { about: string; inputs: ToolInput[]; form: Record<string, unknown> } | null;
+  warning: string | null;
+}
+
+export interface Looked {
+  tools: SeenTool[];
+  /** The names of chosen ones that the server no longer has. */
+  gone: string[];
+  /** Why nothing could be seen. */
+  problem: string | null;
+}
+
+/** One of a server's tools in its form. Without words and inputs, those that were accepted stay. */
+export interface ChosenTool {
+  tool: string;
+  /** Its name in the project, or null if it is new. */
+  was: string | null;
+  name: string;
+  label: string;
+  about: string | null;
+  inputs: Record<string, unknown> | null;
+}
 
 /** Everything there is to know about a tool. */
 export interface ToolPage {
@@ -290,7 +344,7 @@ export interface Draft {
   variables: Record<string, string>;
 }
 
-export type EditKind = "agent" | "text" | "workflow" | "tool";
+export type EditKind = "agent" | "text" | "workflow" | "tool" | "server";
 
 /** One step of a workflow, as its form shows it. */
 export interface StepValues {

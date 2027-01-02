@@ -59,7 +59,7 @@ export function Review({ editing, whole, noTry, onSaved, onStarted }: Props) {
         <p role="status">{status}</p>
         {noTry && <p className="quiet">{noTry}</p>}
         <div className="buttons">
-          {editing.kind !== "tool" && <button disabled={!ready || !preview?.tries.length} aria-expanded={panel === "try"} onClick={() => setPanel(panel === "try" ? null : "try")}>
+          {editing.kind !== "tool" && editing.kind !== "server" && <button disabled={!ready || !preview?.tries.length} aria-expanded={panel === "try"} onClick={() => setPanel(panel === "try" ? null : "try")}>
             Try it
           </button>}
           <button
