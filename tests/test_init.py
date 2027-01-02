@@ -142,7 +142,7 @@ def test_new_project_can_run_in_docker():
     assert service["user"] == "${AGENTFLOW_UID:-1000}:${AGENTFLOW_GID:-1000}"
     assert Path("p/.dockerignore").read_text().split() == ["*", "!requirements.txt"]  # So never .env
     dockerfile = Path("p/Dockerfile").read_text()
-    assert re.search(r"gittielabs-agentflow\[serve\]>=\d", dockerfile)
+    assert re.search(r"gittielabs-agentflow\[serve,mcp\]>=\d", dockerfile)
 
 
 def test_the_page_shows_the_line_that_adds_git():
@@ -219,7 +219,7 @@ def test_a_new_project_can_be_edited_in_docker(tmp_path):
     create_project(tmp_path, "anthropic", None, {})
     assert mounts(tmp_path) == [
         ".:/project:ro", "./.agentflow:/project/.agentflow", "./context:/project/context"]
-    assert f"agentflow[serve]>={agentflow.__version__}\"" in (tmp_path / "Dockerfile").read_text()
+    assert f"agentflow[serve,mcp]>={agentflow.__version__}\"" in (tmp_path / "Dockerfile").read_text()
 
 
 @pytest.mark.parametrize("context, mount", [

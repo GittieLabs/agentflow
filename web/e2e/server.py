@@ -18,7 +18,14 @@ from agentflow.types import AgentResponse, ToolCall
 TOKEN = "browser-test-token"
 AGENT = "---\nname: {name}\ndescription: {about}\ntools: [{tools}]\n---\n{name} {{{{topic}}}}"
 FILES = {
-    "agentflow.yaml": "name: Research helper\nprovider: anthropic\nmodel: pretend\n",
+    "agentflow.yaml": f"""name: Research helper
+provider: anthropic
+model: pretend
+servers:
+  files:
+    command: {json.dumps(sys.executable)}
+    args: [{json.dumps(str(Path(__file__).parents[2] / "tests/mcp_program.py"))}, good]
+""",
     ".env": "ANTHROPIC_API_KEY=pretend-key-for-tests\nWEATHER_API_KEY=pretend-weather-key\n",
     ".agentflow/token": TOKEN,
     "tools/work.py": '''
@@ -223,6 +230,55 @@ class News(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+class Catalog(BaseHTTPRequestHandler):
+    """MCP servers, one for each address. A test says what its own one offers."""
+
+    offers: dict[str, list] = {}
+
+    def log_message(self, *args) -> None:
+        pass
+
+    def reply(self, status: int, answer=None) -> None:
+        body = json.dumps(answer).encode() if answer else b""
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def read(self):
+        return json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+
+    def do_PUT(self) -> None:
+        self.offers[self.path] = self.read()
+        self.reply(204)
+
+    def do_GET(self) -> None:
+        self.reply(405)
+
+    def do_DELETE(self) -> None:
+        self.reply(405)
+
+    def do_POST(self) -> None:
+        asked = self.read()
+        key = self.headers.get("Authorization", "")
+        if not key.startswith("Bearer "):
+            return self.reply(401)
+        if "id" not in asked:
+            return self.reply(202)
+        answer = {"error": {"code": -32601, "message": "Method not found"}}
+        if asked["method"] == "initialize":
+            answer = {"result": {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}},
+                                 "serverInfo": {"name": "catalog", "version": "1"}}}
+        elif asked["method"] == "tools/list":
+            answer = {"result": {"tools": self.offers[self.path]}}
+        elif asked["method"] == "tools/call":
+            given = asked["params"]
+            said = f"{given['name']} about {given['arguments']['topic']} with {key.removeprefix('Bearer ')}"
+            answer = {"result": {"content": [{"type": "text", "text": said}]}}
+        self.reply(200, {"jsonrpc": "2.0", "id": asked["id"], **answer})
+
+
 class Pretend:
     """Does what the message says: "slow", "fail", "busy", or answers."""
 
@@ -271,9 +327,10 @@ def main() -> int:
     if is_large:
         commit(folder)
     else:
-        news = ThreadingHTTPServer(("127.0.0.1", 0), News)
-        threading.Thread(target=news.serve_forever, daemon=True).start()
-        (folder / ".agentflow/news").write_text(f"http://127.0.0.1:{news.server_port}")
+        for name, kind in (("news", News), ("catalog", Catalog)):
+            service = ThreadingHTTPServer(("127.0.0.1", 0), kind)
+            threading.Thread(target=service.serve_forever, daemon=True).start()
+            (folder / ".agentflow" / name).write_text(f"http://127.0.0.1:{service.server_port}")
     models.is_installed = lambda provider_type: True
     project.create_provider = lambda *args: Pretend()
     return cli.main(["serve", "--project", str(folder), *options])

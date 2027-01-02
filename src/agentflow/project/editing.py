@@ -309,7 +309,7 @@ class Editor:
     def __init__(self, project: Project) -> None:
         self._project = project
         self._versions = Versions(project.folder / ".agentflow" / "versions")
-        self._saving = threading.Lock()
+        self._saving = threading.Lock()  # Also for reading, which could find a save half done
 
     # ── Looking ──────────────────────────────────────────────────────────────
 
@@ -319,8 +319,9 @@ class Editor:
         Raises:
             NotThere: if there is no such thing.
         """
-        found = self._inspect()
-        opened = self._open(found, kind, start)
+        with self._saving:
+            found = self._inspect()
+            opened = self._open(found, kind, start)
         name = opened.name if start.source == "file" else None
         values, others, locked, unreadable = self._fields(kind, opened)
         if start.source == "copy":
@@ -427,11 +428,12 @@ class Editor:
             NotThere: if what it starts from doesn't exist.
             Changed: if the file has changed since editing began.
         """
-        return self._plan(edit).preview
+        return self.plan(edit).preview
 
     def plan(self, edit: Edit) -> Plan:
         """Like ``preview``, with the files as they would be."""
-        return self._plan(edit)
+        with self._saving:
+            return self._plan(edit)
 
     def save(self, edit: Edit) -> str:
         """Save an edit, and return the name of the result.
