@@ -6,7 +6,8 @@ All notable changes to AgentFlow are documented here.
 
 See [Connecting Web Services](guides/tools.md).
 
-Web service tools haven't been tried with a real model yet. `examples/live_check.py` has a check for them.
+Web service tools have been tried with a real model from Anthropic (`claude-sonnet-5-6`), using `examples/live_check.py`. They haven't been tried
+with one from OpenAI, Gemini or a compatible server yet.
 
 ### Added
 
