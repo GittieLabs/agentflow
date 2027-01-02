@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { asApiError, call, type ApiError, type Preview } from "./api";
 import { ProblemList } from "./App";
 import type { Editing } from "./edit";
+import { WhereForm } from "./Where";
 
 interface Props {
   editing: Editing;
   /** Whether it starts as a change, as an earlier version does. */
   whole: boolean;
   /** Why it can't be tried. */
-  noTry: string;
+  noTry: ReactNode;
   onSaved: (name: string) => void;
   onStarted: (id: string) => void;
 }
@@ -26,6 +27,8 @@ export function Review({ editing, whole, noTry, onSaved, onStarted }: Props) {
   const now = JSON.stringify(editing.edit);
   useEffect(() => setPanel((shown) => (shown === "save" ? null : shown)), [now, conflict]); // Look again before saving
 
+  const isWhere = editing.kind === "domain" || editing.kind === "router";
+  const tryIt = isWhere ? "See where it goes" : "Try it";
   const ready = checked && preview !== null && !preview.blocked;
   const nothing = preview !== null && checked && !preview.files.length && !preview.blocked;
   const status = conflict ? "Someone else has changed this file."
@@ -51,16 +54,16 @@ export function Review({ editing, whole, noTry, onSaved, onStarted }: Props) {
       )}
       {panel === "try" && preview && ready && (
         <section aria-labelledby="try">
-          <h3 id="try" tabIndex={-1} ref={heading}>Try it</h3>
-          <TryForm editing={editing} tries={preview.tries} onStarted={onStarted} />
+          <h3 id="try" tabIndex={-1} ref={heading}>{tryIt}</h3>
+          {isWhere ? <WhereForm edit={editing.edit} /> : <TryForm editing={editing} tries={preview.tries} onStarted={onStarted} />}
         </section>
       )}
       <div className="bar">
         <p role="status">{status}</p>
         {noTry && <p className="quiet">{noTry}</p>}
         <div className="buttons">
-          {editing.kind !== "tool" && editing.kind !== "server" && <button disabled={!ready || !preview?.tries.length} aria-expanded={panel === "try"} onClick={() => setPanel(panel === "try" ? null : "try")}>
-            Try it
+          {editing.kind !== "tool" && editing.kind !== "server" && <button disabled={!ready || !(isWhere ? preview?.asks : preview?.tries.length)} aria-expanded={panel === "try"} onClick={() => setPanel(panel === "try" ? null : "try")}>
+            {tryIt}
           </button>}
           <button
             className="primary" disabled={!ready || nothing} aria-expanded={panel === "save"}

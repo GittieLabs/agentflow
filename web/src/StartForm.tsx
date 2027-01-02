@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
-import { asApiError, call, type ApiError, type Draft, type Kind, type Project } from "./api";
+import { asApiError, call, type ApiError, type Draft, type Kind, type Member, type Project } from "./api";
 import { ProblemList } from "./App";
 import { Graph } from "./Graph";
 import { findAt } from "./find";
@@ -59,9 +59,13 @@ export function StartForm({ project, kind, name, draft, onStarted, onDeleted }: 
   );
   // The other one is then found by its name
   const shared = <SameName project={project} kind={kind} target={target} onDeleted={() => onDeleted(addressOf(kind, target.name))} />;
-  const users = kind === "agent"
-    ? project.workflows.filter(({ graph }) => graph.some(({ agent }) => agent === target.name))
-      .map((workflow) => ({ kind: "workflow" as const, name: workflow.name })) : [];
+  const isThis = (member: Member | null | undefined) => member?.kind === kind && member.name === target.name;
+  const users = [
+    ...(kind === "agent" ? project.workflows : []).filter(({ graph }) => graph.some(({ agent }) => agent === target.name))
+      .map((workflow) => ({ kind: "workflow" as const, name: workflow.name })),
+    ...project.domains.filter(({ members, otherwise }) => members.some(isThis) || isThis(otherwise)).map(({ address }) => ({ kind: "domain" as const, name: address })),
+    ...(isThis(project.asking?.otherwise) ? [{ kind: "router" as const, name: "router" }] : []),
+  ];
   if (!target.graph.length) {
     return (
       <section>

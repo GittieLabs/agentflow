@@ -169,7 +169,7 @@ function Tools({ editing, choices }: { editing: Editing; choices: Choices }) {
   );
 }
 
-function SharedText({ editing, choices }: { editing: Editing; choices: Choices }) {
+export function SharedText({ editing, choices, about = "Added after the instructions, in this order." }: { editing: Editing; choices: Choices; about?: string }) {
   const chosen = asList(editing.values.context_files);
   const { list, changed } = useListFocus<HTMLUListElement>();
   const label = (name: string) => choices.texts.find((text) => text.name === name)?.label ?? name;
@@ -184,7 +184,7 @@ function SharedText({ editing, choices }: { editing: Editing; choices: Choices }
     <Field editing={editing} field="context_files">
       <fieldset aria-describedby="notes-context_files">
         <legend>Shared text</legend>
-        <p className="quiet">Added after the instructions, in this order.</p>
+        <p className="quiet">{about}</p>
         {!chosen.length && !unused.length && <p>There is no shared text yet.</p>}
         <ul className="choices" ref={list}>
           {[...chosen, ...unused.map(({ name }) => name)].map((name) => {

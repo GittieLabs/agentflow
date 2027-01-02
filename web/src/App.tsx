@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { asApiError, call, type Draft, type EditKind, type EditStart, type GitFile, type Project, type RunSummary } from "./api";
 import { CommitPage } from "./Commit";
+import { DomainView } from "./DomainView";
 import { Editor } from "./Editor";
 import { allOf, findAt } from "./find";
 import { usePolling } from "./live";
@@ -19,7 +20,7 @@ type Place =
   | { page: "commit" | "new tool" }
   | null;
 
-const KINDS = "agent|text|workflow|tool|server"; // What can be changed here
+const KINDS = "agent|text|workflow|tool|server|domain|router"; // What can be changed here
 const [MADE, PAGE, KIND] = [`^#/new/(${KINDS})(?:/web)?$`, `^#/(${KINDS}|run|edit|copy|restore)/(.+)$`, `^(${KINDS})/(.+)$`].map((text) => new RegExp(text)) as [RegExp, RegExp, RegExp];
 
 function readPlace(): Place {
@@ -74,7 +75,7 @@ export function App() {
       const [found, listed] = await Promise.all([
         call<Project>("/api/project"), call<{ runs: RunSummary[] }>("/api/runs"),
       ]);
-      setProject({ ...found, tools: found.tools ?? [], servers: found.servers ?? [] });
+      setProject({ ...found, tools: found.tools ?? [], servers: found.servers ?? [], domains: found.domains ?? [], asking: found.asking ?? null });
       setRuns(listed.runs);
       setOffline("");
     } catch (error) {
@@ -143,6 +144,7 @@ export function App() {
         {place?.page === "text" && <TextPage key={place.name} project={project} name={place.name} onDeleted={deleted} />}
         {place?.page === "tool" && <ToolView key={place.name} project={project} name={place.name} onDeleted={deleted} />}
         {place?.page === "server" && <ServerView key={place.name} project={project} name={place.name} onDeleted={deleted} />}
+        {place?.page === "domain" && <DomainView key={place.name} project={project} name={place.name} onDeleted={deleted} />}
         {place?.page === "edit" && (project.editing
           ? <section><h2>Editing is off</h2><EditingOff why={project.editing} /></section>
           : (
@@ -169,7 +171,7 @@ export function App() {
 
 /** Whether what a page shows has a version that Git doesn't have yet. */
 function isUncommitted(project: Project, place: Place): boolean {
-  if (!place || !("name" in place) || place.page === "run") return false;
+  if (!place || !("name" in place) || place.page === "run" || place.page === "router") return false;
   const all = place.page === "text" ? project.texts : allOf(project, place.page);
   const state = findAt<{ name: string; file: string; git?: GitFile | null }>(all, place.name)?.git?.state;
   return state === "changed" || state === "new";

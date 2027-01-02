@@ -226,7 +226,7 @@ figcaption { margin-bottom: 0.4rem; overflow-wrap: anywhere; }
 .step-form .field > :not(label) ~ label { margin-top: 0.75rem; }
 .step-form .above { gap: 1rem; }
 .paths { list-style: none; margin: 0; padding: 0; display: grid; gap: 1.25rem; grid-template-columns: minmax(0, 1fr); }
-.step-form .path { position: relative; gap: 1rem; padding: 1rem; border: 1px solid var(--edge); border-radius: 4px; }
+.step-form .path, .editor .path { position: relative; gap: 1rem; padding: 1rem; border: 1px solid var(--edge); border-radius: 4px; }
 .path > legend { float: left; margin: 0; padding: 0; min-height: 2.5rem; font-size: 1rem; }
 .path > .move { position: absolute; top: 0.75rem; right: 1rem; }
 .path > .move .remove { width: auto; padding-inline: 0.8rem; }
@@ -237,6 +237,11 @@ figcaption { margin-bottom: 0.4rem; overflow-wrap: anywhere; }
 .answers { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; }
 .values { display: grid; gap: 0.75rem; justify-items: start; }
 .values > div { width: 100%; }
+.went, .rule-list { display: grid; gap: 0.6rem; }
+.went li { padding-left: 0.9rem; border-left: 4px solid var(--run); overflow-wrap: anywhere; }
+.went li > p:first-child { font-weight: 650; }
+.found { display: grid; gap: 0.75rem; }
+.found:empty { display: none; }
 .goes-to { display: grid; gap: 0.5rem; justify-items: start; }
 .goes-to > div { width: 100%; }
 .returns > div { display: grid; gap: 0.5rem; }

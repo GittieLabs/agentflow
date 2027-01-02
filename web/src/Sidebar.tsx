@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { EditKind, GitFile, Problem, Project, RunSummary } from "./api";
 import { baseName, hostIn, matches, subtitles, toolSubtitles, usedBy } from "./find";
-import { addressOf } from "./Manage";
+import { addressOf, ROUTER_LABEL } from "./Manage";
 import { clock, day, STATUS_WORDS } from "./text";
 
 interface Props {
@@ -13,7 +13,7 @@ interface Props {
 const MANY = 10; // More than this can be searched
 
 export function Sidebar({ project, runs, place }: Props) {
-  const { workflows, agents, tools, servers, texts, deleted } = project;
+  const { workflows, agents, tools, servers, domains, texts, deleted } = project;
   const [typed, setTyped] = useState("");
   const many = workflows.length + agents.length + tools.length + servers.length + texts.length > MANY;
   const query = many ? typed.trim() : "";
@@ -25,11 +25,12 @@ export function Sidebar({ project, runs, place }: Props) {
 
   const toolAbout = toolSubtitles(tools);
   const about = subtitles([...workflows, ...agents]);
-  const listed: Record<EditKind, Listed[]> = {
+  const listed: Record<Exclude<EditKind, "router">, Listed[]> = {
     workflow: workflows.map((target, index) => ({ ...target, label: target.name, about: about[index]! })),
     agent: agents.map((target, index) => ({ ...target, label: target.name, about: about[workflows.length + index]! })),
     tool: tools.map((tool, index) => ({ ...tool, about: toolAbout[index]! })),
     server: servers.map((server) => ({ ...server, about: server.kind === "program" ? "Program" : hostIn(server.place) || baseName(server.file) })),
+    domain: domains.map((domain) => ({ ...domain, label: domain.name, about: domain.description || baseName(domain.file) })),
     text: texts.map((text) => ({ ...text, address: text.name, about: usedBy(text.used_by) })),
   };
   const found = (items: Listed[]) => items.filter(({ label, name = "", description = "", file }) => matches(query, label, name, description, baseName(file)));
@@ -75,7 +76,7 @@ export function Sidebar({ project, runs, place }: Props) {
         <Section title="Deleted" count={deleted.length} {...sections("deleted", false)}>
           <ul aria-label="Deleted">
             {deleted.map(({ id, kind, name }) => {
-              const label = name.replace(/^shared\/|\.context\.md$/g, "");
+              const label = kind === "router" ? ROUTER_LABEL : name.replace(/^shared\/|\.context\.md$/g, "");
               return <li key={id}><a href={addressOf(`restore/${kind}`, id)}>Restore {label}</a></li>;
             })}
           </ul>
