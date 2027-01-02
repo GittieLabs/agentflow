@@ -72,6 +72,7 @@ nav:
   - Guides:
       - Projects and the Command Line: guides/projects.md
       - Using a Project in Your Browser: guides/browser.md
+      - Asking the Project: guides/asking.md
       - Connecting Web Services: guides/tools.md
       - Connecting MCP Servers: guides/servers.md
       - Multi-Agent Pipeline: guides/multi-agent-pipeline.md
