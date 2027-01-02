@@ -11,7 +11,12 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.11", "3.12"]
+        # Only a list, as GitHub would add "without" to a 3.12 that is set elsewhere
+        include:
+          - python-version: "3.11"
+          - python-version: "3.12"
+          - python-version: "3.12"
+            without: mcp
 
     steps:
       - uses: actions/checkout@v4
@@ -23,6 +28,10 @@ jobs:
 
       - name: Install dependencies
         run: pip install -e ".[dev]"
+
+      - name: Remove ${{ matrix.without }}
+        if: matrix.without
+        run: pip uninstall --yes ${{ matrix.without }}
 
       - name: Run tests
         run: pytest --tb=short
@@ -56,7 +65,7 @@ jobs:
 
       - name: Install AgentFlow and a browser
         run: |
-          pip install -e "..[serve]"
+          pip install -e "..[serve,mcp]"
           npx playwright install --with-deps chromium
 
       - name: Test in a browser
@@ -94,6 +103,11 @@ jobs:
           python -m build
           python scripts/check_wheel.py dist/*.whl
           pip install "$(ls dist/*.whl)[anthropic,serve]"
+
+      - name: Use it without the package for MCP servers
+        run: |
+          cd "$(mktemp -d)"
+          python -c "import importlib.util as found; assert not found.find_spec('mcp'); import agentflow.project, agentflow.server"
 
       - name: Create and check a project
         run: |

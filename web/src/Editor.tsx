@@ -7,8 +7,9 @@ import { fieldId, mistakesIn, TextField } from "./Field";
 import { allOf, findAt } from "./find";
 import { Versions } from "./Manage";
 import { Review } from "./Review";
+import { ServerFields } from "./ServerFields";
 import { ToolFields } from "./ToolFields";
-import { TryEdit } from "./TryTool";
+import { isFromServer, TryEdit } from "./TryTool";
 import { WorkflowFields } from "./WorkflowFields";
 
 interface Props {
@@ -19,16 +20,17 @@ interface Props {
   onStarted: (id: string) => void;
 }
 
-const WORDS = { agent: "agent", text: "shared text", workflow: "workflow", tool: "tool" };
+const WORDS = { agent: "agent", text: "shared text", workflow: "workflow", tool: "tool", server: "server" };
 const FIELDS = {
   agent: ["name", "description", "body", "returns", "provider", "model", "tools", "require_approval", "context_files",
     "max_tokens", "max_tool_rounds", "max_total_tokens", "max_seconds"],
   text: ["name", "body"],
   workflow: ["name", "description", "steps", "nodes"],
-  tool: ["label", "name", "body", "method", "address", "inputs", "always", "keys", "take", "approval", "seconds", "send"],
+  tool: ["label", "name", "body", "method", "address", "inputs", "always", "keys", "take", "approval", "seconds", "send", "server", "tool", "schema"],
+  server: ["label", "name", "address", "keys", "tools", "body"],
 };
 
-/** A form for an agent, shared text, a workflow or a tool. */
+/** A form for an agent, shared text, a workflow, a tool or a server. */
 export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
   const [at] = useState(() => (start.source === "file" ? keptAt(project, kind, start.name) : location.hash));
   const editing = useEdit(kind, start, at);
@@ -42,7 +44,7 @@ export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
   }, [kind]);
 
   const shared = start.source === "file" && !!opened?.same_name.length;
-  const ready = opened !== null && (kind === "text" || kind === "tool" || choices !== null);
+  const ready = opened !== null && ((kind !== "agent" && kind !== "workflow") || choices !== null);
   useEffect(() => {
     if (!shared || !ready) return; // Its name is what has to change
     const name = document.getElementById(fieldId("name"));
@@ -111,9 +113,10 @@ export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
       <form onSubmit={(event) => event.preventDefault()}>
         {kind === "agent" && <AgentFields editing={editing} choices={choices!} />}
         {kind === "tool" && <ToolFields editing={editing} isNew={start.source === "new"} />}
+        {kind === "server" && <ServerFields editing={editing} isNew={start.source === "new"} />}
         {kind === "text" && <TextFields editing={editing} />}
         {kind === "workflow" && <WorkflowFields editing={editing} choices={choices!} agents={project.agents} />}
-        {kind === "tool" && <OtherSettings values={opened.others} />}
+        {(kind === "tool" || kind === "server") && !isFromServer(editing) && <OtherSettings values={opened.others} />}
       </form>
       {problem && <div className="notice bad" role="alert"><p>{problem.message}</p><ProblemList problems={problem.problems} /></div>}
       <ProblemList problems={elsewhere(editing)} />

@@ -14,7 +14,7 @@ from urllib.parse import quote, quote_plus
 import pytest
 
 import agentflow
-from agentflow.tools import _call
+from agentflow.tools import _call, _safe
 from agentflow.tools._call import ToolFailed, WebServiceTool
 from agentflow.tools.web_service import read_tool
 from tests.service import Service, running, service  # noqa: F401
@@ -208,7 +208,7 @@ async def test_a_key_isnt_sent_where_others_could_read_it(address, service):
 
 @pytest.mark.parametrize("address", ["127.0.0.1", "10.0.0.5", "172.16.0.1", "192.168.1.1", "::1", "fd12::1"])
 def test_private_addresses(address):
-    assert _call.is_private(address)
+    assert _safe.is_private(address)
 
 
 async def test_a_name_that_leads_nowhere(service):
@@ -445,13 +445,13 @@ async def test_stopping_a_run_stops_the_call(service):
 
 def test_this_computer_can_be_called_from_a_container_in_orbstack():
     """It is in a range that no one else uses, and that tools otherwise may not call."""
-    assert _call.may_be_called("0.250.250.254") and _call.is_private("0.250.250.254")
-    assert not _call.may_be_called("0.250.250.253")
-    assert not _call.may_be_called("0.0.0.0")
+    assert _safe.may_be_called("0.250.250.254") and _safe.is_private("0.250.250.254")
+    assert not _safe.may_be_called("0.250.250.253")
+    assert not _safe.may_be_called("0.0.0.0")
 
 
 def test_hiding_keys_in_a_long_answer_is_quick():
-    forms = _call._forms(["abcDEF+123/xyz==", "\\\\aaaa9999"])
+    forms = _safe._forms(["abcDEF+123/xyz==", "\\\\aaaa9999"])
     began = time.monotonic()
     for text in ("\\" * 200_000, "a" * 200_000, "abcDEF" * 32_000):
         assert forms.sub("", text) == text

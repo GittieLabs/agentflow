@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { EditKind, GitFile, Problem, Project, RunSummary } from "./api";
-import { baseName, matches, subtitles, toolSubtitles, usedBy } from "./find";
+import { baseName, hostIn, matches, subtitles, toolSubtitles, usedBy } from "./find";
 import { addressOf } from "./Manage";
 import { clock, day, STATUS_WORDS } from "./text";
 
@@ -13,9 +13,9 @@ interface Props {
 const MANY = 10; // More than this can be searched
 
 export function Sidebar({ project, runs, place }: Props) {
-  const { workflows, agents, tools, texts, deleted } = project;
+  const { workflows, agents, tools, servers, texts, deleted } = project;
   const [typed, setTyped] = useState("");
-  const many = workflows.length + agents.length + tools.length + texts.length > MANY;
+  const many = workflows.length + agents.length + tools.length + servers.length + texts.length > MANY;
   const query = many ? typed.trim() : "";
   const sections = useSections(project.name, query, place);
   const waiting = runs.reduce((total, run) => total + run.waiting, 0);
@@ -29,6 +29,7 @@ export function Sidebar({ project, runs, place }: Props) {
     workflow: workflows.map((target, index) => ({ ...target, label: target.name, about: about[index]! })),
     agent: agents.map((target, index) => ({ ...target, label: target.name, about: about[workflows.length + index]! })),
     tool: tools.map((tool, index) => ({ ...tool, about: toolAbout[index]! })),
+    server: servers.map((server) => ({ ...server, about: server.kind === "program" ? "Program" : hostIn(server.place) || baseName(server.file) })),
     text: texts.map((text) => ({ ...text, address: text.name, about: usedBy(text.used_by) })),
   };
   const found = (items: Listed[]) => items.filter(({ label, name = "", description = "", file }) => matches(query, label, name, description, baseName(file)));
@@ -36,9 +37,9 @@ export function Sidebar({ project, runs, place }: Props) {
   const days = Map.groupBy(foundRuns, (run) => day(run.started_at));
   const total = foundRuns.length + Object.values(listed).reduce((sum, items) => sum + found(items).length, 0);
 
-  const targets = (title: string, page: keyof typeof listed, create: string) => {
+  const targets = (title: string, page: keyof typeof listed, create?: string) => {
     const items = found(listed[page]);
-    if (query ? !items.length : !items.length && project.editing) return null;
+    if (query ? !items.length : !items.length && (project.editing || !create)) return null;
     const wrong = items.filter(({ problems }) => problems?.some(({ severity }) => severity === "error")).length;
     return (
       <Section
@@ -47,7 +48,7 @@ export function Sidebar({ project, runs, place }: Props) {
       >
         <ul aria-label={title}>
           {items.map((item) => <Item key={item.address} item={item} address={addressOf(page, item.address)} place={place} />)}
-          {!project.editing && !query && (
+          {create && !project.editing && !query && (
             <li><a className="create" href={`#/new/${page}`} aria-current={place === `#/new/${page}` ? "page" : undefined}>{create}</a></li>
           )}
         </ul>
@@ -68,6 +69,7 @@ export function Sidebar({ project, runs, place }: Props) {
       {targets("Workflows", "workflow", "New workflow")}
       {targets("Agents", "agent", "New agent")}
       {targets("Tools", "tool", "New tool")}
+      {targets("Servers", "server")}
       {targets("Shared text", "text", "New shared text")}
       {deleted.length > 0 && !project.editing && !query && (
         <Section title="Deleted" count={deleted.length} {...sections("deleted", false)}>
@@ -136,7 +138,7 @@ function useSections(project: string, query: string, place: string): (section: s
   const [chosen, setChosen] = useState(() => readChosen(project));
   const [closed, setClosed] = useState<{ query: string; sections: string[] }>({ query, sections: [] }); // While finding
   const first = useRef(true);
-  const page = /^#\/(?:edit\/|new\/)?(workflow|agent|tool|text|run)\b/.exec(place)?.[1];
+  const page = /^#\/(?:edit\/|new\/)?(workflow|agent|tool|server|text|run)\b/.exec(place)?.[1];
   useEffect(() => {
     // On a narrow screen the list is above, and would push down what was opened
     if (!first.current && page && !isNarrow()) setChosen((now) => ({ ...now, [page]: true }));

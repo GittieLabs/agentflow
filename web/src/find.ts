@@ -32,6 +32,15 @@ export function subtitles(items: Item[]): string[] {
   });
 }
 
+/** The host in an address, or nothing. */
+export function hostIn(address: string): string {
+  try {
+    return new URL(address).host;
+  } catch {
+    return "";
+  }
+}
+
 /** Say which agents use some shared text. */
 export function usedBy(agents: string[]): string {
   if (!agents.length) return "Not used";
@@ -53,7 +62,7 @@ export function toolSubtitles(tools: Project["tools"]): string[] {
 
 /** Everything of a kind that has a page found by its name or its file. */
 export const allOf = (project: Project, kind: Exclude<EditKind, "text">) =>
-  ({ agent: project.agents, workflow: project.workflows, tool: project.tools })[kind];
+  ({ agent: project.agents, workflow: project.workflows, tool: project.tools, server: project.servers })[kind];
 
 /** What an address leads to: a name, or a file if others have the same name. */
 export const findAt = <T extends { name: string; file: string; address?: string }>(items: T[], address: string): T | undefined =>

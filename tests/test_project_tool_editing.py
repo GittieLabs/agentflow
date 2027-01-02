@@ -1,6 +1,9 @@
 """Making and changing web service tools."""
 from __future__ import annotations
 
+import threading
+from concurrent.futures import ThreadPoolExecutor, wait
+
 import pytest
 
 from agentflow.project.editing import Changed, Edit, NotThere, Start
@@ -441,3 +444,31 @@ def test_asking_again_is_quiet(make):
 def test_choices_say_what_kind(project):
     found = {tool.name: (tool.kind, tool.always_asks) for tool in project().choices().tools}
     assert found == {"get_forecast": ("web", True), "search": ("python", False), "send": ("python", True)}
+
+
+def test_a_check_waits_for_someone_elses_save(project, tmp_path, monkeypatch):
+    """Halfway, an agent lists a tool whose file isn't there yet."""
+    from agentflow.project import editing
+
+    halfway, go_on, written = threading.Event(), threading.Event(), editing.write_all
+
+    def slowly(root, versions, changes):
+        first, *rest = sorted(changes, key=lambda change: "agents" not in str(change.path))
+        written(root, versions, [first])
+        halfway.set()
+        assert go_on.wait(5)
+        written(root, versions, rest)
+
+    monkeypatch.setattr(editing, "write_all", slowly)
+    editor = project(files={"context/agents/other.prompt.md": "---\nname: other\n---\nHi"})
+    change = edit(editor, "agent", "other", body="Hello")
+    with ThreadPoolExecutor() as pool:
+        saving = pool.submit(editor.save, edit(editor, "tool", "get_forecast", name="forecast"))
+        assert halfway.wait(5)
+        looking = [pool.submit(editor.preview, change), pool.submit(editor.open, "tool", Start("new"))]
+        try:
+            assert not wait(looking, timeout=0.3).done
+        finally:
+            go_on.set()
+        assert saving.result() == "forecast"
+        assert not looking[0].result().blocked

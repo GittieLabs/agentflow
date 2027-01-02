@@ -154,7 +154,7 @@ function Tools({ editing, choices }: { editing: Editing; choices: Choices }) {
                       <span>
                         Ask a person before each use
                         {always_asks && (
-                          <span className="quiet">. {kind === "web" ? "This is set on the tool, so it can't be turned off here." : "This is set in the tool's code, so it can't be turned off."}</span>
+                          <span className="quiet">. {kind === "web" || kind === "server" ? "This is set on the tool, so it can't be turned off here." : "This is set in the tool's code, so it can't be turned off."}</span>
                         )}
                       </span>
                     </label>

@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 KEPT = 20  # Earlier versions of each file
 Why = Literal["edited", "renamed", "deleted"]
 _KINDS = {".prompt.md": "agent", ".context.md": "text", ".workflow.md": "workflow",
-          ".tool.md": "tool"}
+          ".tool.md": "tool", ".server.md": "server"}
 _STAMP = "%Y%m%d-%H%M%S-%f"
 _FILE = re.compile(r"(\d{8}-\d{6}-\d{6})-[0-9a-f]{6}-(edited|renamed|deleted)\.md")
 

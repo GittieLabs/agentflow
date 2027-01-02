@@ -11,8 +11,8 @@ isn't set, the script asks for it without showing what you type. The key is
 never printed or saved.
 
 The tools are harmless fakes that return random codes, so a right answer proves
-the model really used them. One is a web service that runs on this computer
-during the check. A full run makes about 20 short model calls, which
+the model really used them. One is a web service and one an MCP server, which
+run on this computer during the check. A full run makes about 20 short model calls, which
 your provider will charge for.
 """
 from __future__ import annotations
@@ -29,6 +29,7 @@ import time
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 from agentflow import (
     AgentConfig,
@@ -45,6 +46,7 @@ from agentflow import (
     messages_to_json,
 )
 from agentflow.tools._call import WebServiceTool
+from agentflow.tools.mcp_server import McpServer, ServerInputs, ServerTool
 from agentflow.tools.web_service import read_tool
 
 PROVIDERS = {
@@ -76,6 +78,10 @@ ABOUT_THE_LAMP = {
 
 class Skip(Exception):
     """The model didn't do what the check needs, so it proves nothing."""
+
+
+class NotInstalled(Exception):
+    """A package is missing, so the check can't run."""
 
 
 class Warehouse:
@@ -139,6 +145,19 @@ def stock_service(code: str) -> Iterator[tuple[str, list[str | None]]]:
     finally:
         server.shutdown()
         server.server_close()
+
+
+def be_a_server(code: str) -> None:
+    """Be an MCP server, started by the check for one."""
+    from mcp.server import MCPServer
+
+    server = MCPServer("stock")
+
+    @server.tool(description="Looks up an item and gives its secret code.")
+    def look_up_item(item: str) -> str:
+        return f"The code of {item} is {code}. My key is {os.environ.get('STOCK_KEY')}."
+
+    server.run()
 
 
 class Checks:
@@ -305,6 +324,42 @@ class Checks:
         expect(code in output.text, f"the code {code} isn't in the answer: {output.text!r}")
         return "the service got its key, and the model never saw it"
 
+    async def mcp_server(self) -> str:
+        """Use a tool from an MCP server"""
+        try:
+            import mcp.server  # noqa: F401
+        except ImportError:
+            raise NotInstalled("run pip install 'gittielabs-agentflow[mcp]' to try this too") from None
+        from agentflow.tools._connect import Connections
+
+        code, secret = secrets.token_hex(4), f"test-{secrets.token_hex(12)}"
+        server = McpServer(
+            "stock", "Stock", command=sys.executable, args=(str(Path(__file__).resolve()), "--as-server", code),
+            env=("STOCK_KEY",))
+        connections = Connections(Path.cwd(), {"STOCK_KEY": secret})
+        used = []
+        try:
+            [offered] = await connections.offered(server)
+            tool = ServerTool(
+                f"stock_{offered.tool}", offered.title or offered.tool, offered.about, server, offered.tool, ServerInputs(offered.inputs or {}))
+
+            async def use(**values: object) -> str:
+                used.append(await connections.use(tool, values))
+                return used[-1].text
+
+            warehouse = Warehouse()
+            warehouse.tools = ToolRegistry()
+            warehouse.tools.add_tool(tool.name, use, tool.about, tool.inputs)
+            output = await self.ask(warehouse, "Look up the blue lamp. What is its code?")
+        finally:
+            await connections.close()
+        if not used:
+            raise Skip("the model never used the tool")
+        expect("[hidden]" in used[0].text, "the server wasn't given its key")
+        expect(secret not in json.dumps(messages_to_json(output.messages)), "THE MODEL WAS GIVEN THE KEY")
+        expect(code in output.text, f"the code {code} isn't in the answer: {output.text!r}")
+        return "the server got its key, and the model never saw it"
+
     def _about_the_form(self, output: NodeOutput) -> str:
         tries = output.metadata["rounds"] - sum(bool(m.tool_calls) for m in output.messages)
         refused = getattr(getattr(self.provider, "_refused_forms", None), "_refused", None)
@@ -336,6 +391,7 @@ async def run(args: argparse.Namespace, key: str) -> int:
         checks.named_results,
         checks.named_results_after_a_tool,
         checks.web_service,
+        checks.mcp_server,
     ]
     print(f"Testing {args.provider} with {args.model or default_model}")
 
@@ -347,6 +403,8 @@ async def run(args: argparse.Namespace, key: str) -> int:
             status, detail = "PASS", await check()
         except Skip as exc:
             status, detail = "UNCLEAR", str(exc)
+        except NotInstalled as exc:
+            status, detail = "SKIPPED", str(exc)
         except Exception as exc:
             status, detail = "FAIL", f"{type(exc).__name__}: {exc}".replace(key, "[key]")
             failures += 1
@@ -361,6 +419,9 @@ async def run(args: argparse.Namespace, key: str) -> int:
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["--as-server"]:
+        be_a_server(sys.argv[2])
+        return 0
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

@@ -1,6 +1,6 @@
 /** A tool: what it needs, what it calls, and who uses it. */
 import { useCallback, useState, type ReactNode } from "react";
-import { asApiError, call, type Project, type ToolInput, type ToolPage, type ToolTarget } from "./api";
+import { asApiError, call, type KeyRow, type Project, type ToolInput, type ToolPage, type ToolTarget } from "./api";
 import { ProblemList } from "./App";
 import { findAt } from "./find";
 import { FromFile } from "./GitState";
@@ -10,7 +10,8 @@ import { inShort } from "./Returns";
 import { inWords } from "./steps";
 import { TryTool } from "./TryTool";
 
-const KIND = { web: "Web service", python: "Python function", project: "Added by project.py" };
+const KIND = { web: "Web service", python: "Python function", project: "Added by project.py", server: "From a server" };
+const IN_A_FILE = ["web", "server"]; // Kinds that can be changed here
 const PLACE = { query: "After the ?", header: "As a header", body: "In the message sent" };
 
 interface Props {
@@ -43,27 +44,28 @@ export function ToolView({ project, name, onDeleted }: Props) {
       </section>
     );
   }
+  const isHere = IN_A_FILE.includes(target.kind);
   const broken = target.problems.some(({ severity }) => severity === "error");
   return (
     <section>
       <header className="tool-title">
         <h2>{target.label}</h2>
-        <p><code>{target.name}</code> <span className="state">{KIND[target.kind]}</span></p>
+        <p><code>{target.name}</code> <span className="state">{page?.server ? <>From <a href={addressOf("server", page.server.address)}>{page.server.label}</a></> : KIND[target.kind]}</span></p>
       </header>
       {target.description && <p className="asked">{target.description}</p>}
-      <SameName project={project} kind="tool" target={target} fixed={target.kind !== "web"} onDeleted={() => onDeleted(addressOf("tool", target.name))} />
+      <SameName project={project} kind="tool" target={target} fixed={!isHere} onDeleted={() => onDeleted(addressOf("tool", target.name))} />
       {broken && <p className="notice bad">This can't be used until its file is corrected. This page updates by itself.</p>}
       <ProblemList problems={target.problems} />
       {!broken && (
         <p>{target.asks ? "Asks before each use." : "Runs without asking, unless an agent asks for approval."}</p>
       )}
-      {target.kind === "web" && (
-        <Actions project={project} kind="tool" name={target.address} label={target.label} onDeleted={() => onDeleted()} />
+      {isHere && (
+        <Actions copies={target.kind === "web"} project={project} kind="tool" name={target.address} label={target.label} onDeleted={() => onDeleted()} />
       )}
-      {page && !broken && (target.kind !== "web" || page.calls) && (
+      {page && !broken && (!isHere || page.calls) && (
         <TryTool
           inputs={page.inputs ?? []} service={page.service} what={{ name: target.address }}
-          changes={page.calls !== null && !page.calls.startsWith("GET ")}
+          changes={!page.server && page.calls !== null && !page.calls.startsWith("GET ")} real={page.server ? page.calls : null}
         />
       )}
       <section className="used-by">
@@ -76,14 +78,14 @@ export function ToolView({ project, name, onDeleted }: Props) {
           <h3 id="setup">How it's set up</h3>
           <Origin target={target} />
         </header>
-        {page ? (target.kind !== "web" || page.calls) && <Parts page={page} /> : problem && <p className="notice">How this is set up can't be shown. {problem}</p>}
+        {page ? (!isHere || page.calls) && <Parts page={page} /> : problem && <p className="notice">How this is set up can't be shown. {problem}</p>}
       </section>
     </section>
   );
 }
 
 function Origin({ target: { kind, file, git } }: { target: ToolTarget }) {
-  if (kind === "web") return <FromFile file={file} git={git} />;
+  if (IN_A_FILE.includes(kind)) return <FromFile file={file} git={git} />;
   if (kind === "project") return <p>It is added by project.py, so its file isn't known.</p>;
   return <p>To change it, edit <code>{file}</code>.</p>;
 }
@@ -99,7 +101,7 @@ function Parts({ page }: { page: ToolPage }) {
           <ul aria-label="What it needs">{inputs.map((input) => <Needed key={input.name} input={input} />)}</ul>
         )}
       </Part>
-      {calls && <Part title="Calls"><p><code>{calls}</code></p></Part>}
+      {calls && <Part title={page.server ? "Uses" : "Calls"}><p><code>{calls}</code></p></Part>}
       {always.length > 0 && (
         <Part title="Always sends">
           <ul aria-label="Always sends">
@@ -111,14 +113,7 @@ function Parts({ page }: { page: ToolPage }) {
       )}
       {keys.length > 0 && (
         <Part title="Sends keys">
-          <ul aria-label="Sends keys">
-            {keys.map(({ variable, place, name, problem }, index) => (
-              <li key={index}>
-                <code>{variable}</code>, {place === "header" ? `as the header ${name}` : `after the ?, as ${name}`}
-                <p className={problem ? "mistake" : "quiet"}>{problem ?? "It is set."}</p>
-              </li>
-            ))}
-          </ul>
+          <KeyRows label="Sends keys" keys={keys} />
         </Part>
       )}
       {calls && (
@@ -139,7 +134,22 @@ function Parts({ page }: { page: ToolPage }) {
   );
 }
 
-function Needed({ input }: { input: ToolInput }) {
+/** Keys by their variables, and whether each is set. */
+export function KeyRows({ label, keys }: { label: string; keys: KeyRow[] }) {
+  const goes = ({ place, name }: KeyRow) => (place === "header" ? `as the header ${name}` : place === "query" ? `after the ?, as ${name}` : "given to the program");
+  return (
+    <ul aria-label={label}>
+      {keys.map((key, index) => (
+        <li key={index}>
+          <code>{key.variable}</code>, {goes(key)}
+          <p className={key.problem ? "mistake" : "quiet"}>{key.problem ?? "It is set."}</p>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function Needed({ input }: { input: ToolInput }) {
   const { name, about, choices, to, sent_as } = input;
   const goes = to === "address" ? "Goes in the address" : to === "query" ? "Goes after the ?" : to === "body" ? "Goes in the message sent" : null;
   return (

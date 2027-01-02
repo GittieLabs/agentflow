@@ -40,6 +40,7 @@ def create_app(
             Route("/api/project", describe),
             Route("/api/config/{kind}/{name:path}", show_config),
             Route("/api/tools/try", try_tool, methods=["POST"]),
+            Route("/api/servers/look", look_at_server, methods=["POST"]),
             Route("/api/runs", list_runs, methods=["GET"]),
             Route("/api/runs", start_run, methods=["POST"]),
             Route("/api/runs/{run_id}/stream", stream_run),
@@ -114,11 +115,13 @@ async def describe(request: Request) -> Response:
 async def show_config(request: Request) -> Response:
     project: Project = request.app.state.project
     kind, name = request.path_params["kind"], request.path_params["name"]
-    if kind not in ("agent", "workflow", "tool"):
+    if kind not in ("agent", "workflow", "tool", "server"):
         raise HTTPException(404)
     try:
         if kind == "tool":
             return JSONResponse(asdict(await in_thread(project.tool_page, name)))
+        if kind == "server":
+            return JSONResponse(asdict(await in_thread(project.server_page, name)))
         return JSONResponse(asdict(await in_thread(project.details, kind, name)))
     except KeyError as exc:
         raise HTTPException(404) from exc
@@ -136,6 +139,24 @@ async def try_tool(request: Request) -> Response:
         raise HTTPException(422, "The request couldn't be read.")
     try:
         return JSONResponse(asdict(await project.try_tool(name or "", inputs, edit)))
+    except TooManyTries as exc:
+        return refusal(409, str(exc))
+    except editing.NotThere:
+        raise
+    except KeyError as exc:
+        raise HTTPException(404) from exc
+
+
+async def look_at_server(request: Request) -> Response:
+    """Connect to a server, or start it, to see its tools. It can take a minute."""
+    project: Project = request.app.state.project
+    body = await read_json(request)
+    name = body.get("name")
+    edit = editing.read_edit(request, body["edit"]) if "edit" in body else None
+    if edit and edit.kind != "server" or not edit and not isinstance(name, str):
+        raise HTTPException(422, "Choose a server.")
+    try:
+        return JSONResponse(asdict(await project.look_at(name or "", edit)))
     except TooManyTries as exc:
         return refusal(409, str(exc))
     except editing.NotThere:

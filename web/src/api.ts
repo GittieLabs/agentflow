@@ -71,6 +71,7 @@ export interface Project {
   workflows: Target[];
   agents: Target[];
   tools: ToolTarget[];
+  servers: ServerTarget[];
   problems: Problem[];
   texts: TextTarget[];
   /** The last version of everything that was deleted, newest first. */
@@ -102,7 +103,79 @@ export interface ToolTarget {
   git?: GitFile | null;
 }
 
-export type ToolKind = "python" | "web" | "project";
+export type ToolKind = "python" | "web" | "project" | "server";
+
+/** An MCP server, and who uses its tools. */
+export interface ServerTarget {
+  name: string;
+  label: string;
+  kind: "address" | "program";
+  /** Its address, or its exact command. Empty if its file has a mistake. */
+  place: string;
+  address: string;
+  file: string;
+  /** The names of those that were chosen. */
+  tools: string[];
+  used_by: string[];
+  same_name: string[];
+  problems: Problem[];
+  git?: GitFile | null;
+}
+
+/** Everything there is to know about a server without connecting to it. */
+export interface ServerPage {
+  target: ServerTarget;
+  keys: KeyRow[];
+  notes: string;
+  tools: { name: string; label: string; /** What the server calls it. */ tool: string; asks: boolean; used_by: string[]; address: string }[];
+  /** What to run, or a line of the Dockerfile as it should be, if a package is missing. */
+  install: string | null;
+}
+
+/** A key by its variable, and where it goes. */
+export interface KeyRow {
+  variable: string;
+  place: "header" | "query" | "program";
+  name: string;
+  /** Null if it is set. */
+  problem: string | null;
+}
+
+/** A tool that a server has now, beside what was accepted of it. */
+export interface SeenTool {
+  tool: string;
+  title: string;
+  about: string;
+  inputs: ToolInput[];
+  /** The inputs, in the server's own words. */
+  form: Record<string, unknown>;
+  /** What the server claims, such as "only reads". */
+  says: string[];
+  name: string;
+  state: "new" | "same" | "changed" | "unusable";
+  /** What was accepted, if it has changed. */
+  before: { about: string; inputs: ToolInput[]; form: Record<string, unknown> } | null;
+  warning: string | null;
+}
+
+export interface Looked {
+  tools: SeenTool[];
+  /** The names of chosen ones that the server no longer has. */
+  gone: string[];
+  /** Why nothing could be seen. */
+  problem: string | null;
+}
+
+/** One of a server's tools in its form. Without words and inputs, those that were accepted stay. */
+export interface ChosenTool {
+  tool: string;
+  /** Its name in the project, or null if it is new. */
+  was: string | null;
+  name: string;
+  label: string;
+  about: string | null;
+  inputs: Record<string, unknown> | null;
+}
 
 /** Everything there is to know about a tool. */
 export interface ToolPage {
@@ -112,11 +185,13 @@ export interface ToolPage {
   calls: string | null;
   service: string | null;
   always: { place: "query" | "header" | "body"; name: string; value: string }[];
-  keys: { variable: string; place: "header" | "query"; name: string; problem: string | null }[];
+  keys: KeyRow[];
   /** Null for the whole answer. */
   gives_back: TakenPart[] | null;
   /** What it needs, as a model is told. */
   form: Record<string, unknown> | null;
+  /** The one it is from. */
+  server?: { name: string; label: string; address: string } | null;
 }
 
 export interface ToolInput extends Omit<ResultPart, "kind"> {
@@ -290,7 +365,7 @@ export interface Draft {
   variables: Record<string, string>;
 }
 
-export type EditKind = "agent" | "text" | "workflow" | "tool";
+export type EditKind = "agent" | "text" | "workflow" | "tool" | "server";
 
 /** One step of a workflow, as its form shows it. */
 export interface StepValues {

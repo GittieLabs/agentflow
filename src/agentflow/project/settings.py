@@ -9,9 +9,12 @@ from typing import Any, Literal, get_args
 import yaml
 from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic_core import PydanticCustomError
 
 from agentflow.project.problems import Problem, ProjectError, closest, listed, not_permitted
-from agentflow.results import MISTAKE
+from agentflow.results import MISTAKE, name_problem
+from agentflow.tools.mcp_server import McpServer, key_in_arguments
+from agentflow.tools.web_service import LOOKS_LIKE_A_KEY, NOT_TEXT, is_variable, readable_name
 
 SETTINGS_FILE = "agentflow.yaml"
 ProviderType = Literal["anthropic", "openai", "openai-responses", "google"]
@@ -37,6 +40,58 @@ class ProviderSettings(BaseModel):
         return value
 
 
+class ProgramSettings(BaseModel):
+    """An MCP server that is a program on this computer."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    command: str
+    args: list[str] = Field(default_factory=list)
+    env: list[str] = Field(default_factory=list)  # Names of variables, never their values
+
+    @field_validator("command", mode="before")
+    @classmethod
+    def _can_be_started(cls, value: Any) -> Any:
+        _check_texts([value])
+        if not value.strip():
+            raise _mistake("This is empty.", "Write the program to start.")
+        return value
+
+    @field_validator("args", mode="before")
+    @classmethod
+    def _has_no_key(cls, value: Any) -> Any:
+        _check_texts(_as_list(value))
+        return value
+
+    @field_validator("env", mode="before")
+    @classmethod
+    def _are_names(cls, value: Any) -> Any:
+        if not all(map(is_variable, _as_list(value))):
+            raise _mistake(
+                "It must be a variable's name, such as FILES_TOKEN, and not its value.",
+                "Put the value in .env.")
+        return value
+
+
+def _mistake(message: str, fix: str) -> PydanticCustomError:
+    return PydanticCustomError(MISTAKE, "{message} {fix}", {"message": message, "fix": fix})
+
+
+def _as_list(value: Any) -> list[Any]:
+    if not isinstance(value, list):
+        raise _mistake("This isn't a list.", "Start each one with '- '.")
+    return value
+
+
+def _check_texts(texts: list[Any]) -> None:
+    if not all(isinstance(each, str) for each in texts):
+        raise _mistake(*NOT_TEXT)
+    if any("\0" in each for each in texts):
+        raise _mistake("This has a character that can't be used.", "Write it again.")
+    if key_in_arguments(texts):
+        raise _mistake(LOOKS_LIKE_A_KEY[0], "Put it in .env, and its variable's name under env.")
+
+
 class ProjectSettings(BaseModel):
     """What ``agentflow.yaml`` can contain."""
 
@@ -47,10 +102,20 @@ class ProjectSettings(BaseModel):
     provider: str | None = None  # For agents that don't choose their own
     model: str | None = None
     providers: dict[str, ProviderSettings] = Field(default_factory=dict)
+    servers: dict[str, ProgramSettings] = Field(default_factory=dict)  # Only programs
 
     @property
     def provider_names(self) -> list[str]:
         return [*PROVIDER_TYPES, *self.providers]
+
+    @property
+    def programs(self) -> dict[str, McpServer]:
+        """The MCP servers that are programs, by name."""
+        return {
+            name: McpServer(name, readable_name(name), command=each.command,
+                            args=tuple(each.args), env=tuple(each.env))
+            for name, each in self.servers.items()
+        }
 
 
 def load_settings(folder: Path) -> tuple[ProjectSettings | None, list[Problem]]:
@@ -90,6 +155,9 @@ def load_settings(folder: Path) -> tuple[ProjectSettings | None, list[Problem]]:
                 "Remove base_url, or use the 'openai' type.",
                 f"providers.{name}.base_url",
             ))
+    for name in settings.servers:
+        if problem := name_problem(name, of_part=True):
+            problems.append(error(*problem, f"servers.{name}"))
     if settings.provider and settings.provider not in settings.provider_names:
         problems.append(error(
             f"There is no provider called '{settings.provider}'.",
@@ -141,9 +209,12 @@ def _settings_problem(detail: Any) -> Problem:
         message, fix = value_problem(detail)
         return Problem("error", message, SETTINGS_FILE, setting, fix)
 
-    fields = ProviderSettings.model_fields if len(place) > 1 else ProjectSettings.model_fields
+    of_program = len(place) > 1 and place[0] == "servers"
+    fields = (ProgramSettings if of_program else ProviderSettings if len(place) > 1
+              else ProjectSettings).model_fields
     if len(place) > 1 and place[-1].lower().replace("_", "") in ("apikey", "key", "token"):
-        fix = "Put the key in .env, and its variable's name here as api_key_env."
+        where = "under env" if of_program else "as api_key_env"
+        fix = f"Put the key in .env, and its variable's name here {where}."
         return Problem("error", "Keys don't belong in this file.", SETTINGS_FILE, setting, fix)
     match = closest(place[-1], fields)
     fix = f"Did you mean '{match}'?" if match else f"Settings here are: {listed(fields)}."

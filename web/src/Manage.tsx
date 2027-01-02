@@ -1,6 +1,6 @@
-/** Copying, deleting and restoring agents, shared text, workflows and tools. */
+/** Copying, deleting and restoring agents, shared text, workflows, tools and servers. */
 import { Fragment, useCallback, useEffect, useState } from "react";
-import { asApiError, call, type Editable, type EditKind, type Project, type Target, type Use, type Version } from "./api";
+import { asApiError, call, type ChosenTool, type Editable, type EditKind, type Project, type Target, type Use, type Version } from "./api";
 import { hasUnsaved, keptAt } from "./edit";
 import { FromFile } from "./GitState";
 import { usePolling } from "./live";
@@ -32,10 +32,12 @@ interface Props {
   name: string;
   label: string;
   editable?: boolean;
+  /** Whether a copy would be of any use. */
+  copies?: boolean;
   onDeleted: () => void;
 }
 
-export function Actions({ project, kind, name, label, editable = true, onDeleted }: Props) {
+export function Actions({ project, kind, name, label, editable = true, copies = kind !== "server", onDeleted }: Props) {
   const [shown, setShown] = useState<"delete" | "versions" | null>(null);
   if (project.editing) return <EditingOff why={project.editing} />;
   const edit = addressOf(`edit/${kind}`, name);
@@ -47,7 +49,7 @@ export function Actions({ project, kind, name, label, editable = true, onDeleted
         {editable
           ? <a className="button primary" href={edit}>{unsaved ? "Continue editing" : "Edit"}</a>
           : <p className="quiet">This chooses other files, so it has to be edited by hand.</p>}
-        {editable && <a className="button" href={addressOf(`copy/${kind}`, name)}>Copy</a>}
+        {editable && copies && <a className="button" href={addressOf(`copy/${kind}`, name)}>Copy</a>}
         <button aria-expanded={shown === "versions"} onClick={() => setShown(shown === "versions" ? null : "versions")}>Earlier versions</button>
         <button aria-expanded={shown === "delete"} onClick={() => setShown(shown === "delete" ? null : "delete")}>Delete</button>
       </div>
@@ -69,9 +71,10 @@ export function SameName({ project, kind, target, fixed = false, onDeleted }: {
   const [deleting, setDeleting] = useState(false);
   const { name, address, same_name: others } = target;
   if (!others.length) return null;
-  const runs = kind === "tool" ? "be used" : "run";
+  const runs = kind === "tool" || kind === "server" ? "be used" : "run";
   const links = others.map((file, index) => (
-    <Fragment key={file}>{index > 0 && (index === others.length - 1 ? " and " : ", ")}<a href={addressOf(kind, file)}>{file}</a></Fragment>
+    <Fragment key={file}>{index > 0 && (index === others.length - 1 ? " and " : ", ")}
+      {file.endsWith(".md") ? <a href={addressOf(kind, file)}>{file}</a> : file}</Fragment>
   ));
   return (
     <section className="notice bad same-name" aria-labelledby="same-name">
@@ -98,6 +101,7 @@ function Delete({ kind, name, label, onDeleted }: { kind: EditKind; name: string
       .then(setOpened, (error) => setProblem(asApiError(error).message));
   }, [kind, name]);
   const shared = opened?.same_name ?? [];
+  const tools = kind === "server" && !shared.length ? ((opened?.values.tools ?? []) as ChosenTool[]).map((tool) => tool.name) : [];
   const users = [...new Set(opened?.used_by.map((use) => use.name))];
   const confirm = async () => {
     setBusy(true);
@@ -124,6 +128,7 @@ function Delete({ kind, name, label, onDeleted }: { kind: EditKind; name: string
                 : `${inWords(users)} will then use the one in ${shared[0]}.`}
             </p>
           )}
+          {tools.length > 0 && <p>{tools.length === 1 ? "Its tool is" : "Its tools are"} deleted too: {inWords(tools)}.</p>}
           <p>Delete “{label}”? You can restore it later, from the list of what was deleted.</p>
           <button className="danger" disabled={busy} onClick={confirm}>Delete {label}</button>
         </>
