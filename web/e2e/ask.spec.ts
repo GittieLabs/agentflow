@@ -58,3 +58,18 @@ test("pressing a place opens it, by mouse", async ({ page }) => {
   await box(page, "refund").click();
   await expect(page.getByRole("heading", { name: "refund", level: 2 })).toBeVisible();
 });
+
+test("grouping the sidebar by domain", async ({ page }) => {
+  const nav = page.getByRole("navigation");
+  await nav.getByRole("checkbox", { name: "Group by domain" }).press("Space");
+  await expect(nav.getByRole("list", { name: "support" }).getByRole("link")).toHaveText(["support", "refund", "answer", "repair"]);
+  await nav.getByRole("link", { name: "plan" }).click();
+  await page.reload();
+  await expect(nav.getByRole("list", { name: "In no domain" }).getByRole("link")).toHaveText(["plan", "New workflow", "New agent", "New domain"]);
+  if (PICTURES) await page.screenshot({ path: `${PICTURES}/grouped.png`, fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("http://127.0.0.1:8457/#/");
+  await page.reload();
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+  if (PICTURES) await page.screenshot({ path: `${PICTURES}/grouped-390.png`, fullPage: true });
+});

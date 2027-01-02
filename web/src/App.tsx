@@ -196,6 +196,12 @@ function Welcome({ project }: { project: Project }) {
           ? "Pick a workflow or an agent from the list, or open a past run to see what it did."
           : "Make an agent with “New agent”, then join agents together with “New workflow”. Files added to context/agents appear here too."}
       </p>
+      {project.domains.length > 0 && (
+        <>
+          <p>Or send a message, and the right agent or workflow answers it.</p>
+          <div className="buttons"><a className="button" href="#/ask">Ask something</a></div>
+        </>
+      )}
       <ProblemList problems={project.problems} />
     </section>
   );

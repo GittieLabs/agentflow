@@ -150,6 +150,11 @@ nav li a.create { color: var(--run); font-weight: 650; }
 .actions, .versions, .used-by { display: grid; gap: 0.75rem; }
 .actions section.notice { display: grid; gap: 0.75rem; justify-items: start; }
 .same-name { display: grid; gap: 0.75rem; justify-items: start; max-width: 52rem; }
+nav .asking { margin-top: 0.75rem; font-weight: 650; }
+nav .asking a { display: block; padding: 0.4rem 0.6rem; border-radius: 4px; color: var(--run); text-decoration: none; }
+nav .asking a:hover, nav .asking a[aria-current] { background: var(--plate); }
+nav .asking a[aria-current] { box-shadow: inset 4px 0 var(--run); }
+nav .grouping { padding: 0 0.6rem; margin-top: 1.25rem; }
 nav .committing { padding: 0 0.6rem; margin-top: 0.75rem; font-weight: 650; }
 nav .committing a { display: inline-block; padding: 0.15rem 0; }
 .to-commit { max-width: 52rem; }

@@ -23,6 +23,7 @@ const open = (project = {}, runs: object[] = RUNS, address = "") => {
   serve({
     "GET /api/session": { status: 204 }, "GET /api/project": { body: { ...PROJECT, ...project } }, "GET /api/runs": { body: { runs } },
   });
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }); // Otherwise only in the first test
   return render(<App />);
 };
 const narrow = (is: boolean) => vi.stubGlobal("matchMedia", (query: string) => ({ matches: is, media: query }));
@@ -182,4 +183,104 @@ test("a section that was opened by finding can be closed", async () => {
   await userEvent.type(await find(), "{Escape}");
   expect((await section("Agents")).open).toBe(true);
   expect(localStorage.length).toBe(0);
+});
+
+// ── Domains ──────────────────────────────────────────────────────────────────
+
+const domain = (name: string, members: [string, string][], changes: object = {}) => ({
+  name, description: `All about ${name}`, address: name, file: `context/domains/${name}.domain.md`, same_name: [], git: null, otherwise: null, problems: [] as object[],
+  members: members.map(([kind, name]) => ({ kind, name })), ...changes,
+});
+const DOMAINS = [domain("news", [["agent", "writer"], ["workflow", "report"]]), domain("verse", [["agent", "poet"], ["agent", "writer"]])];
+const WITH = { domains: DOMAINS, asking: { problems: [], otherwise: null, has_router: false, file: null, git: null } };
+const group = () => userEvent.click(screen.getByRole("checkbox", { name: "Group by domain" }));
+const inside = async (name: string) => within(await section(name)).getAllByRole("link").map(({ textContent }) => textContent);
+const aboutIt = (link: HTMLElement) => document.getElementById(link.getAttribute("aria-describedby")!)!.textContent;
+
+test("asking comes first once there is a domain", async () => {
+  const { unmount } = open(WITH, RUNS, "#/ask");
+  await screen.findByRole("heading", { name: "Ask" });
+  expect(links().slice(0, 2)).toEqual(["Helper", "Ask"]);
+  expect(screen.getByRole("link", { name: "Ask" }).getAttribute("aria-current")).toBe("page");
+  unmount();
+  open();
+  await section("Agents");
+  expect(screen.queryByRole("link", { name: "Ask" })).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: "Group by domain" })).toBeNull();
+  expect((await section("Domains")).open).toBe(false);
+  expect(await inside("Domains")).toEqual(["New domain"]);
+});
+
+test("the first page leads to asking", async () => {
+  open(WITH);
+  expect((await screen.findByRole("link", { name: "Ask something" })).getAttribute("href")).toBe("#/ask");
+});
+
+test("grouping by domain, which is remembered", async () => {
+  const first = open(WITH);
+  await section("Agents");
+  expect(await inside("Domains")).toEqual(["news", "verse", "New domain"]);
+  await group();
+  expect(await inside("news")).toEqual(["news", "writer", "report"]);
+  expect(await inside("verse")).toEqual(["verse", "poet", "writer"]);
+  const rest = await inside("In no domain");
+  expect(rest.slice(-3)).toEqual(["New workflow", "New agent", "New domain"]);
+  expect(rest).toContain("planner");
+  expect(rest).not.toContain("writer");
+  expect((await section("news")).querySelector("summary")!.textContent).toContain("2");
+  expect(aboutIt(within(await section("news")).getByRole("link", { name: "report" }))).toBe("Workflow. About report");
+  for (const name of ["Agents", "Workflows", "Domains"]) expect(screen.queryByRole("heading", { name, level: 2 })).toBeNull();
+  first.unmount();
+  const second = open(WITH);
+  expect(await inside("verse")).toHaveLength(3);
+  second.unmount();
+  open({ ...WITH, name: "Another" });
+  await section("Agents");
+});
+
+test("a project that no longer has domains isn't grouped", async () => {
+  localStorage.setItem("grouped:Helper", "true");
+  open();
+  await section("Agents");
+});
+
+test("finding while grouped counts something in two domains once", async () => {
+  open(WITH);
+  await section("Agents");
+  await userEvent.type(await find(), "all about verse");
+  expect(links()).toEqual(["Helper", "Ask", "verse"]);
+  await group();
+  expect(await inside("verse")).toEqual(["verse"]);
+  await userEvent.clear(await find());
+  await userEvent.type(await find(), "about writer");
+  expect(await inside("news")).toEqual(["writer"]);
+  expect(await inside("verse")).toEqual(["writer"]);
+  expect(screen.getByText("1 found")).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "In no domain" })).toBeNull();
+});
+
+test("a mistake in a closed group is named on it", async () => {
+  open({ ...WITH, agents: NAMES.map((name) => agent(name, name === "writer" ? { problems: [PROBLEM] } : {})), domains: [DOMAINS[0], { ...DOMAINS[1]!, problems: [PROBLEM] }] });
+  expect((await section("Domains")).querySelector("summary")!.textContent).toContain("1 has a mistake");
+  await group();
+  await press("news");
+  await press("verse");
+  expect((await section("news")).querySelector("summary")!.textContent).toContain("1 has a mistake");
+  expect((await section("verse")).querySelector("summary")!.textContent).toContain("2 have mistakes");
+});
+
+test("opening something from elsewhere opens its groups", async () => {
+  open(WITH);
+  await section("Agents");
+  await group();
+  for (const name of ["news", "verse", "In no domain"]) await press(name);
+  act(() => { location.hash = "#/agent/writer"; });
+  await waitFor(async () => expect((await section("news")).open).toBe(true));
+  expect((await section("verse")).open).toBe(true);
+  expect((await section("In no domain")).open).toBe(false);
+});
+
+test("a run that is still choosing is called Ask", async () => {
+  open(WITH, [{ ...RUNS[0], kind: "ask", target: "", status: "running" }]);
+  expect(within(await section("Past runs")).getByRole("link").textContent).toMatch(/^Ask/);
 });
