@@ -1,7 +1,7 @@
 /** Using a tool once, to see what it does, and choosing what it gives back. */
-import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { add, chosenAs, finished, partsOf, remove, type Part } from "./answer";
-import { asApiError, call, type ApiError, type Edit, type TakenPart, type ToolInput } from "./api";
+import { asApiError, call, type ApiError, type Edit, type TakenPart, type ToolInput, type ToolPage } from "./api";
 import { ProblemList } from "./App";
 import type { Editing } from "./edit";
 import { asText, visible } from "./text";
@@ -22,6 +22,8 @@ interface Props {
   service: string | null;
   /** Whether it could change something there. */
   changes: boolean;
+  /** What it really uses, for a tool from a server. */
+  real?: string | null;
   /** What to try, without what is filled in. */
   what: { name: string } | { edit: Edit };
   /** Where parts can be chosen. */
@@ -37,13 +39,28 @@ export function TryEdit({ editing }: { editing: Editing }) {
   // Parts that are still being written would stop it, and it is how to find them
   const { take: written, ...others } = edit.changes;
   const changes = written === undefined ? edit.changes : { ...others, ...trying(written as TakenPart[] | null, editing) };
+  const isServers = isFromServer(editing);
+  const page = useToolPage(isServers ? editing.opened!.file : null);
+  if (isServers && !page?.calls) return null; // It can't be used until its file, or its server's, is corrected
   return (
     <TryTool
-      inputs={inputs} service={serviceIn(address)} changes={String(values.method ?? "GET") !== "GET"}
+      {...(page ? { inputs: page.inputs ?? [], service: page.service, real: page.calls } : { inputs, service: serviceIn(address) })}
+      changes={String(values.method ?? "GET") !== "GET"}
       what={{ edit: { ...edit, changes } }}
       choosing={editing.opened!.locked.take ? undefined : { take, onChange: (next) => editing.set({ take: next }) }}
     />
   );
+}
+
+/** Whether a tool is one that was chosen from a server, whose words can't be changed. */
+export const isFromServer = ({ opened }: Editing) => "schema" in (opened?.locked ?? {});
+
+function useToolPage(file: string | null): ToolPage | null {
+  const [page, setPage] = useState<ToolPage | null>(null);
+  useEffect(() => {
+    if (file) call<ToolPage>(`/api/config/tool/${encodeURIComponent(file)}`).then(setPage, () => setPage(null));
+  }, [file]);
+  return page;
 }
 
 function trying(take: TakenPart[] | null, { opened }: Editing): { take?: TakenPart[] | null } {
@@ -61,7 +78,7 @@ function serviceIn(address: string): string {
 
 const withoutTake = (what: Props["what"]) => ("edit" in what ? { ...what.edit, changes: { ...what.edit.changes, take: undefined } } : what);
 
-export function TryTool({ inputs, service, changes, what, choosing }: Props) {
+export function TryTool({ inputs, service, real, changes, what, choosing }: Props) {
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [wrong, setWrong] = useState<string[]>([]); // Inputs that aren't JSON
   const [trying, setTrying] = useState(false);
@@ -105,7 +122,7 @@ export function TryTool({ inputs, service, changes, what, choosing }: Props) {
             onChange={(value) => setTyped({ ...typed, [input.name]: value })}
           />
         ))}
-        <p id={`${id}-real`}>{service === null ? "This runs it for real." : `This calls ${service} for real.`}{changes && " It may change something there."}</p>
+        <p id={`${id}-real`}>{real ? `This really uses ${real}.` : service === null ? "This runs it for real." : `This calls ${service} for real.`}{changes && " It may change something there."}</p>
         <button aria-disabled={trying || undefined} aria-describedby={`${id}-real`}>{trying ? "Trying…" : "Try it"}</button>
       </form>
       {problem && <div role="alert" className="notice bad"><p>{problem.message}</p><ProblemList problems={problem.problems} /></div>}

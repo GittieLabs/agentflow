@@ -32,6 +32,15 @@ export function subtitles(items: Item[]): string[] {
   });
 }
 
+/** The host in an address, or nothing. */
+export function hostIn(address: string): string {
+  try {
+    return new URL(address).host;
+  } catch {
+    return "";
+  }
+}
+
 /** Say which agents use some shared text. */
 export function usedBy(agents: string[]): string {
   if (!agents.length) return "Not used";

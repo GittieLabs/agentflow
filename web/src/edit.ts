@@ -1,7 +1,7 @@
 /** An edit that hasn't been saved. It is kept for the tab, so that loading the page again doesn't lose it. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  asApiError, call, type ApiError, type ChosenTool, type Edit, type Editable, type EditKind, type EditStart, type Preview, type Project, type ResultValues, type StepChanges, type StepValues, type Values,
+  asApiError, call, type ApiError, type ChosenTool, type Edit, type Editable, type EditKind, type EditStart, type Preview, type Project, type ResultValues, type SeenTool, type StepChanges, type StepValues, type Values,
 } from "./api";
 
 import { allOf, findAt } from "./find";
@@ -38,7 +38,7 @@ export function keptAt(project: Project, kind: EditKind, address: string): strin
 }
 
 /** Keep changes for an edit that is opened next. */
-export function keep(address: string, hash: string | null, changes: Values, had: string[]) {
+function keep(address: string, hash: string | null, changes: Values, had: string[]) {
   try {
     sessionStorage.setItem(PREFIX + address, JSON.stringify({ hash, changes, had }));
   } catch {
@@ -98,6 +98,16 @@ function rebaseTools(rows: ChosenTool[], had: string[], now: ChosenTool[]): Chos
     return mine ? [{ ...each, about: mine.about, inputs: mine.inputs }] : had.includes(each.name) ? [] : [each];
   });
   return [...known, ...rows.filter(({ was, tool }) => was === null && !now.some((each) => each.tool === tool))];
+}
+
+/** Add what a server says now about one of its tools to the edit of that server, and to what it already changes. */
+export async function acceptInEdit(project: Project, address: string, seen: SeenTool) {
+  const at = keptAt(project, "server", address);
+  const opened = await call<Editable>("/api/edit/open", { kind: "server", start: { source: "file", name: address } });
+  const [now, tools] = [readKept(at), toolsIn(opened)!];
+  const rows = ((now?.changes.tools ?? tools) as ChosenTool[])
+    .map((row) => (row.was === seen.name ? { ...row, about: seen.about, inputs: seen.form } : row));
+  keep(at, now ? now.hash : opened.hash, { ...now?.changes, tools: rows }, now?.had ?? tools.map(({ name }) => name));
 }
 
 /** What something new starts with. */

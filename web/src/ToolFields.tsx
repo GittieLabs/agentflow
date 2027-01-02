@@ -1,4 +1,4 @@
-/** The form for a tool that calls a web service. */
+/** The form for a tool that calls a web service, or that was chosen from a server. */
 import { useRef, useState, type ReactNode } from "react";
 import type { Problem, TakenPart } from "./api";
 import { isVariable, namesIn, splitAddress, toolName, typedFrom, valueFrom } from "./address";
@@ -6,7 +6,10 @@ import { toLimit } from "./AgentFields";
 import type { Editing } from "./edit";
 import { controlFor, Field, fieldId, mistakesIn, Notes, TextField } from "./Field";
 import { useListFocus } from "./focus";
+import { addressOf } from "./Manage";
 import { At, type Draft, isBeside, NEW, replaced, Rows, useRows } from "./Returns";
+import { visible } from "./text";
+import { isFromServer } from "./TryTool";
 
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 const hasMessage = (method: string) => !["GET", "DELETE"].includes(method);
@@ -19,7 +22,41 @@ const NEW_INPUT: Input = { ...NEW, to: null, sent_as: null };
 export const NEW_KEY: Key = { variable: "", place: "header", name: "", before: "" };
 const NEW_PART: TakenPart = { name: "", from: "", each: null };
 
-export function ToolFields({ editing, isNew }: { editing: Editing; isNew: boolean }) {
+export function ToolFields(props: { editing: Editing; isNew: boolean }) {
+  return isFromServer(props.editing) ? <ServerToolFields editing={props.editing} /> : <WebToolFields {...props} />;
+}
+
+/** What people choose about a tool from a server. The rest are the server's words. */
+function ServerToolFields({ editing }: { editing: Editing }) {
+  const { values, opened } = editing;
+  const server = String(opened!.others.server ?? "");
+  return (
+    <>
+      <Names editing={editing} isNew={false} />
+      <div className="field">
+        <p>From <a href={addressOf("server", server)}>{server}</a>, where it is called <code>{visible(String(opened!.others.tool ?? ""))}</code>.</p>
+        <p className="lines asked">{visible(String(values.body ?? "")).trim() || "The server doesn't say what it does."}</p>
+        <Notes id="notes-body" hint="These are the server's words, so they can't be changed here." problems={["body", "server", "tool", "schema"].flatMap((field) => mistakesIn(editing, field))} />
+      </div>
+      <Take editing={editing} />
+      <Approval editing={editing} />
+      <More title="More" open={mistakesIn(editing, "seconds").length > 0}><Seconds editing={editing} /></More>
+    </>
+  );
+}
+
+function Approval({ editing }: { editing: Editing }) {
+  return (
+    <Field editing={editing} field="approval" hint="A person then allows or denies each use, whichever agent it is for. Turning this off is also for every agent.">
+      <label className="tick">
+        <input {...controlFor(editing, "approval")} type="checkbox" checked={editing.values.approval !== false} onChange={({ target }) => editing.set({ approval: target.checked })} />
+        Ask before each use
+      </label>
+    </Field>
+  );
+}
+
+function WebToolFields({ editing, isNew }: { editing: Editing; isNew: boolean }) {
   const { values } = editing;
   const method = String(values.method ?? "GET");
   const address = String(values.address ?? "");
@@ -76,12 +113,7 @@ export function ToolFields({ editing, isNew }: { editing: Editing; isNew: boolea
       <AlwaysSent editing={editing} method={method} />
       <Keys editing={editing} moved={moved === "key"} />
       <Take editing={editing} />
-      <Field editing={editing} field="approval" hint="A person then allows or denies each use, whichever agent it is for. Turning this off is also for every agent.">
-        <label className="tick">
-          <input {...controlFor(editing, "approval")} type="checkbox" checked={values.approval !== false} onChange={({ target }) => editing.set({ approval: target.checked })} />
-          Ask before each use
-        </label>
-      </Field>
+      <Approval editing={editing} />
       <More title="More" open={mistakesIn(editing, "seconds").length + mistakesIn(editing, "send").length > 0}>
         <Seconds editing={editing} />
         {(hasMessage(method) || values.send === "form") && (

@@ -9,7 +9,7 @@ import { Versions } from "./Manage";
 import { Review } from "./Review";
 import { ServerFields } from "./ServerFields";
 import { ToolFields } from "./ToolFields";
-import { TryEdit } from "./TryTool";
+import { isFromServer, TryEdit } from "./TryTool";
 import { WorkflowFields } from "./WorkflowFields";
 
 interface Props {
@@ -26,7 +26,7 @@ const FIELDS = {
     "max_tokens", "max_tool_rounds", "max_total_tokens", "max_seconds"],
   text: ["name", "body"],
   workflow: ["name", "description", "steps", "nodes"],
-  tool: ["label", "name", "body", "method", "address", "inputs", "always", "keys", "take", "approval", "seconds", "send"],
+  tool: ["label", "name", "body", "method", "address", "inputs", "always", "keys", "take", "approval", "seconds", "send", "server", "tool", "schema"],
   server: ["label", "name", "address", "keys", "tools", "body"],
 };
 
@@ -116,7 +116,7 @@ export function Editor({ project, kind, start, onSaved, onStarted }: Props) {
         {kind === "server" && <ServerFields editing={editing} isNew={start.source === "new"} />}
         {kind === "text" && <TextFields editing={editing} />}
         {kind === "workflow" && <WorkflowFields editing={editing} choices={choices!} agents={project.agents} />}
-        {(kind === "tool" || kind === "server") && <OtherSettings values={opened.others} />}
+        {(kind === "tool" || kind === "server") && !isFromServer(editing) && <OtherSettings values={opened.others} />}
       </form>
       {problem && <div className="notice bad" role="alert"><p>{problem.message}</p><ProblemList problems={problem.problems} /></div>}
       <ProblemList problems={elsewhere(editing)} />

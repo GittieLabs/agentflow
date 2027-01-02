@@ -122,6 +122,25 @@ export interface ServerTarget {
   git?: GitFile | null;
 }
 
+/** Everything there is to know about a server without connecting to it. */
+export interface ServerPage {
+  target: ServerTarget;
+  keys: KeyRow[];
+  notes: string;
+  tools: { name: string; label: string; /** What the server calls it. */ tool: string; asks: boolean; used_by: string[]; address: string }[];
+  /** What to run, or a line of the Dockerfile as it should be, if a package is missing. */
+  install: string | null;
+}
+
+/** A key by its variable, and where it goes. */
+export interface KeyRow {
+  variable: string;
+  place: "header" | "query" | "program";
+  name: string;
+  /** Null if it is set. */
+  problem: string | null;
+}
+
 /** A tool that a server has now, beside what was accepted of it. */
 export interface SeenTool {
   tool: string;
@@ -166,11 +185,13 @@ export interface ToolPage {
   calls: string | null;
   service: string | null;
   always: { place: "query" | "header" | "body"; name: string; value: string }[];
-  keys: { variable: string; place: "header" | "query"; name: string; problem: string | null }[];
+  keys: KeyRow[];
   /** Null for the whole answer. */
   gives_back: TakenPart[] | null;
   /** What it needs, as a model is told. */
   form: Record<string, unknown> | null;
+  /** The one it is from. */
+  server?: { name: string; label: string; address: string } | null;
 }
 
 export interface ToolInput extends Omit<ResultPart, "kind"> {

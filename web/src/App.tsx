@@ -7,6 +7,7 @@ import { usePolling } from "./live";
 import { addressOf, EditingOff, TextPage } from "./Manage";
 import { NewTool } from "./NewTool";
 import { RunView } from "./RunView";
+import { ServerView } from "./ServerView";
 import { isNarrow, Sidebar } from "./Sidebar";
 import { SignIn, tokenIn } from "./SignIn";
 import { StartForm } from "./StartForm";
@@ -141,6 +142,7 @@ export function App() {
         )}
         {place?.page === "text" && <TextPage key={place.name} project={project} name={place.name} onDeleted={deleted} />}
         {place?.page === "tool" && <ToolView key={place.name} project={project} name={place.name} onDeleted={deleted} />}
+        {place?.page === "server" && <ServerView key={place.name} project={project} name={place.name} onDeleted={deleted} />}
         {place?.page === "edit" && (project.editing
           ? <section><h2>Editing is off</h2><EditingOff why={project.editing} /></section>
           : (
