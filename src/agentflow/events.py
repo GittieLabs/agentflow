@@ -32,6 +32,8 @@ LLM_CALL_COMPLETED = "llm_call_completed"
 FOREACH_ITERATION = "foreach_iteration"
 HANDLER_RESULT = "handler_result"
 LOOP_LIMIT_REACHED = "loop_limit_reached"
+PATH_CHOSEN = "path_chosen"
+NODE_SKIPPED = "node_skipped"  # It wasn't on a path that was chosen
 
 # For handlers that want everything, since ``EventBus.on`` takes one type
 ALL_EVENTS: tuple[str, ...] = (
@@ -52,6 +54,8 @@ ALL_EVENTS: tuple[str, ...] = (
     FOREACH_ITERATION,
     HANDLER_RESULT,
     LOOP_LIMIT_REACHED,
+    PATH_CHOSEN,
+    NODE_SKIPPED,
     "thinking",
 )
 

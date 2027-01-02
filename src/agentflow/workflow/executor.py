@@ -11,15 +11,18 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from dataclasses import asdict
 from typing import Any, Callable, Awaitable
 
-from agentflow.config.schemas import WorkflowConfig
+from agentflow.config.schemas import WorkflowConfig, WorkflowNode
 from agentflow.events import (
     EventBus,
     WORKFLOW_STARTED,
     WORKFLOW_COMPLETED,
     NODE_STARTED,
     NODE_COMPLETED,
+    NODE_SKIPPED,
+    PATH_CHOSEN,
     FOREACH_ITERATION,
     HANDLER_RESULT,
     ERROR,
@@ -27,14 +30,15 @@ from agentflow.events import (
 from agentflow.results import ResultError
 from agentflow.tools.decorators import HANDLER_ATTRIBUTE, results_of
 from agentflow.types import NodeOutput
+from agentflow.workflow.choice import Undecided, decide
 from agentflow.workflow.dag import WorkflowDAG
-from agentflow.workflow.node import NodeRunner
+from agentflow.workflow.node import NodeRunner, Outputs, is_plain_text
 
 logger = logging.getLogger("agentflow.workflow")
 
 
 class WorkflowNodeError(RuntimeError):
-    """Raised when a node configured with ``on_error: abort`` fails.
+    """Raised when a node configured with ``on_error: abort`` fails, or a choice can't be made.
 
     By default a failing node degrades gracefully — its NodeOutput carries
     ``metadata={"error": True}`` and the rest of the DAG keeps running, so a
@@ -46,7 +50,8 @@ class WorkflowNodeError(RuntimeError):
     """
 
     def __init__(self, node_id: str, original: BaseException) -> None:
-        super().__init__(f"Node '{node_id}' failed (on_error: abort): {original}")
+        why = "" if isinstance(original, Undecided) else " (on_error: abort)"
+        super().__init__(f"Node '{node_id}' failed{why}: {original}")
         self.node_id = node_id
         self.original = original
 
@@ -83,6 +88,8 @@ class WorkflowExecutor:
     Code handler nodes run a registered Python function instead of an LLM.
     Foreach nodes iterate over a list artifact, running the node body once
     per item and collecting results into ``artifacts["results"]``.
+    A choice decides which of the lines after it are taken. A node that no
+    taken line leads to doesn't run.
     """
 
     def __init__(
@@ -122,7 +129,8 @@ class WorkflowExecutor:
             variables: Template variables for prompt rendering
 
         Returns:
-            Dict of node_id -> NodeOutput for all executed nodes
+            Dict of node_id -> NodeOutput for all executed nodes. Its ``skipped``
+            has the nodes that weren't on a chosen path.
         """
         if self._events:
             await self._events.emit(WORKFLOW_STARTED, {"workflow": self._dag.name})
@@ -153,7 +161,7 @@ class WorkflowExecutor:
         session_id: str | None,
         variables: dict[str, Any] | None,
     ) -> dict[str, NodeOutput]:
-        outputs: dict[str, NodeOutput] = {}
+        outputs = Outputs()
         completed: set[str] = set()
 
         # Seed entry nodes with the initial message
@@ -176,6 +184,29 @@ class WorkflowExecutor:
                 # ending the workflow while work is outstanding.
                 done, _ = await asyncio.wait(background.values(), return_when=asyncio.FIRST_COMPLETED)
                 await self._harvest_background(background, done, outputs, completed)
+                continue
+
+            # Nodes that no taken line leads to don't run. That can make others ready
+            skipped = [nid for nid in ready if not self._is_reached(nid, outputs)]
+            if skipped:
+                outputs.skipped |= set(skipped)
+                completed.update(skipped)
+                if self._events:
+                    for nid in skipped:
+                        await self._events.emit(NODE_SKIPPED, {"node": nid})
+                continue
+
+            # Choices take no time, so they never wait for the nodes beside them
+            choices = [nid for nid in ready if self._dag.nodes[nid].choose]
+            if choices:
+                for nid in choices:
+                    try:
+                        outputs[nid] = await self._run_node(
+                            nid, outputs, entry_nodes, initial_message, session_id, variables
+                        )
+                    except Undecided as exc:
+                        raise WorkflowNodeError(nid, exc) from exc
+                    completed.add(nid)
                 continue
 
             # Group ready nodes by execution mode
@@ -243,10 +274,21 @@ class WorkflowExecutor:
         if self._events:
             await self._events.emit(WORKFLOW_COMPLETED, {
                 "workflow": self._dag.name,
-                "nodes_completed": len(completed),
+                "nodes_completed": len(outputs),
             })
 
         return outputs
+
+    def _is_reached(self, node_id: str, outputs: Outputs) -> bool:
+        """Whether a ready node starts the workflow, or a taken line leads to it."""
+        before = self._dag.predecessors(node_id)
+        return not before or any(
+            parent in outputs and (
+                not self._dag.nodes[parent].choose
+                or node_id in outputs[parent].metadata["chose"]["to"]
+            )
+            for parent in before
+        )
 
     async def _harvest_background(
         self,
@@ -324,15 +366,23 @@ class WorkflowExecutor:
         """Execute a single node — dispatches to handler, foreach, or LLM path."""
         node = self._dag.nodes[node_id]
 
-        # Every entry node gets the initial message, whichever runs first
-        effective_outputs = dict(prior_outputs)
-        if node_id in entry_nodes:
+        # Every entry node gets the initial message, whichever runs first. So do
+        # those that ask for it
+        effective_outputs = Outputs(prior_outputs)
+        asks = node.choose or any(
+            not is_plain_text(ref) and ref.split(".")[0] == "__initial__" for ref in node.inputs.values()
+        )
+        if asks or node_id in entry_nodes:
             effective_outputs["__initial__"] = NodeOutput(
                 node_id="__initial__",
                 agent_id="",
                 text=initial_message,
             )
 
+        if node.choose:
+            return await self._choose(node, effective_outputs)
+
+        NodeRunner.check_ran(node, effective_outputs)
         NodeRunner.check_promised(node, effective_outputs)
         if self._events:
             started: dict[str, Any] = {"node": node_id}
@@ -366,6 +416,17 @@ class WorkflowExecutor:
             })
 
         return result
+
+    async def _choose(self, node: WorkflowNode, outputs: Outputs) -> NodeOutput:
+        """Decide which of a choice's paths to take."""
+        if self._events:
+            await self._events.emit(NODE_STARTED, {"node": node.id, "input": ""})
+        decision = decide(node, outputs, outputs.skipped)
+        if self._events:
+            await self._events.emit(PATH_CHOSEN, {"node": node.id, **asdict(decision)})
+            await self._events.emit(NODE_COMPLETED, {"node": node.id, "agent": "", "error": False})
+        return NodeOutput(
+            node_id=node.id, agent_id="", text=decision.text, metadata={"chose": asdict(decision)})
 
     # ------------------------------------------------------------------
     # Agent node (LLM execution — original path)
@@ -503,7 +564,8 @@ class WorkflowExecutor:
                     "prior_results": list(iteration_results),
                 },
             )
-            effective = {**prior_outputs, "__loop__": loop_output}
+            effective = Outputs(prior_outputs)
+            effective["__loop__"] = loop_output
 
             # Also inject accumulated results as __loop_accumulator__
             accumulator_text = "\n\n---\n\n".join(iteration_results) if iteration_results else ""
