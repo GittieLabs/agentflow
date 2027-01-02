@@ -150,8 +150,8 @@ someone has looked, and servers that need you to sign in with an account come la
 
 ### 0.25.0: Choose a path
 A choice step sends the run down one path or several, by rules on named values, or by asking a model. There is always an
-"otherwise" path. A join waits only for paths that were taken. In its [design](2027-01-01-release-0.25.0-design.md), which
-waits for approval, a model is asked by an ordinary agent before the choice, and every step can use the run's message.
+"otherwise" path. A join waits only for paths that were taken. In its [design](2027-01-01-release-0.25.0-design.md),
+a model is asked by an ordinary agent before the choice, and every step can use the run's message.
 **Hardest engine work here:** skipped steps, what a join receives when a path wasn't taken, and checks that find a source
 that may not exist.
 
