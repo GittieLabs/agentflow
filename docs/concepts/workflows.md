@@ -56,8 +56,9 @@ Research pipeline with parallel processing.
 | `onError` | `str` | `"continue"` | Failure handling: `continue`, `abort` |
 | `inputs` | `dict[str, str]` | `{}` | Input mappings from upstream outputs |
 | `foreach` | `str` | `null` | Dotted ref to a list artifact — runs the node once per item |
+| `choose`, `paths`, `otherwise` | | | Make the node [a choice](#choosing-a-path), which has no `agent`, `handler`, `next`, `inputs` or `foreach` |
 
-\* Either `agent` or `handler` is required, but not both.
+\* One of `agent`, `handler` and `choose` is required, and only one.
 
 ## Execution Modes
 
@@ -219,6 +220,8 @@ The node receives the workflow's initial message.  Use this only for the
 **first nodes** in a pipeline.  If there are several, each one receives it.  Non-entry nodes with no `inputs` defined will
 receive an empty message.
 
+Any node can also take the workflow's initial message as `__initial__.text`, such as `message: "__initial__.text"`.
+
 ```yaml
 - id: research        # entry node — receives the initial workflow message
   agent: researcher
@@ -239,6 +242,7 @@ Supported reference forms:
 
 - `<node_id>.text` — the node's full text response
 - `<node_id>.artifacts.<key>` — a named artifact produced by the node
+- `__initial__.text` — the message that the workflow was started with
 
 The `node_id` can be **any previously completed node**, not just a direct DAG
 predecessor.  The executor passes all completed outputs to each node, so you
@@ -357,6 +361,76 @@ async def transform_item(message: str, prior_outputs: dict) -> NodeOutput:
 If the foreach reference resolves to `None` or an empty list, the node is skipped and returns an empty result rather than raising an error.
 
 For a comprehensive real-world example, see the [Foreach Iteration Guide](../guides/foreach-workflow.md).
+
+## Choosing a path
+
+A node with `choose` sends the run one way or another, by what earlier nodes gave back. It uses no model. To let a model decide, put an
+agent before it that [returns](../api/config.md#returns) one of a list, as `sort` does here:
+
+```markdown
+---
+name: Support
+nodes:
+  - id: sort
+    agent: sort
+    next: which_team
+  - id: which_team
+    choose: first              # or every
+    paths:
+      - when:
+          value: sort.artifacts.team
+          is: [billing]
+        to: refund
+      - name: Large or urgent
+        when:
+          - value: sort.artifacts.amount
+            above: 100
+        to: [look_up, tell_sam]
+    otherwise: reply           # or [], which ends it there
+  - id: refund
+    agent: refund
+    inputs: {message: __initial__.text}
+    next: reply
+  - id: look_up
+    agent: look_up
+    inputs: {message: __initial__.text}
+    next: reply
+  - id: tell_sam
+    handler: tell_sam
+  - id: reply
+    agent: reply
+    inputs: {asked: __initial__.text, refund: refund.text, found: look_up.text}
+---
+```
+
+- **`choose: first`** takes the first path that fits, in order. **`every`** takes each path that fits.
+- **`when`** is a rule or a list of rules, and all of them have to fit. **`to`** is one node or several, or `[]` for none.
+- **`otherwise`** is where to go if no path fits. It always has to be given.
+- **`name`** is what the page writes on the path's line. Without one, it writes the rule.
+
+Each rule has a `value`, written as in `inputs`, and one test:
+
+| Test | Fits if the value |
+|---|---|
+| `is`, `is_not` | Is one of these, or none of them. For text, capitals and spaces around it don't matter |
+| `above`, `at_least`, `below`, `at_most` | Is a number like that |
+| `contains` | Is text with this somewhere in it, whatever its capitals. `refund` also fits "not a refund" |
+| `has_items` | Is a list with items, or without any for `has_items: no` |
+| `left_out: yes` | Was left out, or its node wasn't on the chosen path. No other test fits then |
+
+### Which nodes run
+
+A node runs if **at least one line into it was taken**. It waits until each node before it has finished, or is known not to run. So a node
+after two paths waits only for those that were taken, and a node that only follows from a path that wasn't chosen doesn't run.
+
+- With several named inputs, the node gets those from nodes that ran. The others are left out, with their labels.
+- If everything that it takes from other nodes is missing, the node fails, and says which node wasn't on the chosen path.
+- `run()` returns only the nodes that ran. The result's `skipped` has the names of the others.
+
+If a choice can't be made, as the node it looks at failed, the run stops with a `WorkflowNodeError`, whatever `onError` says. `otherwise` is for
+answers that fit no path, not for missing ones. 0.24.0 and earlier refuse a workflow that has a choice.
+
+`agentflow check` finds rules that can't fit, paths that are never taken, and nodes that take something from a node that doesn't always run.
 
 ## WorkflowDAG
 

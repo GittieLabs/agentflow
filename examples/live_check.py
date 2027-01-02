@@ -12,7 +12,7 @@ never printed or saved.
 
 The tools are harmless fakes that return random codes, so a right answer proves
 the model really used them. One is a web service and one an MCP server, which
-run on this computer during the check. A full run makes about 20 short model calls, which
+run on this computer during the check. A full run makes about 25 short model calls, which
 your provider will charge for.
 """
 from __future__ import annotations
@@ -42,12 +42,15 @@ from agentflow import (
     ToolApproval,
     ToolApprovalRequest,
     ToolRegistry,
+    WorkflowConfig,
+    WorkflowExecutor,
     messages_from_json,
     messages_to_json,
 )
 from agentflow.tools._call import WebServiceTool
 from agentflow.tools.mcp_server import McpServer, ServerInputs, ServerTool
 from agentflow.tools.web_service import read_tool
+from agentflow.workflow.node import NodeRunner
 
 PROVIDERS = {
     "anthropic": (AnthropicProvider, "ANTHROPIC_API_KEY", "claude-sonnet-5-6"),
@@ -73,6 +76,27 @@ ABOUT_THE_LAMP = {
     "colours": {"kind": "list", "each": {"name": "text", "count": "number"}},
     "warranty": {"kind": "text", "about": "How long it is", "optional": True},
     "verdict": {"kind": "choice", "choices": ["sell", "stop selling"]},
+}
+
+
+SUPPORT = {
+    "name": "support",
+    "nodes": [
+        {"id": "sort", "agent": "sort", "next": "which"},
+        {"id": "which", "choose": "first", "otherwise": "reply", "paths": [
+            {"when": {"value": "sort.artifacts.team", "is": ["billing"]}, "to": "refund"},
+            {"when": {"value": "sort.artifacts.team", "is": ["technical"]}, "to": "fix"},
+        ]},
+        {"id": "refund", "agent": "refund", "inputs": {"message": "__initial__.text"}, "next": "reply"},
+        {"id": "fix", "agent": "fix", "inputs": {"message": "__initial__.text"}, "next": "reply"},
+        {"id": "reply", "agent": "reply", "inputs": {"refund": "refund.text", "fix": "fix.text"}},
+    ],
+}
+ABOUT_SUPPORT = {
+    "sort": "Sort a customer's message by the team that should answer it: billing for payments, technical for things that don't work.",
+    "refund": "Say in one sentence what happens next with a payment.",
+    "fix": "Say in one sentence how to start a repair.",
+    "reply": "Turn these notes into one friendly sentence for the customer.",
 }
 
 
@@ -360,6 +384,28 @@ class Checks:
         expect(code in output.text, f"the code {code} isn't in the answer: {output.text!r}")
         return "the server got its key, and the model never saw it"
 
+    async def choose_a_path(self) -> str:
+        """Choose a path by what an agent decided"""
+        workflow = WorkflowConfig(**SUPPORT)
+        nodes = {node.id: node for node in workflow.nodes}
+
+        def agent(name: str) -> NodeRunner:
+            returns = {"team": {"kind": "choice", "choices": ["billing", "technical", "other"]}} if name == "sort" else None
+            return NodeRunner(nodes[name], AgentExecutor(
+                AgentConfig(name=name, params=self.params, temperature=self.temperature, max_seconds=180, returns=returns),
+                ABOUT_SUPPORT[name], self.provider))
+
+        outputs = await WorkflowExecutor(workflow, agent).run("I was charged twice")
+        for name, output in outputs.items():
+            self.total_tokens += sum(output.metadata.get("total_usage", {}).values())
+            print(f"    {name}: {output.text.strip()}")
+        failed = [name for name, output in outputs.items() if output.metadata.get("error")]
+        expect(not failed, f"these steps failed: {', '.join(failed)}")
+        team = outputs["sort"].artifacts["team"]
+        expect(team == "billing", f"it chose {team}, not billing")
+        expect(list(outputs) == ["sort", "which", "refund", "reply"], f"these steps ran: {', '.join(outputs)}")
+        return "took billing, and the step for technical didn't run"
+
     def _about_the_form(self, output: NodeOutput) -> str:
         tries = output.metadata["rounds"] - sum(bool(m.tool_calls) for m in output.messages)
         refused = getattr(getattr(self.provider, "_refused_forms", None), "_refused", None)
@@ -392,6 +438,7 @@ async def run(args: argparse.Namespace, key: str) -> int:
         checks.named_results_after_a_tool,
         checks.web_service,
         checks.mcp_server,
+        checks.choose_a_path,
     ]
     print(f"Testing {args.provider} with {args.model or default_model}")
 

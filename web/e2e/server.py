@@ -330,7 +330,10 @@ class Pretend:
             await asyncio.sleep(600)
         await asyncio.sleep(0.3 if "busy" not in asked else 0)
         if answer_form:
-            return reply(json.dumps(filled(answer_form, "")))
+            answer = filled(answer_form, "")
+            if system.startswith("sorter"):
+                answer["team"] = "technical" if "broken" in asked else "billing"
+            return reply(json.dumps(answer))
         if system.startswith("sender") and rounds == 0:
             return reply("", ToolCall("same", "send_email", {
                 "to": "team@example.com", "body": "Hello all,\nthe report is ready.\u202e"}))

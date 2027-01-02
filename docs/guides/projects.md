@@ -187,7 +187,7 @@ error    context/agents/writer.prompt.md  (maxTokens)
 ```
 
 It finds misspelled settings, missing agents, tools, steps and files, tools that don't load, steps that
-would get no input, and `{{names}}` that nothing fills in. It exits with 1 if there are errors, so you can
+would get no input, choices that can't work, and `{{names}}` that nothing fills in. It exits with 1 if there are errors, so you can
 use it in CI. A missing API key is only a warning there. `agentflow run` makes the same checks. It
 doesn't start if there is an error in `agentflow.yaml`, in the Python files, or in anything the run uses.
 
@@ -204,6 +204,7 @@ agentflow run article "The history of tea" --var tone=formal --project ../other-
 - The answer goes to standard output and everything else to standard error, so
   `agentflow run ... > answer.md` saves just the answer.
 - If a workflow has several final steps, each one's answer has a heading.
+- If it [chooses a path](../concepts/workflows.md#choosing-a-path), it prints which one it took and why. The answer comes from the last steps that ran.
 
 | Exit code | Meaning |
 |---|---|

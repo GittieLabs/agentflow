@@ -89,6 +89,9 @@ Directed acyclic graph definitions mapping out sequences.
 - **mode** (`str`): Execution method (`sync`, `parallel`, `async`)
 - **onError** (`str`): Failure handling (`continue`, `abort`) — default `continue` swallows the failure into `metadata={"error": True}` and keeps the DAG running; `abort` raises `WorkflowNodeError` out of `WorkflowExecutor.run()` instead
 - **inputs** (`dict[str, str]`): Mappings dict from upstream outputs. Example: `{ message: "upstream_node.text" }`
+- **choose** (`str | None`): Makes the node [a choice](../concepts/workflows.md#choosing-a-path): `first` or `every` path that fits
+- **paths** (`list[ChoicePath]`): Each has `when`, `to` and an optional `name`
+- **otherwise** (`list[str] | None`): Node IDs to go to if no path fits. `[]` for none
 
 ## Domain Config (`*.domain.md`)
 

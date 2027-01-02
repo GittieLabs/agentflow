@@ -50,6 +50,8 @@ AgentFlow defines these event type constants:
 | `WORKFLOW_COMPLETED` | `"workflow_completed"` | Workflow execution finishes |
 | `NODE_STARTED` | `"node_started"` | A workflow node begins execution |
 | `NODE_COMPLETED` | `"node_completed"` | A workflow node finishes |
+| `PATH_CHOSEN` | `"path_chosen"` | [A choice](workflows.md#choosing-a-path) was made |
+| `NODE_SKIPPED` | `"node_skipped"` | A node won't run, as it isn't on a path that was chosen |
 | `TOOL_APPROVAL` | `"tool_approval"` | A tool call is approved or denied |
 | `TOOL_CALLED` | `"tool_called"` | An agent invokes a tool |
 | `TOOL_RESULT` | `"tool_result"` | A tool returns its result (includes `raw_result`) |
@@ -69,8 +71,10 @@ Some of what events contain:
 
 | Event | Data |
 |-------|------|
-| `NODE_STARTED` | `node`, `input`, and `total` for a `foreach` step |
+| `NODE_STARTED` | `node`, `input`, `total` for a `foreach` step, and `choice`, which is `True` for a choice |
 | `NODE_COMPLETED` | `node`, `agent`, and `error`, which is `True` if the step failed |
+| `PATH_CHOSEN` | `node`, `paths`, which are the names of those it took, `to`, which are the nodes they lead to, and `why` |
+| `NODE_SKIPPED` | `node` |
 | `FOREACH_ITERATION` | `node`, `index`, `total`, `input`, `output` |
 | `LLM_CALL_COMPLETED` | `agent`, `node`, `model`, `usage`, `text`, `thinking`, `elapsed_ms` |
 | `TOOL_CALLED`, `TOOL_RESULT`, `TOOL_APPROVAL` | the tool call, and its `agent`, `node` and `session_id`. `id` comes from the model, which can use one twice. `call` is unique |
