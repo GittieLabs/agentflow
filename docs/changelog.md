@@ -6,7 +6,8 @@ All notable changes to AgentFlow are documented here.
 
 See [Asking the Project](guides/asking.md).
 
-Asking hasn't been tried with a real model yet. `examples/live_check.py` now has a check for that.
+Asking has been tried with a real model from Anthropic (`claude-sonnet-5-6`), using `examples/live_check.py`: three clear messages went to the right
+places. It hasn't been tried with other providers yet.
 
 ### Added
 
@@ -32,7 +33,8 @@ Asking hasn't been tried with a real model yet. `examples/live_check.py` now has
 
 See [Choosing a path](guides/browser.md#choosing-a-path).
 
-Choices haven't been tried with a real model yet. `examples/live_check.py` now has a check for that.
+Choices have been tried with a real model from Anthropic (`claude-sonnet-5-6`), using `examples/live_check.py`. They haven't been tried
+with other providers yet.
 
 ### Added
 
