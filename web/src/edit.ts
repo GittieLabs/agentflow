@@ -4,7 +4,7 @@ import {
   asApiError, call, type ApiError, type Edit, type Editable, type EditKind, type EditStart, type Preview, type Project, type ResultValues, type StepChanges, type StepValues, type Values,
 } from "./api";
 
-import { findAt } from "./find";
+import { allOf, findAt } from "./find";
 import { goBack, goForward, isEqual, NONE, record, whatChanged, type History } from "./history";
 import { applyChanges, converted, FIRST_STEP, rebase, type EditedStep } from "./steps";
 
@@ -32,7 +32,7 @@ function readKept(address: string): Kept | null {
 
 /** Where the changes to something are kept: by its file, as its address changes when another takes or gives up its name. */
 export function keptAt(project: Project, kind: EditKind, address: string): string {
-  const file = kind === "text" ? null : findAt(kind === "agent" ? project.agents : project.workflows, address)?.file;
+  const file = kind === "text" ? null : findAt<{ name: string; file: string }>(allOf(project, kind), address)?.file;
   const [byFile, byAddress] = [file ?? address, address].map((each) => `#/edit/${kind}/${encodeURIComponent(each)}`) as [string, string];
   return !hasUnsaved(byFile) && hasUnsaved(byAddress) ? byAddress : byFile; // Where versions before 0.21.0 kept them
 }
@@ -110,11 +110,12 @@ export function useEdit(kind: EditKind, start: EditStart, address: string): Edit
         const { steps: _, ...others } = changes!;
         changes = moved.changes ? { ...others, steps: moved.changes } : others;
       }
-      if (changes?.returns) {
+      for (const field of ["returns", "inputs"]) {
+        if (!changes?.[field]) continue;
         // One that isn't in this file any more is a new one here
-        const names = ((found.values.returns ?? []) as ResultValues[]).map(({ name }) => name);
-        const returns = (changes.returns as ResultValues[]).map((row) => (row.was !== null && !names.includes(row.was) ? { ...row, was: null } : row));
-        changes = { ...changes, returns };
+        const names = ((found.values[field] ?? []) as ResultValues[]).map(({ name }) => name);
+        const rows = (changes[field] as ResultValues[]).map((row) => (row.was !== null && !names.includes(row.was) ? { ...row, was: null } : row));
+        changes = { ...changes, [field]: rows };
       }
       setNotes(moved?.notes ?? []);
       // Changes continue from the file they were made to, unless told to move to this one

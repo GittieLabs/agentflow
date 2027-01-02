@@ -8,7 +8,8 @@ from agentflow.project.settings_text import (
     REMOVE,
     CantEdit,
     change,
-    change_results,
+    change_blocks,
+    change_named,
     change_steps,
     new_file,
     read_settings,
@@ -394,7 +395,7 @@ Plan.
 
 def check_results(source, results, expected):
     """Change the results, and check that nothing else changed."""
-    after = change_results(source, results)
+    after = change_named(source, "returns", results)
     (settings, body), (was, old_body) = read_settings(after), read_settings(source)
     got, _ = settings.pop("returns", None), was.pop("returns", None)
     assert got == expected and list(got or ()) == list(expected or ())
@@ -458,7 +459,7 @@ def test_results_that_were_on_one_line(line):
 def test_taking_results_away():
     after = check_results(NAMED, [], None)
     assert after == "---\nname: plan\n# Costs\nmax_tokens: 9\n---\nPlan.\n"
-    assert change_results("---\nname: a\n---\n", []) == "---\nname: a\n---\n"
+    assert change_named("---\nname: a\n---\n", "returns", []) == "---\nname: a\n---\n"
 
 
 def test_results_at_the_end_of_settings_all_on_one_line():
@@ -472,6 +473,91 @@ def test_results_at_the_end_of_settings_all_on_one_line():
 def test_results_that_cannot_be_changed():
     for source in ("---\nreturns: &a {t: text}\nother: *a\n---\n", "---\nname: [\n---\n"):
         with pytest.raises(CantEdit):
-            change_results(source, [(None, "x", "text")])
+            change_named(source, "returns", [(None, "x", "text")])
     with pytest.raises(CantEdit):
-        change_results("No settings.", [(None, "x", "text")])
+        change_named("No settings.", "returns", [(None, "x", "text")])
+
+
+# ── Settings with others inside them ─────────────────────────────────────────
+
+KEYS = [{"variable": "A_KEY", "header": "X-Key"}]
+BLOCKS = """---
+name: look_up  # It
+always:
+  # Metric, please
+  query:
+    units: metric  # not miles
+    lang: en
+  headers: {X-A: b}
+# Keys
+keys:
+  - variable: A_KEY  # from them
+    header: X-Key
+take: a.b  # only this
+seconds: 5
+---
+Looks.
+"""
+
+
+def check_blocks(source, **blocks):
+    after = change_blocks(source, blocks)
+    (settings, body), (was, old_body) = read_settings(after), read_settings(source)
+    for name, value in blocks.items():
+        assert settings.pop(name, None) == value
+        was.pop(name, None)
+    assert (settings, body) == (was, old_body) and list(settings) == list(was)
+    return after
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_adding_blocks(newline):
+    source = "---\nname: a  # It\n---\nDoes.\n".replace("\n", newline)
+    after = check_blocks(source, keys=KEYS, always={"query": {"units": "metric"}},
+                         take={"all": {"from": "rows", "each": {"t": "title"}}})
+    assert after == newline.join([
+        "---", "name: a  # It", "keys:", "  - variable: A_KEY", "    header: X-Key", "always:",
+        "  query:", "    units: metric", "take:", "  all:", "    from: rows", "    each:",
+        "      t: title", "---", "Does.", ""])
+
+
+def test_blocks_that_stay_keep_their_lines():
+    now = read_settings(BLOCKS)[0]
+    assert check_blocks(BLOCKS, always=now["always"], keys=now["keys"], take="a.b") == BLOCKS
+    always = {**now["always"], "query": {"units": "miles", "lang": "en", "x": "1"}, "body": {"a": 1}}
+    assert check_blocks(BLOCKS, always=always) == BLOCKS.replace(
+        "units: metric  # not miles", "units: miles  # not miles").replace(
+        "lang: en\n", "lang: en\n    x: '1'\n").replace("{X-A: b}\n", "{X-A: b}\n  body:\n    a: 1\n")
+    assert check_blocks(BLOCKS, keys=[{"variable": "B_KEY", "header": "X-Key"}]) == BLOCKS.replace(
+        "A_KEY", "B_KEY")
+    assert check_blocks(BLOCKS, keys=[*KEYS, {"variable": "B", "query": "k"}]) == BLOCKS.replace(
+        "  - variable: A_KEY  # from them\n    header: X-Key\n",
+        "  - variable: A_KEY\n    header: X-Key\n  - variable: B\n    query: k\n")
+    assert check_blocks(BLOCKS, take={"b": "a.b"}) == BLOCKS.replace(
+        "take: a.b  # only this", "take:  # only this\n  b: a.b")
+    assert check_blocks(BLOCKS, take="c") == BLOCKS.replace("a.b", "c")
+    assert check_blocks(BLOCKS, keys=None) == BLOCKS.replace(
+        "keys:\n  - variable: A_KEY  # from them\n    header: X-Key\n", "")
+
+
+@pytest.mark.parametrize("line", ["take: {a: b.c}  # Here", "take: {\n  a: b.c\n  }  # Here",
+                                  "take:  # Here"])
+def test_blocks_that_were_on_one_line(line):
+    source = f"---\nname: x\n{line}\nseconds: 5\n---\nDoes.\n"
+    after = check_blocks(source, take={"a": "b.c", "d": "e"})
+    assert after == source.replace(line, "take:  # Here\n  a: b.c\n  d: e")
+
+
+def test_blocks_become_one_value():
+    source = "---\ntake:  # Here\n  # why\n  a: b.c\nname: x\n---\nDoes.\n"
+    assert check_blocks(source, take="b.c") == (
+        "---\ntake: b.c  # Here\n  # why\nname: x\n---\nDoes.\n")
+    check_blocks("---\n{name: x, take: {a: b}}\n---\nDoes.\n", take={"a": "c", "d": "e"})
+    with pytest.raises(CantEdit):
+        change_blocks("---\n{name: x}\n---\nDoes.\n", {"keys": KEYS})
+
+
+def test_blocks_that_cannot_be_changed():
+    for source in ("---\ntake: &a {t: x}\nother: *a\n---\n", "No settings."):
+        with pytest.raises(CantEdit):
+            change_blocks(source, {"take": "a"})

@@ -41,9 +41,14 @@ def read_settings(text: str) -> tuple[dict[str, Any], str]:
     return _read(text)
 
 
-def new_file(settings: Mapping[str, Any], body: str) -> str:
-    """Return the text of a new file."""
-    lines = "".join(f"{_written(name)}: {_written(value)}\n" for name, value in settings.items())
+def new_file(settings: Mapping[str, Any], body: str, *, spread: bool = False) -> str:
+    """Return the text of a new file.
+
+    Args:
+        spread: Give everything inside a setting a line of its own.
+    """
+    lines = _rows(settings, "", "\n") if spread else "".join(
+        f"{_written(name)}: {_written(value)}\n" for name, value in settings.items())
     text = f"---\n{lines}---\n\n{body.strip()}\n"
     if not _same(_read(text), (dict(settings), _lines(body))):
         raise CantEdit("This text can't be written to a file.")
@@ -147,11 +152,13 @@ def change_steps(text: str, steps: Sequence[tuple[int | None, Mapping[str, Any]]
     return result
 
 
-def change_results(text: str, results: Sequence[tuple[str | None, str, Any]]) -> str:
-    """Return a file's text with its ``returns`` changed.
+def change_named(
+    text: str, setting: str, rows: Sequence[tuple[str | None, str, Any]]
+) -> str:
+    """Return a file's text with named things under a setting changed, such as ``returns``.
 
     Args:
-        results: Everything that should be there, in order: its name in the file now, or
+        rows: Everything that should be there, in order: its name in the file now, or
             None for something new, its name, and its setting. None as a setting keeps what
             it has, with its lines and comments.
 
@@ -159,12 +166,12 @@ def change_results(text: str, results: Sequence[tuple[str | None, str, Any]]) ->
         CantEdit: if it can't be done without changing something else.
     """
     before, body = read_settings(text)
-    old = before.pop("returns", None)
-    if not results:
-        return text if old is None else change(text, {("returns",): REMOVE})
+    old = before.pop(setting, None)
+    if not rows:
+        return text if old is None else change(text, {(setting,): REMOVE})
     if not isinstance(old or {}, dict):
-        raise CantEdit("What this agent gives back can't be read.")
-    wanted = {name: old[was] if new is None else new for was, name, new in results}
+        raise CantEdit(f"What is under {setting} can't be read.")
+    wanted = {name: old[was] if new is None else new for was, name, new in rows}
 
     opening, block, closing, below = _split(text)
     root = _compose(block)
@@ -172,15 +179,50 @@ def change_results(text: str, results: Sequence[tuple[str | None, str, Any]]) ->
     if not opening:
         raise CantEdit("There is nowhere to put this setting.")
     if root is not None and root.flow_style:
-        result = change(text, {("returns",): wanted})
+        result = change(text, {(setting,): wanted})
     else:
-        start, end, new = _result_lines(block, root, results, wanted, newline)
+        start, end, new = _named_lines(block, root, setting, rows, wanted, newline)
         result = opening + block[:start] + new + block[end:] + closing + below
 
     after, body_after = _read(result)
-    if not _same(after.pop("returns", None), wanted) or not _same(after, before) or (
+    if not _same(after.pop(setting, None), wanted) or not _same(after, before) or (
         body_after != body
     ):
+        raise CantEdit("This can't be changed without changing something else in the file.")
+    return result
+
+
+def change_blocks(text: str, blocks: Mapping[str, Any]) -> str:
+    """Return a file's text with settings changed that may have others inside them.
+
+    What stays the same keeps its lines and comments. Anything new gets a line for each
+    thing inside it.
+
+    Args:
+        blocks: New values. None takes a setting out.
+
+    Raises:
+        CantEdit: if it can't be done without changing something else.
+    """
+    wanted, body = read_settings(text)
+    result = text
+    for name, value in blocks.items():
+        if name in wanted and value is not None and _same(wanted[name], value):
+            continue
+        if value is None:
+            result = change(result, {(name,): REMOVE})
+            wanted.pop(name, None)
+            continue
+        root = _compose(_split(result)[1])
+        if root is None or root.flow_style or not _split(result)[0]:
+            result = change(result, {(name,): value})
+        elif name in wanted:
+            result = _change_block(result, (name,), wanted[name], value)
+        else:
+            result = _edited(result, lambda *found: _new_block(*found, (), name, value))
+        wanted[name] = value
+    after, body_after = _read(result)
+    if not _same(after, wanted) or body_after != body:
         raise CantEdit("This can't be changed without changing something else in the file.")
     return result
 
@@ -408,24 +450,75 @@ def _dropped(block: str, holder: Any, name: str) -> _Edit:
     return key.start_mark.index, _end(block, node), ""
 
 
-# ── Results ──────────────────────────────────────────────────────────────────
+# ── Settings with others inside them ─────────────────────────────────────────
 
 
-def _result_lines(
-    block: str, root: Any, results: Sequence[tuple[str | None, str, Any]],
+def _change_block(text: str, path: SettingPath, now: Any, new: Any) -> str:
+    """Change only what differs inside a setting, if it can be done line by line."""
+    node = _node(_compose(_split(text)[1]), path)
+    in_lines = not isinstance(node, yaml.ScalarNode) and not node.flow_style
+    if in_lines and _keeps_order(now, new):
+        for name, value in new.items():
+            if name not in now:
+                text = _edited(text, lambda *found: _new_block(*found, path, name, value))
+            elif not _same(now[name], value):
+                text = _change_block(text, (*path, name), now[name], value)
+        for name in now:
+            if name not in new:
+                text = _edited(text, lambda block, root, _: _dropped(block, _node(root, path), name))
+        return text
+    if in_lines and isinstance(now, list) and isinstance(new, list) and len(now) == len(new) and all(
+        _keeps_order(one, other) for one, other in zip(now, new)
+    ):
+        for number, value in enumerate(new):
+            text = _change_block(text, (*path, number), now[number], value)
+        return text
+    return _edited(text, lambda *found: _whole_block(*found, path, new))
+
+
+def _whole_block(block: str, root: Any, newline: str, path: SettingPath, value: Any) -> _Edit:
+    """Write a setting again, with the comments that were inside it."""
+    name, node = _entry(_node(root, path[:-1]), path[-1])
+    colon = block.index(":", name.end_mark.index) + 1
+    last = max(colon, _end(block, node))
+    end, comments = _line_end(block, last), ""
+    if not isinstance(node, yaml.ScalarNode) and not node.flow_style:
+        first = _line_end(block, colon)
+        beside, comments = block[colon:first].rstrip(), _comments(block[first:end])
+    else:
+        beside = block[last:end].rstrip()
+    if _has_lines(value):
+        rows = _inside(value, " " * (name.start_mark.column + 2), newline)
+        return colon, end, f"{beside}{newline}{comments}{rows}"
+    return colon, end, f" {_written(value)}{beside}{newline}{comments}"
+
+
+def _new_block(
+    block: str, root: Any, newline: str, path: SettingPath, name: str, value: Any
+) -> _Edit:
+    """Add a setting after the others beside it."""
+    holder = _node(root, path)
+    at = _line_end(block, _end(block, holder.value[-1][1])) if path else len(block)
+    start = "" if not at or block[:at].endswith("\n") else newline
+    indent = " " * holder.value[0][0].start_mark.column
+    return at, at, start + _rows({name: value}, indent, newline)
+
+
+def _named_lines(
+    block: str, root: Any, setting: str, results: Sequence[tuple[str | None, str, Any]],
     wanted: Mapping[str, Any], newline: str,
 ) -> _Edit:
-    """Write what an agent gives back, one setting to a line."""
-    if root is None or all(name.value != "returns" for name, _ in root.value):
+    """Write named things, one setting to a line."""
+    if root is None or all(name.value != setting for name, _ in root.value):
         beside = "" if not block or block.endswith("\n") else newline
         outer = " " * root.start_mark.column if root else ""
         rows = _rows(wanted, f"{outer}  ", newline)
-        return len(block), len(block), f"{beside}{outer}returns:{newline}{rows}"
+        return len(block), len(block), f"{beside}{outer}{setting}:{newline}{rows}"
 
-    name, node = _entry(root, "returns")
+    name, node = _entry(root, setting)
     colon = block.index(":", name.end_mark.index) + 1
     indent = " " * (name.start_mark.column + 2)
-    lines: dict[str, str] = {}  # Of each result there is now, with the comments above it
+    lines: dict[str, str] = {}  # Of each one there is now, with the comments above it
     start, end = colon, _line_end(block, max(colon, _end(block, node)))
     beside = block[max(colon, _end(block, node)):end].rstrip()
     if isinstance(node, yaml.MappingNode) and not node.flow_style and node.value:
@@ -468,11 +561,24 @@ def _above(lines: str) -> str:
 def _rows(settings: Mapping[str, Any], indent: str, newline: str) -> str:
     """Write settings with each one on its own line, and those inside them below."""
     return "".join(
-        f"{indent}{_written(name)}:{newline}{_rows(value, f'{indent}  ', newline)}"
-        if isinstance(value, Mapping) and value
+        f"{indent}{_written(name)}:{newline}{_inside(value, f'{indent}  ', newline)}"
+        if _has_lines(value)
         else f"{indent}{_written(name)}: {_written(value)}{newline}"
         for name, value in settings.items()
     )
+
+
+def _has_lines(value: Any) -> bool:
+    """Whether a value is written on lines of its own."""
+    return bool(value) and (isinstance(value, Mapping) or (
+        isinstance(value, list) and all(isinstance(item, Mapping) and item for item in value)))
+
+
+def _inside(value: Any, indent: str, newline: str) -> str:
+    if isinstance(value, Mapping):
+        return _rows(value, indent, newline)
+    return "".join(
+        f"{indent}- {_rows(item, f'{indent}  ', newline)[len(indent) + 2:]}" for item in value)
 
 
 # ── Writing ──────────────────────────────────────────────────────────────────

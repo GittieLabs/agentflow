@@ -70,6 +70,7 @@ export interface Project {
   name: string;
   workflows: Target[];
   agents: Target[];
+  tools: ToolTarget[];
   problems: Problem[];
   texts: TextTarget[];
   /** The last version of everything that was deleted, newest first. */
@@ -81,6 +82,56 @@ export interface Project {
   to_commit?: ToCommit | null;
   /** This is a repository, but Git isn't installed in the container, or on this computer. */
   git_missing?: "docker" | "here" | null;
+}
+
+/** A tool of any kind, and who uses it. */
+export interface ToolTarget {
+  name: string;
+  label: string;
+  description: string;
+  /** The last is added by project.py. */
+  kind: ToolKind;
+  used_by: string[];
+  /** Whether it asks before each use, whichever agent uses it. */
+  asks: boolean;
+  address: string;
+  /** Empty if nobody knows. */
+  file: string;
+  same_name: string[];
+  problems: Problem[];
+  git?: GitFile | null;
+}
+
+export type ToolKind = "python" | "web" | "project";
+
+/** Everything there is to know about a tool. */
+export interface ToolPage {
+  target: ToolTarget;
+  /** Null if nobody can tell. */
+  inputs: ToolInput[] | null;
+  calls: string | null;
+  service: string | null;
+  always: { place: "query" | "header" | "body"; name: string; value: string }[];
+  keys: { variable: string; place: "header" | "query"; name: string; problem: string | null }[];
+  /** Null for the whole answer. */
+  gives_back: TakenPart[] | null;
+  /** What it needs, as a model is told. */
+  form: Record<string, unknown> | null;
+}
+
+export interface ToolInput extends Omit<ResultPart, "kind"> {
+  /** Null for a type that has no field. */
+  kind: ResultKind | null;
+  each?: ResultPart[] | null;
+  to?: "address" | "query" | "body" | null;
+  sent_as?: string | null;
+}
+
+/** What is taken from a service's answer, and where it is. The name is empty if it is the only one. */
+export interface TakenPart {
+  name: string;
+  from: string;
+  each: { name: string; from: string }[] | null;
 }
 
 export type ResultKind = "text" | "choice" | "yes or no" | "number" | "list";
@@ -219,6 +270,8 @@ export interface Approval {
   agent: string;
   node: string | null;
   input: unknown;
+  /** What a web service tool calls. */
+  calls?: string | null;
   asked_at: string;
 }
 
@@ -237,7 +290,7 @@ export interface Draft {
   variables: Record<string, string>;
 }
 
-export type EditKind = "agent" | "text" | "workflow";
+export type EditKind = "agent" | "text" | "workflow" | "tool";
 
 /** One step of a workflow, as its form shows it. */
 export interface StepValues {
@@ -318,7 +371,7 @@ export interface Editable {
 export interface Choices {
   providers: { name: string; why_not: string | null }[];
   models: Record<string, string[]>;
-  tools: { name: string; label: string; description: string; always_asks: boolean }[];
+  tools: { name: string; label: string; description: string; kind: ToolKind; always_asks: boolean }[];
   texts: TextTarget[];
   defaults: Values;
   agents: string[];
@@ -339,6 +392,8 @@ export interface Preview {
   blocked: boolean;
   /** What the edit can be tried with: agents, or the workflow. */
   tries: { name: string; variables: string[] }[];
+  /** What to know before saving. */
+  says?: string[];
 }
 
 export class ApiError extends Error {

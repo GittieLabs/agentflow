@@ -27,6 +27,8 @@ class ToolApprovalRequest:
     agent: str
     node_id: str | None = None
     session_id: str | None = None
+    label: str = ""  # What people call the tool, if it has another name
+    calls: str | None = None  # What a web service tool calls
 
 
 @dataclass(frozen=True)

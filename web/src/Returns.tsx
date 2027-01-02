@@ -1,4 +1,4 @@
-/** What an agent gives back: text, or named results. */
+/** What an agent gives back: text, or named results. Its rows of kinds are used for what a tool needs, too. */
 import { useState, type ReactNode } from "react";
 import type { Problem, ResultConfig, ResultKind, ResultPart, ResultValues } from "./api";
 import type { Editing } from "./edit";
@@ -10,40 +10,93 @@ export const KINDS: Record<ResultKind, string> = {
 };
 
 /** A result as the form has it, with the parts it had before each item became text. */
-type Draft = ResultValues & { spare?: ResultPart[] };
+export type Draft = ResultValues & { spare?: ResultPart[] };
 
 const NEW_PART: ResultPart = { name: "", kind: "text", about: "", choices: [], optional: false };
-const NEW: Draft = { ...NEW_PART, each: null, was: null };
+export const NEW: Draft = { ...NEW_PART, each: null, was: null };
 
 const fitPart = <Part extends ResultPart>(part: Part): Part => ({ ...part, choices: part.kind === "choice" ? part.choices : [] });
 /** Only what belongs to each one's kind. The form keeps the rest, in case the kind is changed back. */
-const fit = (drafts: Draft[]): ResultValues[] => drafts.map(({ spare: _, ...row }) => (
+const fit = <Row extends Draft>(drafts: Row[]) => drafts.map(({ spare: _, ...row }) => (
   { ...fitPart(row), each: row.kind === "list" && row.each ? row.each.map(fitPart) : null }));
 
-const replaced = <Item,>(list: Item[], at: number, item: Item) => list.map((each, index) => (index === at ? item : each));
+export const replaced = <Item,>(list: Item[], at: number, item: Item) => list.map((each, index) => (index === at ? item : each));
 
-export function Returns({ editing }: { editing: Editing }) {
-  const given = (editing.values.returns ?? []) as Draft[];
-  const [kept, setKept] = useState<Draft[]>([]);
-  const [before, setBefore] = useState<Draft[]>([]); // Before the agent was made to give back text
-  // What the form kept is used only while it is of these results, and not of others from a newer file
+/** The rows of a field, with what its file can't keep. */
+export function useRows<Row extends Draft>(editing: Editing, field: string, fresh: Row) {
+  const given = (editing.values[field] ?? []) as Row[];
+  const [kept, setKept] = useState<Row[]>([]);
+  // What the form kept is used only while it is of these rows, and not of others from a newer file
   const rows = JSON.stringify(fit(kept)) === JSON.stringify(given) ? kept : given;
   const { list, otherwise, changed } = useListFocus<HTMLUListElement, HTMLInputElement>();
-  const locked = editing.opened?.locked.returns;
-  const set = (next: Draft[]) => {
+  const set = (next: Row[]) => {
     setKept(next);
-    editing.set({ returns: fit(next) });
+    editing.set({ [field]: fit(next) });
   };
-  const add = (to: Draft[]) => {
-    set([...to, NEW]);
+  const add = (to: Row[], row: Row = fresh) => {
+    set([...to, row]);
     changed("added", to.length);
   };
+  return { rows, set, add, list, otherwise, changed };
+}
+
+interface RowsProps<Row extends Draft> {
+  editing: Editing;
+  field: string;
+  /** What one of them is called, such as "result". */
+  one: string;
+  kept: ReturnType<typeof useRows<Row>>;
+  locked: boolean;
+  /** What else there is to choose about one. */
+  extra?: (row: Row, change: (row: Row) => void, path: string) => ReactNode;
+}
+
+/** Rows that each have a name, a kind and what it is. */
+export function Rows<Row extends Draft>({ editing, field, one, kept: { rows, set, add, list, changed }, locked, extra }: RowsProps<Row>) {
+  return (
+    <>
+      {rows.length > 0 && (
+        <ul className="choices" ref={list}>
+          {rows.map((row, index) => {
+            const called = row.name || `${one} ${index + 1}`;
+            const change = (next: Row) => set(replaced(rows, index, next));
+            return (
+              <Result
+                key={index} path={`${field}.${index}`} {...{ editing, row, called, locked }}
+                onChange={(next) => change(next as Row)} extra={extra?.(row, change, `${field}.${index}`)}
+                buttons={!locked && (
+                  <Buttons
+                    called={called} at={index} of={rows.length}
+                    onMove={(by) => {
+                      set(moved(rows, index, index + by));
+                      changed(by < 0 ? "up" : "down", index + by);
+                    }}
+                    onRemove={() => {
+                      set(rows.filter((_, each) => each !== index));
+                      changed("removed", index);
+                    }}
+                  />
+                )}
+              />
+            );
+          })}
+        </ul>
+      )}
+      {!locked && <button type="button" onClick={() => add(rows)}>Add {/^[aeiou]/.test(one) ? "an" : "a"} {one}</button>}
+    </>
+  );
+}
+
+export function Returns({ editing }: { editing: Editing }) {
+  const kept = useRows(editing, "returns", NEW);
+  const [before, setBefore] = useState<Draft[]>([]); // Before the agent was made to give back text
+  const { rows, set, add, otherwise } = kept;
+  const locked = editing.opened?.locked.returns;
   const name = () => {
     if (rows.length) return;
     if (before.length) set(before);
     else add([]);
   };
-  const beside = (problem: Problem) => isBeside(problem, rows);
   const several = rows.length > 1;
   const notes = "notes-returns";
   return (
@@ -70,38 +123,15 @@ export function Returns({ editing }: { editing: Editing }) {
         )}
         {rows.length > 0 && <p className="quiet">Later steps of a workflow can use each of these by itself.</p>}
         {several && <p className="quiet">The model makes them in this order, so put reasons before a decision.</p>}
-        {rows.length > 0 && (
-          <ul className="choices" ref={list}>
-            {rows.map((row, index) => (
-              <Result
-                key={index} path={`returns.${index}`} called={row.name || `result ${index + 1}`} {...{ editing, row }} locked={!!locked}
-                onChange={(next) => set(replaced(rows, index, next))}
-                buttons={!locked && (
-                  <Buttons
-                    called={row.name || `result ${index + 1}`} at={index} of={rows.length}
-                    onMove={(by) => {
-                      set(moved(rows, index, index + by));
-                      changed(by < 0 ? "up" : "down", index + by);
-                    }}
-                    onRemove={() => {
-                      set(rows.filter((_, each) => each !== index));
-                      changed("removed", index);
-                    }}
-                  />
-                )}
-              />
-            ))}
-          </ul>
-        )}
-        {rows.length > 0 && !locked && <button type="button" onClick={() => add(rows)}>Add a result</button>}
-        <Notes id={notes} locked={locked} problems={mistakesIn(editing, "returns").filter((problem) => !beside(problem))} />
+        {rows.length > 0 && <Rows editing={editing} field="returns" one="result" kept={kept} locked={!!locked} />}
+        <Notes id={notes} locked={locked} problems={mistakesIn(editing, "returns").filter((problem) => !isBeside(problem, rows))} />
       </fieldset>
     </div>
   );
 }
 
 /** Whether a mistake is shown at one of the controls. */
-function isBeside({ setting }: Problem, rows: Draft[]): boolean {
+export function isBeside({ setting }: Problem, rows: Draft[]): boolean {
   const [, row, field, part, partField] = setting?.split(".") ?? [];
   const at = rows[Number(row)];
   const holds = (found: ResultPart | undefined, name: string | undefined) => !!found && (
@@ -118,7 +148,7 @@ interface ButtonsProps {
   onRemove: () => void;
 }
 
-function Buttons({ called, at, of, onMove, onRemove }: ButtonsProps) {
+export function Buttons({ called, at, of, onMove, onRemove }: ButtonsProps) {
   return (
     <span className="move">
       {of > 1 && (
@@ -144,7 +174,7 @@ interface RowProps<Row> {
   onChange: (row: Row) => void;
 }
 
-function Result({ editing, path, called, row, locked, onChange, buttons }: RowProps<Draft>) {
+function Result({ editing, path, called, row, locked, onChange, buttons, extra }: RowProps<Draft> & { extra?: ReactNode }) {
   const { list, otherwise, changed } = useListFocus<HTMLUListElement, HTMLSelectElement>();
   const parts = row.each ?? [];
   const set = (next: ResultPart[]) => onChange({ ...row, each: next.length ? next : null });
@@ -199,6 +229,7 @@ function Result({ editing, path, called, row, locked, onChange, buttons }: RowPr
           {parts.length > 0 && !locked && <button type="button" aria-label={`Add a part to ${called}`} onClick={add}>Add a part</button>}
         </>
       )}
+      {extra}
     </Row>
   );
 }
@@ -271,8 +302,18 @@ interface Control {
 }
 
 /** A control with its label, and the mistakes at its place. */
-function At({ editing, path, label, children }: { editing: Editing; path: string; label: string; children: (control: Control) => ReactNode }) {
-  const problems = mistakesIn(editing, "returns").filter(({ setting }) => setting === path);
+export function At({ editing, path, label, instead, children }: {
+  editing: Editing;
+  path: string;
+  label: string;
+  /** What is wrong that only the page knows, which comes first. */
+  instead?: Problem;
+  children: (control: Control) => ReactNode;
+}) {
+  const field = path.split(".")[0]!;
+  // What is wrong with all of a row is at its name
+  const isHere = (setting: string | null) => setting === path || (field !== "returns" && `${setting}.name` === path);
+  const problems = instead ? [instead] : mistakesIn(editing, field).filter(({ setting }) => isHere(setting));
   const notes = `notes-${path}`;
   const wrong = problems.some(({ severity }) => severity === "error") || undefined;
   return (
@@ -284,7 +325,7 @@ function At({ editing, path, label, children }: { editing: Editing; path: string
   );
 }
 
-const inShort = ({ kind, optional }: ResultPart) => `${KINDS[kind]}${optional ? ", can be left out" : ""}`;
+export const inShort = ({ kind, optional }: { kind: ResultKind | null; optional: boolean }) => `${kind ? KINDS[kind] : "Another type"}${optional ? ", can be left out" : ""}`;
 
 /** The same, where nothing can be changed. */
 export function GivesBack({ results }: { results: ResultConfig[] }) {

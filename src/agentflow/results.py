@@ -1,6 +1,7 @@
 """Named results: what an agent or a Python function says that it gives back.
 
-Everything that depends on the kinds of results is here: reading the ``returns``
+What a web service tool needs is described with the same kinds. Everything that
+depends on them is here: reading the ``returns``
 setting, the form that providers hold an answer to, describing it to a model,
 checking an answer, and writing values as text for people and later steps.
 """
@@ -11,6 +12,7 @@ import json
 import math
 import re
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
@@ -30,7 +32,24 @@ _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,59}")
 _NUMBER = re.compile(r"[-+]?\d+(\.\d+)?([eE][-+]?\d+)?")
 _LONGEST_SHOWN = 60
 _LONGEST_NUMBER = 1000  # Python refuses to read very long ones
-_WRITE_IT = "Write each result as its name and kind, such as title: text."
+
+
+@dataclass(frozen=True)
+class Words:
+    """How messages speak of what is described, and what else can be said of it."""
+
+    one: str
+    many: str
+    example: str
+    also: tuple[str, ...] = ()  # Settings that someone else reads
+
+    @property
+    def write_it(self) -> str:
+        return f"Write each {self.one} as its name and kind, such as {self.example}."
+
+
+RESULTS = Words("result", "results", "title: text")
+INPUTS = Words("input", "inputs", "city: text", ("to", "as"))
 
 
 class ResultError(ValueError):
@@ -58,10 +77,11 @@ Results = dict[str, Result]
 # ── Reading the setting ──────────────────────────────────────────────────────
 
 
-class _Mistakes:
+class Mistakes:
     """Mistakes in a setting, with where each one is."""
 
-    def __init__(self) -> None:
+    def __init__(self, words: Words) -> None:
+        self.words = words
         self.found: list[InitErrorDetails] = []
 
     def add(self, place: tuple[str, ...], message: str, fix: str) -> None:
@@ -69,22 +89,22 @@ class _Mistakes:
         self.found.append(InitErrorDetails(type=error, loc=place, input=None))
 
 
-def read_results(value: Any) -> Results:
-    """Read a ``returns`` setting, in its short or long form.
+def read_results(value: Any, words: Words = RESULTS) -> Results:
+    """Read a ``returns`` or ``inputs`` setting, in its short or long form.
 
     Raises:
         ValidationError: with every mistake, and where it is.
     """
     if value is None:
         return {}
-    mistakes = _Mistakes()
+    mistakes = Mistakes(words)
     read: Results = {}
     if isinstance(value, Mapping):
         for name, given in value.items():
             if result := _read_result(name, given, (), mistakes):
                 read[name] = result
     else:
-        mistakes.add((), "This can't be read.", _WRITE_IT)
+        mistakes.add((), "This can't be read.", words.write_it)
     if mistakes.found:
         raise ValidationError.from_exception_data("returns", mistakes.found)
     return read
@@ -119,7 +139,7 @@ def setting_of(row: Mapping[str, Any]) -> Any:
 
 
 def name_problem(name: str, *, of_part: bool = False) -> tuple[str, str] | None:
-    """Say why a result can't have a name, and what to do."""
+    """Say why a result, or an input, can't have a name, and what to do."""
     if not _NAME.fullmatch(name):
         return "This name can't be used.", (
             "Use up to 60 letters without accents, numbers, '-' and '_', starting with a letter or "
@@ -131,27 +151,30 @@ def name_problem(name: str, *, of_part: bool = False) -> tuple[str, str] | None:
 
 
 def _read_result(
-    name: Any, given: Any, inside: tuple[str, ...], mistakes: _Mistakes
+    name: Any, given: Any, inside: tuple[str, ...], mistakes: Mistakes
 ) -> Result | None:
     place = (*inside, str(name))
     before = len(mistakes.found)
     if not isinstance(name, str):
         mistakes.add(place, "This name isn't read as text.", "Put quotes around it.")
-    elif problem := name_problem(name, of_part=bool(inside)):
+    elif problem := name_problem(
+        name, of_part=bool(inside) or mistakes.words is not RESULTS
+    ):
         mistakes.add(place, *problem)
     if isinstance(given, Part):
         given = given.model_dump()
     elif isinstance(given, str):
         given = {"kind": given}
     if not isinstance(given, Mapping):
-        mistakes.add(place, "This can't be read.", _WRITE_IT)
+        mistakes.add(place, "This can't be read.", mistakes.words.write_it)
         return None
 
+    known = _SETTINGS if inside else _SETTINGS + mistakes.words.also
     for setting in given:
-        if setting not in _SETTINGS:
+        if setting not in known:
             mistakes.add(
                 (*place, str(setting)), f"There is no setting '{setting}'.",
-                _did_you_mean(str(setting), _SETTINGS),
+                _did_you_mean(str(setting), known),
             )
     kind = _read_kind(given.get("kind"), place, mistakes)
     about, optional = given.get("about") or "", given.get("optional") or False
@@ -166,7 +189,7 @@ def _read_result(
     return Result(kind=kind, about=about, choices=choices, optional=optional, each=each)
 
 
-def _read_kind(kind: Any, place: tuple[str, ...], mistakes: _Mistakes) -> Any:
+def _read_kind(kind: Any, place: tuple[str, ...], mistakes: Mistakes) -> Any:
     in_an_item = "each" in place[1:-1]
     known = KINDS[:-1] if in_an_item else KINDS
     if kind in known:
@@ -180,7 +203,7 @@ def _read_kind(kind: Any, place: tuple[str, ...], mistakes: _Mistakes) -> Any:
 
 
 def _read_choices(
-    kind: str | None, choices: Any, place: tuple[str, ...], mistakes: _Mistakes
+    kind: str | None, choices: Any, place: tuple[str, ...], mistakes: Mistakes
 ) -> list[str]:
     if kind != "choice":
         if choices and kind:
@@ -210,7 +233,7 @@ def _read_choices(
 
 
 def _read_each(
-    kind: str | None, each: Any, place: tuple[str, ...], mistakes: _Mistakes
+    kind: str | None, each: Any, place: tuple[str, ...], mistakes: Mistakes
 ) -> dict[str, Part] | None:
     if each is None or (kind == "list" and each == "text"):
         return None
@@ -231,7 +254,7 @@ def _read_each(
 
 
 def _read_part(
-    name: Any, given: Any, inside: tuple[str, ...], mistakes: _Mistakes
+    name: Any, given: Any, inside: tuple[str, ...], mistakes: Mistakes
 ) -> Part | None:
     found = _read_result(name, given, inside, mistakes)
     return Part(**found.model_dump(exclude={"each"})) if found else None
@@ -250,16 +273,19 @@ def joined(names: Any, word: str = "and") -> str:
 # ── Asking for them ──────────────────────────────────────────────────────────
 
 
-def form_of(results: Mapping[str, Part]) -> dict[str, Any]:
+def form_of(results: Mapping[str, Part], *, all_needed: bool = True) -> dict[str, Any]:
     """Return the form as JSON Schema, in the subset that every provider accepts.
 
     All of them want each name to be required, and no others allowed. Something
     that can be left out is null instead.
+
+    Args:
+        all_needed: False for what a tool needs, where leaving something out is usual.
     """
     return {
         "type": "object",
-        "properties": {name: _form_of_one(result) for name, result in results.items()},
-        "required": list(results),
+        "properties": {name: _form_of_one(result, all_needed) for name, result in results.items()},
+        "required": [name for name, result in results.items() if all_needed or not result.optional],
         "additionalProperties": False,
     }
 
@@ -268,16 +294,18 @@ _TYPES = {"text": "string", "choice": "string", "yes or no": "boolean", "number"
           "list": "array"}
 
 
-def _form_of_one(result: Part) -> dict[str, Any]:
+def _form_of_one(result: Part, all_needed: bool) -> dict[str, Any]:
     form: dict[str, Any] = {"type": _TYPES[result.kind]}
     if result.kind == "choice":
         form["enum"] = list(result.choices)
     if result.kind == "list":
         each = getattr(result, "each", None)
-        form["items"] = form_of(each) if each else {"type": "string"}
-    if result.optional and result.kind == "choice":
+        form["items"] = form_of(each, all_needed=all_needed) if each else {"type": "string"}
+    if not (result.optional and all_needed):
+        pass
+    elif result.kind == "choice":
         form = {"anyOf": [form, {"type": "null"}]}
-    elif result.optional:
+    else:
         form["type"] = [form["type"], "null"]
     return {**form, "description": result.about} if result.about else form
 
@@ -326,7 +354,9 @@ def read_answer(results: Results, text: str) -> dict[str, Any]:
     return check_values(results, values, exact=False)
 
 
-def check_values(results: Results, values: Mapping[str, Any], *, exact: bool) -> dict[str, Any]:
+def check_values(
+    results: Mapping[str, Part], values: Mapping[str, Any], *, exact: bool, words: Words = RESULTS
+) -> dict[str, Any]:
     """Return the values that were promised, in order, with None for those left out.
 
     Args:
@@ -338,7 +368,7 @@ def check_values(results: Results, values: Mapping[str, Any], *, exact: bool) ->
     """
     wrong: list[str] = []
     if exact:
-        wrong += [f"`{name}` isn't one of its results." for name in values if name not in results]
+        wrong += [f"`{name}` isn't one of its {words.many}." for name in values if name not in results]
     checked = {
         name: _checked(result, values.get(name), f"`{name}`", exact, wrong)
         for name, result in results.items()
@@ -469,11 +499,11 @@ def readable(results: Results, values: Mapping[str, Any]) -> str:
     if [result.kind for result in results.values()] == ["text"]:
         return as_text(values.get(next(iter(results))))
     return "\n\n".join(
-        _with_name(name, values[name]) for name in results if values.get(name) is not None
+        with_name(name, values[name]) for name in results if values.get(name) is not None
     )
 
 
-def _with_name(name: str, value: Any) -> str:
+def with_name(name: str, value: Any) -> str:
     text = as_text(value)
     if isinstance(value, list):
         return f"{name}:\n{text}" if value else f"{name}: none"

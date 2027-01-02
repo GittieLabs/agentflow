@@ -176,6 +176,7 @@ nav .committing a { display: inline-block; padding: 0.15rem 0; }
 .choices label .lines { display: block; white-space: pre-line; color: var(--soft); }
 .choices .ask { margin: 0.6rem 0 0 1.85rem; }
 .choices .ordered { display: flex; justify-content: space-between; align-items: center; gap: 1rem; min-height: 4rem; }
+.choices .about-tool { display: inline-block; margin: 0.35rem 0 0 1.85rem; padding: 0.1rem 0; font-size: 0.875rem; }
 .move { display: flex; gap: 0.4rem; flex: none; }
 .move button { padding: 0; width: 2.5rem; }
 .limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 1rem; }
@@ -233,6 +234,15 @@ figcaption { margin-bottom: 0.4rem; overflow-wrap: anywhere; }
 .returns label:not(.tick) { display: block; margin-bottom: 0.25rem; font-weight: 650; cursor: default; }
 .returns .parts { display: grid; gap: 1.25rem; padding-left: 1rem; border-left: 4px solid var(--edge); }
 .returns .parts li { padding: 0; }
+.address { display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: 0 0.75rem; }
+.editor .field > .address + button { margin: 0.75rem 0.75rem 0 0; }
+.editor .field > button + button { margin-right: 0.75rem; }
+.returns > p:empty { display: none; }
+.returns .each { flex: 1 1 100%; display: grid; gap: 0.75rem; }
+.editor details summary { cursor: pointer; font-weight: 650; min-height: 1.5rem; }
+.editor > form > details > summary { font-size: 1.125rem; font-weight: 700; }
+.more { display: grid; gap: 1rem; margin-top: 0.75rem; max-width: 24rem; }
+.says { display: grid; gap: 0.35rem; font-weight: 650; }
 .step-form .above > div { flex: 1; }
 .tick { display: flex; gap: 0.7rem; align-items: start; margin: 0; font-weight: 400; cursor: pointer; overflow-wrap: anywhere; }
 .choices { display: grid; gap: 0.6rem; }
@@ -384,6 +394,19 @@ button.step { pointer-events: all; } /* React Flow turns this off for steps that
 .results .markdown ol > li { display: list-item; padding: 0; background: none; }
 .results .markdown ol > li::before { content: none; }
 
+/* Trying a tool */
+.try-tool { display: grid; gap: 1rem; max-width: 52rem; grid-template-columns: minmax(0, 1fr); padding-top: 1.25rem; border-top: 1px solid var(--edge); }
+.try-tool > p:empty, .answered .said:empty { min-height: 0; margin-top: -1rem; }
+.answered { display: grid; gap: 0.5rem; grid-template-columns: minmax(0, 1fr); }
+.answered pre { padding: 0.75rem 1rem; max-height: 24rem; overflow-y: auto; background: var(--plate); border-radius: 4px; }
+.parts-found { background: var(--plate); border-radius: 4px; padding: 0.4rem 1rem; }
+.parts-found li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1rem; padding-block: 0.3rem; min-height: 2.6rem; overflow-wrap: anywhere; }
+.parts-found .found { flex: 1 1 12rem; }
+.parts-found button { min-height: 2rem; padding: 0.1rem 0.8rem; font-size: 0.875rem; max-width: 100%; }
+.parts-found .chosen { color: var(--on-strong); background: var(--done); border-color: var(--done); }
+.tool-title { display: grid; gap: 0.35rem; }
+.tool-title p { display: flex; flex-wrap: wrap; gap: 0 1rem; overflow-wrap: anywhere; }
+.tool-title h2 { overflow-wrap: anywhere; }
 .setup { display: grid; gap: 1.5rem; grid-template-columns: minmax(0, 1fr); padding-top: 1.5rem; border-top: 1px solid var(--edge); }
 .setup > div { display: grid; gap: 0.5rem; justify-items: start; grid-template-columns: minmax(0, 1fr); }
 .setup p { max-width: 72ch; overflow-wrap: anywhere; }
@@ -440,6 +463,7 @@ button.step { pointer-events: all; } /* React Flow turns this off for steps that
   .page > main { padding: 1rem 1rem 3rem; min-height: 100vh; } /* Room to scroll to it while it loads */
   .steps { grid-template-columns: minmax(0, 1fr); }
   .returns .above > .move { margin-top: 0; }
+  .address { grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
   .editor dl > div { grid-template-columns: minmax(0, 1fr); }
   h2 { font-size: 1.4rem; }
 }

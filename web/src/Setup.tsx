@@ -2,8 +2,10 @@ import { useCallback, useState, type ReactNode } from "react";
 import {
   asApiError, call, type AgentConfig, type GitFile, type Kind, type Project, type Source, type StepConfig, type WorkflowConfig,
 } from "./api";
+import { findAt } from "./find";
 import { FromFile } from "./GitState";
 import { usePolling } from "./live";
+import { addressOf } from "./Manage";
 import { Markdown } from "./Markdown";
 import { GivesBack } from "./Returns";
 import { asText } from "./text";
@@ -39,12 +41,12 @@ export function Setup({ project, kind, name, git }: Props) {
         <h3 id="setup">How it's set up</h3>
         <FromFile file={config.file} git={git} />
       </header>
-      {"steps" in config ? <WorkflowSetup config={config} project={project} /> : <AgentSetup config={config} />}
+      {"steps" in config ? <WorkflowSetup config={config} project={project} /> : <AgentSetup config={config} project={project} />}
     </section>
   );
 }
 
-function AgentSetup({ config }: { config: AgentConfig }) {
+function AgentSetup({ config, project }: { config: AgentConfig; project: Project }) {
   const { provider, model, model_from, instructions, tools, context, results } = config;
   return (
     <>
@@ -86,7 +88,7 @@ function AgentSetup({ config }: { config: AgentConfig }) {
         <ul aria-label="Tools">
           {tools.map((tool) => (
             <li key={tool.name}>
-              <strong>{tool.label}</strong> {tool.label !== tool.name && <code>{tool.name}</code>}
+              <strong>{tool.found && findAt(project.tools, tool.name) ? <a href={addressOf("tool", tool.name)}>{tool.label}</a> : tool.label}</strong> {tool.label !== tool.name && <code>{tool.name}</code>}
               {tool.needs_approval && <span className="state held">Needs your approval</span>}
               {!tool.found && <span className="state failed">This tool doesn't exist</span>}
               {tool.description && <p className="lines">{tool.description}</p>}

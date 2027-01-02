@@ -533,3 +533,12 @@ test.each([
 ])("a scale of %s seconds has round times", (total, words) => {
   expect(scale(total).map(({ label }) => label)).toEqual(words);
 });
+
+test("an approval says what a web service tool calls, without hiding anything", async () => {
+  await watch({}, [approval("a", { city: "Ghent" }, { calls: "GET https://api.example/v1/{city}\u202e" }), approval("b", {})]);
+  const [card, other] = (await screen.findAllByRole("article")) as [HTMLElement, HTMLElement];
+  const said = within(card).getByText("GET https://api.example/v1/{city}\\u202e");
+  expect(said.parentElement!.textContent).toMatch(/^It calls GET/);
+  expect(said.compareDocumentPosition(within(card).getByText("city")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(other.textContent).not.toContain("It calls");
+});

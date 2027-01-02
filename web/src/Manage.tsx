@@ -1,4 +1,4 @@
-/** Copying, deleting and restoring agents, shared text and workflows. */
+/** Copying, deleting and restoring agents, shared text, workflows and tools. */
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { asApiError, call, type Editable, type EditKind, type Project, type Target, type Use, type Version } from "./api";
 import { hasUnsaved, keptAt } from "./edit";
@@ -58,19 +58,27 @@ export function Actions({ project, kind, name, label, editable = true, onDeleted
 }
 
 /** What to do about other files that have the same name. */
-export function SameName({ project, kind, target, onDeleted }: { project: Project; kind: EditKind; target: Target; onDeleted: () => void }) {
+export function SameName({ project, kind, target, fixed = false, onDeleted }: {
+  project: Project;
+  kind: EditKind;
+  target: Pick<Target, "name" | "address" | "same_name">;
+  /** Whether this one can't be changed here. */
+  fixed?: boolean;
+  onDeleted: () => void;
+}) {
   const [deleting, setDeleting] = useState(false);
   const { name, address, same_name: others } = target;
   if (!others.length) return null;
+  const runs = kind === "tool" ? "be used" : "run";
   const links = others.map((file, index) => (
     <Fragment key={file}>{index > 0 && (index === others.length - 1 ? " and " : ", ")}<a href={addressOf(kind, file)}>{file}</a></Fragment>
   ));
   return (
     <section className="notice bad same-name" aria-labelledby="same-name">
       <h3 id="same-name">{others.length === 1 ? "Two" : others.length + 1} files use this name</h3>
-      {others.length === 1 ? <p>Neither can run until one is renamed or deleted. The other is {links}.</p>
-        : <p>None can run until each has its own name. The others are {links}.</p>}
-      {!project.editing && (
+      {others.length === 1 ? <p>Neither can {runs} until one is renamed or deleted. The other is {links}.</p>
+        : <p>None can {runs} until each has its own name. The others are {links}.</p>}
+      {!project.editing && !fixed && (
         <div className="buttons">
           <a className="button" href={addressOf(`edit/${kind}`, address)}>Rename this one</a>
           <button aria-expanded={deleting} onClick={() => setDeleting(!deleting)}>Delete this one</button>

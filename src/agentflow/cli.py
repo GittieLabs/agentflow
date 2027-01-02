@@ -212,7 +212,7 @@ async def _run(args: argparse.Namespace, out: TextIO) -> int:
                 args.target, args.message,
                 kind="agent" if args.agent else "workflow",
                 variables=variables,
-                approve=approver(project.tool_label),
+                approve=approver(),
                 on_event=_progress(project.tool_label),
             )
             code = 1
@@ -316,19 +316,19 @@ async def _serve(args: argparse.Namespace, out: TextIO) -> int:
 # ── Approval ─────────────────────────────────────────────────────────────────
 
 
-def approver(
-    label: Callable[[str], str],
-) -> Callable[[ToolApprovalRequest], Awaitable[ToolApproval]]:
+def approver() -> Callable[[ToolApprovalRequest], Awaitable[ToolApproval]]:
     """Return a function that asks the person at the terminal about a tool."""
     one_at_a_time = asyncio.Lock()
 
     async def ask(request: ToolApprovalRequest) -> ToolApproval:
-        name = label(request.call.name)
+        name = request.label or request.call.name
         async with one_at_a_time:
             if not _can_ask():
                 _say(f"{name} needs approval, and there is no terminal to ask in. Denied.")
                 return ToolApproval(False, "this needs approval, and there was nobody to ask")
             _say(f"\n{name} ({request.call.name}) needs approval, for {request.agent}:")
+            if request.calls:
+                _say(f"It calls {request.calls}")
             _say(json.dumps(request.call.input, indent=2, ensure_ascii=False, default=str))
             print("Allow it? [y/N] ", end="", file=sys.stderr, flush=True)
             answer = await in_thread(_read_answer)

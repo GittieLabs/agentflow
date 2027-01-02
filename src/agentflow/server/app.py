@@ -15,6 +15,7 @@ from starlette.staticfiles import StaticFiles
 
 from agentflow._threads import in_thread
 from agentflow.project import Project, ProjectError
+from agentflow.project.tools import TooManyTries
 from agentflow.server import editing
 from agentflow.server.access import SIGN_IN, AccessControl, read_json, refusal
 from agentflow.server.live import LiveRun, LiveRuns, TooManyRuns
@@ -38,6 +39,7 @@ def create_app(
             Route(SIGN_IN, sign_in, methods=["POST"]),
             Route("/api/project", describe),
             Route("/api/config/{kind}/{name:path}", show_config),
+            Route("/api/tools/try", try_tool, methods=["POST"]),
             Route("/api/runs", list_runs, methods=["GET"]),
             Route("/api/runs", start_run, methods=["POST"]),
             Route("/api/runs/{run_id}/stream", stream_run),
@@ -112,10 +114,32 @@ async def describe(request: Request) -> Response:
 async def show_config(request: Request) -> Response:
     project: Project = request.app.state.project
     kind, name = request.path_params["kind"], request.path_params["name"]
-    if kind not in ("agent", "workflow"):
+    if kind not in ("agent", "workflow", "tool"):
         raise HTTPException(404)
     try:
+        if kind == "tool":
+            return JSONResponse(asdict(await in_thread(project.tool_page, name)))
         return JSONResponse(asdict(await in_thread(project.details, kind, name)))
+    except KeyError as exc:
+        raise HTTPException(404) from exc
+
+
+async def try_tool(request: Request) -> Response:
+    """Use a tool once. Pressing the button is the approval."""
+    project: Project = request.app.state.project
+    body = await read_json(request)
+    name, inputs = body.get("name"), body.get("inputs")
+    edit = editing.read_edit(request, body["edit"]) if "edit" in body else None
+    if edit and edit.kind != "tool" or not edit and not isinstance(name, str):
+        raise HTTPException(422, "Choose a tool.")
+    if not isinstance(inputs, dict):
+        raise HTTPException(422, "The request couldn't be read.")
+    try:
+        return JSONResponse(asdict(await project.try_tool(name or "", inputs, edit)))
+    except TooManyTries as exc:
+        return refusal(409, str(exc))
+    except editing.NotThere:
+        raise
     except KeyError as exc:
         raise HTTPException(404) from exc
 

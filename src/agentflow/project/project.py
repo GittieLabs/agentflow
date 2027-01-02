@@ -19,7 +19,6 @@ from agentflow.agent.tool_runner import (
     ToolApproval,
     ToolApprovalRequest,
     ToolApprover,
-    tool_name,
 )
 from agentflow.config.resolver import ContextResolver
 from agentflow.config.schemas import AgentConfig, WorkflowConfig
@@ -56,9 +55,21 @@ from agentflow.project.problems import Problem, ProjectError, closest, listed
 from agentflow.project.python_files import SETUP_FILE, ProjectSetup, hash_files, load_python
 from agentflow.project.runs import RunEvent, RunKind, RunRecord, RunStore, now, secret_values
 from agentflow.project.settings import SETTINGS_FILE, ProjectSettings, load_environment, load_settings
+from agentflow.project.tools import (
+    MOST_TRIES,
+    ToolPage,
+    ToolTarget,
+    TooManyTries,
+    always_ask,
+    page_of,
+    registry_for,
+    tools_of,
+    try_python,
+)
 from agentflow.protocols import LLMProvider
 from agentflow.session.scratchpad import Scratchpad
 from agentflow.storage.filesystem import FileSystemStorage
+from agentflow.tools._call import Called, WebServiceTool
 from agentflow.tools.registry import ToolRegistry
 from agentflow.transcript import messages_to_json
 from agentflow.types import Message, NodeOutput
@@ -93,9 +104,8 @@ class Project:
         self._setup_context: AbstractAsyncContextManager[Any] | None = None
         self._active: set[Run] = set()
         self._providers: dict[tuple[str, str, str], LLMProvider] = {}
-        self._needs_approval = {
-            info.name for info in self._python.tools.values() if info.needs_approval
-        }
+        self._tries = 0  # Going on now
+        self._web_labels: dict[str, str] = {}  # As their files were last read
         self.editor = Editor(self)  # Changes agents and shared text
         self._git: tuple[str, Git] | None = None  # For the config folder with this name
 
@@ -139,7 +149,7 @@ class Project:
     def tool_label(self, name: str) -> str:
         """Return what to call a tool when showing it to a person."""
         info = self._python.tools.get(name)
-        return info.label if info else name
+        return info.label if info else self._web_labels.get(name, name)
 
     async def check(
         self, setup: bool = False, variables: Collection[str] = (), running: bool = False
@@ -167,7 +177,6 @@ class Project:
         description = ProjectDescription(
             name=settings.name if settings else self.folder.name,
             problems=problems,
-            tool_labels={info.name: info.label for info in self._python.tools.values()},
             restart_needed=sorted(
                 name for name in {*now_on_disk, *loaded}
                 if now_on_disk.get(name) != loaded.get(name)
@@ -189,9 +198,16 @@ class Project:
             description.workflows = targets("workflow", found.workflow_files)
             description.agents = targets("agent", found.agent_files)
             description.texts = self.editor.texts_in(found)
+            description.tools = [
+                replace(tool, problems=self._hide(tool.problems))
+                for tool in tools_of(self._python, self._registry, found)
+            ]
+            description.tool_labels = {
+                tool.name: tool.label for tool in description.tools if tool.kind != "project"
+            }
             description.deleted = self.editor.deleted_from(found.root)
             folders = [found.root, *(path for path in found.files.folders() if path.name in {
-                "agents", "shared", "workflows"})]
+                "agents", "shared", "tools", "workflows"})]
             if not all(os.access(path, os.W_OK) for path in folders):
                 docker = " in Docker" if IN_DOCKER.exists() else ""
                 description.editing = f"no permission{docker}"
@@ -209,7 +225,12 @@ class Project:
         for targets in (description.workflows, description.agents):
             targets[:] = [replace(each, git=view.file(each.file)) for each in targets]
         description.texts = [replace(each, git=view.file(each.file)) for each in description.texts]
+        description.tools = [
+            replace(each, git=view.file(each.file)) if each.file else each
+            for each in description.tools
+        ]
         description.to_commit = view.to_commit({
+            **{tool.file: tool.label for tool in description.tools if tool.kind == "web"},
             **{text.file: text.label for text in description.texts},
             **{each.file: each.name for each in (*description.workflows, *description.agents)},
         })
@@ -265,17 +286,89 @@ class Project:
         found = self._with_only(found, file, known[name])
         if kind == "workflow":
             return self._hide_in(workflow_details(found, name, self._python.handlers))
-        return self._hide_in(agent_details(found, name, self._tools(), self._needs_approval))
+        tools = {
+            tool.name: (tool.label, tool.description)
+            for tool in tools_of(self._python, self._registry, found)
+        }
+        return self._hide_in(agent_details(found, name, tools, always_ask(self._python, found)))
 
-    def _tools(self) -> dict[str, tuple[str, str]]:
-        """Return each tool's label and description."""
-        tools = {info.name: (info.label, info.description) for info in self._python.tools.values()}
-        if self._setup is not None:
-            for tool in self._setup.registry.list_tools():
-                if (added := tool_name(tool)) and added not in tools:
-                    about = tool.get("function", tool).get("description")
-                    tools[added] = (added, str(about or ""))
-        return tools
+    def tool_page(self, address: str) -> ToolPage:
+        """Return everything about a tool, from the files as they are now.
+
+        Args:
+            address: Its name, or its file if others have the same name.
+
+        Raises:
+            KeyError: if there isn't one.
+        """
+        found, tool = self._find_tool(address)
+        return self._hide_in(page_of(tool, self._python, self._registry, found, self._env))
+
+    def _find_tool(self, address: str) -> tuple[ProjectChecker, ToolTarget]:
+        found = self._inspect(running=False, variables=None)[2]
+        tools = tools_of(self._python, self._registry, found) if found else []
+        for tool in tools:
+            if address in (tool.address, tool.file if tool.kind == "web" else None):
+                assert found is not None
+                return found, tool
+        raise KeyError(address)
+
+    async def try_tool(
+        self, name: str, values: Mapping[str, Any], edit: Edit | None = None
+    ) -> Called:
+        """Use a tool without an agent. It isn't kept as a run, and nobody is asked.
+
+        Args:
+            name: Its name or file, as for ``tool_page``. Not used with ``edit``.
+            edit: A change to a web service tool, to try without saving it.
+
+        Raises:
+            KeyError: if there isn't one.
+            ProjectError: if its file, or ``edit``, has mistakes.
+            TooManyTries: if many others are going on.
+            NotThere, Changed: as for ``Editor.preview``.
+        """
+        if self._setup is None:
+            raise RuntimeError("Open the project first, with 'async with project:'")
+        if self._tries >= MOST_TRIES:
+            raise TooManyTries
+        self._tries += 1
+        try:
+            web: WebServiceTool | None = None
+            if edit is not None:
+                web = await in_thread(self._tool_in, edit)
+            else:
+                found, target = await in_thread(self._find_tool, name)
+                if target.kind == "web":
+                    tool = found.tools_by_file[target.file]
+                    if tool is None:
+                        raise ProjectError(self._hide(
+                            [p for p in target.problems if p.severity == "error"]))
+                    web = WebServiceTool(tool, self._env)
+                name = target.name
+            called = await (web.try_it(values) if web else try_python(
+                self._setup.registry, name, values))
+            return self._hide_in(called)
+        finally:
+            self._tries -= 1
+
+    def _tool_in(self, edit: Edit) -> WebServiceTool:
+        """Return a tool as an edit would leave it."""
+        plan = self.editor.plan(edit)
+        if plan.preview.blocked:
+            raise ProjectError([p for p in plan.preview.problems if p.severity == "error"])
+        found = self._inspect(running=False, variables=None, files=plan.files)[2]
+        assert found is not None
+        return WebServiceTool(found.web_tools[plan.preview.name][1], self._env)
+
+    @property
+    def _registry(self) -> ToolRegistry | None:
+        """The tools from Python, if the project is open."""
+        return self._setup.registry if self._setup else None
+
+    def _registry_for(self, found: ProjectChecker) -> ToolRegistry:
+        assert self._setup is not None
+        return registry_for(self._setup.registry, found, self._env)
 
     def _handlers(self) -> dict[str, tuple[str, str]]:
         """Return each handler's label and description."""
@@ -323,6 +416,9 @@ class Project:
             extra_handlers=opened.handlers if opened else None,
             variables=variables, settings_problems=problems, files=files,
         )
+        keys = {key.variable for tool in found.tools_by_file.values() if tool for key in tool.keys}
+        self.runs.add_secrets(secret_values(self._env, keys))
+        self._web_labels = {name: tool.label for name, (_, tool) in found.web_tools.items()}
         return settings, self._hide(found.problems), found
 
     def _hide(self, problems: list[Problem]) -> list[Problem]:
@@ -427,11 +523,13 @@ class _Agents:
         approve: ToolApprover,
     ) -> None:
         assert project._setup is not None
-        self._tools: ToolRegistry = project._setup.registry
-        self._needs_approval = project._needs_approval
+        self._tools = project._registry_for(found)
+        self._web = {name: tool for name, (_, tool) in found.web_tools.items()}
+        self._label = {name: info.label for name, info in project._python.tools.items()}
+        asks = set(always_ask(project._python, found))
         self._workflow = workflow
         self._record = record
-        self._approve = approve
+        self._approver = approve
         self._storage = _HidingStorage(
             project.runs.folder / record.id / "session", project.runs
         )
@@ -447,7 +545,7 @@ class _Agents:
             if isinstance(chosen, Problem):
                 raise ProjectError([chosen])
             context = resolver.resolve(config.context_files, seen)
-            approval = self._needs_approval.intersection(config.tools)
+            approval = asks.intersection(config.tools)
             self._agents[name] = (
                 config.model_copy(update={
                     "provider": chosen[0],
@@ -458,6 +556,15 @@ class _Agents:
                 "\n".join([prompt, *(f"\n---\n{text}" for text in context)]),
                 project._provider(*chosen, settings),
             )
+
+    async def _approve(self, request: ToolApprovalRequest) -> bool | ToolApproval:
+        """Ask, saying what will really be called, even if the file has changed since."""
+        name = request.call.name
+        tool = self._web.get(name)
+        return await self._approver(replace(
+            request, label=tool.label if tool else self._label.get(name, name),
+            calls=tool.calls if tool else None,
+        ))
 
     def runner(self, node_id: str, events: EventBus) -> NodeRunner:
         node = self._steps[node_id]

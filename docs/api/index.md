@@ -123,6 +123,8 @@ Tool registry and dispatchers. Defined in `agentflow.tools`.
 | `LocalToolDispatcher` | Dispatches to local Python async functions |
 | `HTTPToolDispatcher` | Dispatches as HTTP POST requests |
 
+Tools in a project's [`context/tools/`](../guides/tools.md) are read by the project, not by these classes.
+
 ### ToolRegistry Methods
 
 | Method | Description |

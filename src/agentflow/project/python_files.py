@@ -44,6 +44,7 @@ class PythonFiles:
     setup: Callable[[ProjectSetup], AbstractAsyncContextManager[Any]] | None = None
     problems: list[Problem] = field(default_factory=list)
     hashes: dict[str, str] = field(default_factory=dict)  # Of the files as they were loaded
+    tool_files: dict[str, str] = field(default_factory=dict)  # Where each tool is
 
 
 class ProjectSetup:
@@ -134,6 +135,8 @@ def load_python(folder: Path) -> PythonFiles:
                     continue
                 into[info.name] = info
                 sources[kind, info.name] = file
+                if kind == "tool":
+                    found.tool_files[info.name] = file
 
     if (folder / SETUP_FILE).exists():
         before = len(found.problems)

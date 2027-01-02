@@ -7,6 +7,8 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from agentflow import cli
@@ -17,7 +19,7 @@ TOKEN = "browser-test-token"
 AGENT = "---\nname: {name}\ndescription: {about}\ntools: [{tools}]\n---\n{name} {{{{topic}}}}"
 FILES = {
     "agentflow.yaml": "name: Research helper\nprovider: anthropic\nmodel: pretend\n",
-    ".env": "ANTHROPIC_API_KEY=pretend-key-for-tests\n",
+    ".env": "ANTHROPIC_API_KEY=pretend-key-for-tests\nWEATHER_API_KEY=pretend-weather-key\n",
     ".agentflow/token": TOKEN,
     "tools/work.py": '''
 from typing import Annotated
@@ -51,6 +53,33 @@ context_files: [shared/tone.context.md, shared/facts.context.md]
 # Poems
 
 Write a poem about {{topic}}.
+""",
+    "context/agents/forecaster.prompt.md":
+        "---\nname: forecaster\ndescription: Plans a day out\ntools: [get_forecast, search]\n---\nforecaster",
+    "context/tools/get_forecast.tool.md": """---
+name: get_forecast
+label: Weather forecast
+method: GET
+address: https://api.weather.example/v1/{city}/forecast
+inputs:
+  city:
+    kind: text
+    about: The town, in English
+  days:
+    kind: number
+    optional: true
+always:
+  query:
+    units: metric
+keys:
+  - variable: WEATHER_API_KEY
+    header: X-Api-Key
+take:
+  temperature: current.temp_c
+  summary: current.condition.text
+approval: true
+---
+The forecast for a city, up to 7 days ahead.
 """,
     "context/agents/outliner.prompt.md":
         "---\nname: outliner\nreturns: {title: text, points: list}\n---\noutliner",
@@ -173,6 +202,27 @@ def filled(form: dict, words: str):
     return 120 if "number" in kinds else True
 
 
+class News(BaseHTTPRequestHandler):
+    """A service that answers with what it was asked for, for tools to call."""
+
+    def log_message(self, *args) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        body = json.dumps({
+            "found": 2, "asked": {"path": self.path, "key": self.headers.get("X-Api-Key")},
+            "data": {"articles": [
+                {"title": "Rain <b>today</b>", "link": {"url": "https://news.example/1"}},
+                {"title": "Sun tomorrow", "link": {"url": "https://news.example/2"}},
+            ]},
+        }).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
 class Pretend:
     """Does what the message says: "slow", "fail", "busy", or answers."""
 
@@ -197,6 +247,10 @@ class Pretend:
         if system.startswith("sender") and rounds == 0:
             return reply("", ToolCall("same", "send_email", {
                 "to": "team@example.com", "body": "Hello all,\nthe report is ready.\u202e"}))
+        if system.startswith("reader"):
+            if rounds == 0:
+                return reply("", *(ToolCall("news", tool["name"], {"topic": asked}) for tool in options["tools"]))
+            return reply("It said:\n\n```\n" + "\n".join(each.content for each in messages[-1].tool_results) + "\n```")
         if system.startswith("writer") and rounds == 0:
             calls = [ToolCall(str(n), "search", {"query": asked[:40]})
                      for n in range(1500 if "busy" in asked else 1)]
@@ -216,6 +270,10 @@ def main() -> int:
         path.write_text(text)
     if is_large:
         commit(folder)
+    else:
+        news = ThreadingHTTPServer(("127.0.0.1", 0), News)
+        threading.Thread(target=news.serve_forever, daemon=True).start()
+        (folder / ".agentflow/news").write_text(f"http://127.0.0.1:{news.server_port}")
     models.is_installed = lambda provider_type: True
     project.create_provider = lambda *args: Pretend()
     return cli.main(["serve", "--project", str(folder), *options])

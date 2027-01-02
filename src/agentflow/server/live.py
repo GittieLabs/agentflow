@@ -31,11 +31,12 @@ class Approval:
     node: str | None
     input: Any  # With secrets hidden
     asked_at: str
+    calls: str | None  # The service that it calls, if it is one
     answer: asyncio.Future[ToolApproval] = field(repr=False)
 
     def shown(self) -> dict[str, Any]:
         """Return what the page needs."""
-        names = ("id", "tool", "label", "agent", "node", "input", "asked_at")
+        names = ("id", "tool", "label", "agent", "node", "input", "asked_at", "calls")
         return {name: getattr(self, name) for name in names}
 
 
@@ -66,9 +67,10 @@ class LiveRun:
         """Wait for a person to decide on a tool call."""
         name = request.call.name
         approval = Approval(
-            id=secrets.token_hex(8), tool=name, label=self._project.tool_label(name),
+            id=secrets.token_hex(8), tool=name, label=request.label or name,
             agent=request.agent, node=request.node_id,
             input=self._project.runs.clean(request.call.input), asked_at=now(),
+            calls=request.calls and self._project.runs.hide(request.calls),
             answer=asyncio.get_running_loop().create_future(),
         )
         self._waiting[approval.id] = approval

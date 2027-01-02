@@ -81,3 +81,38 @@ async def test_it_says_when_the_form_was_not_sent():
     model._is_openai = False  # A server that only copies OpenAI's interface
     assert "wasn't sent the form" in await checks(model).named_results_after_a_tool()
     assert "didn't refuse the form" in await checks(model).named_results()
+
+
+class Caller:
+    """Calls the one tool it is given, then repeats what it read, or says something else."""
+
+    def __init__(self, says=None, uses_it=True):
+        self.says, self.uses_it = says, uses_it
+
+    async def chat(self, messages, system="", tools=None, **options):
+        results = [r.content for m in messages for r in m.tool_results]
+        if self.uses_it and not results:
+            [tool] = tools
+            return AgentResponse(text="", stop_reason="tool_use", tool_calls=[
+                ToolCall("1", tool["name"], {"item": "blue lamp"})])
+        return AgentResponse(text=self.says or " ".join(results))
+
+
+async def test_using_a_web_service():
+    assert "the model never saw it" in await checks(Caller()).web_service()
+
+
+async def test_a_made_up_answer_of_a_web_service_is_a_failure():
+    with pytest.raises(AssertionError, match="code"):
+        await checks(Caller(says="It is 12345678.")).web_service()
+
+
+async def test_a_model_that_did_not_call_the_service_proves_nothing():
+    with pytest.raises(live_check.Skip):
+        await checks(Caller(uses_it=False, says="No idea")).web_service()
+
+
+async def test_a_key_that_the_model_was_given_is_a_failure(monkeypatch):
+    monkeypatch.setattr("agentflow.tools._call.WebServiceTool._hide", lambda self, value: value)
+    with pytest.raises(AssertionError, match="KEY"):
+        await checks(Caller()).web_service()

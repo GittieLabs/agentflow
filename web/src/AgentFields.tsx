@@ -3,6 +3,7 @@ import type { Choices, Values } from "./api";
 import type { Editing } from "./edit";
 import { Field, fieldId, controlFor, TextField } from "./Field";
 import { moved, useListFocus } from "./focus";
+import { addressOf } from "./Manage";
 import { Markdown } from "./Markdown";
 import { Returns } from "./Returns";
 import { asText } from "./text";
@@ -118,7 +119,7 @@ function Tools({ editing, choices }: { editing: Editing; choices: Choices }) {
   const asking = asList(editing.values.require_approval);
   const known = new Set(choices.tools.map(({ name }) => name));
   const missing = [...new Set([...chosen, ...asking])].filter((name) => !known.has(name))
-    .map((name) => ({ name, label: name, description: "This tool doesn't exist.", always_asks: false }));
+    .map((name) => ({ name, label: name, description: "This tool doesn't exist.", kind: null, always_asks: false }));
   const tools = [...choices.tools, ...missing];
   const locked = "tools" in editing.opened!.locked || "require_approval" in editing.opened!.locked;
   return (
@@ -126,9 +127,9 @@ function Tools({ editing, choices }: { editing: Editing; choices: Choices }) {
       <Field editing={editing} field="tools">
         <fieldset aria-describedby="notes-tools notes-require_approval">
           <legend>Tools</legend>
-          {!tools.length && <p>This project has no tools. A developer can add them to the tools folder.</p>}
+          {!tools.length && <p>This project has no tools yet. Make one under “New tool”.</p>}
           <ul className="choices">
-            {tools.map(({ name, label, description, always_asks }) => {
+            {tools.map(({ name, label, description, kind, always_asks }) => {
               const used = chosen.includes(name);
               const asks = always_asks || asking.includes(name);
               return (
@@ -142,6 +143,7 @@ function Tools({ editing, choices }: { editing: Editing; choices: Choices }) {
                     />
                     <span><strong>{label}</strong>{description && <span className="lines">{description}</span>}</span>
                   </label>
+                  {kind && <a className="about-tool" href={addressOf("tool", name)} aria-label={`About ${label}`}>About this tool</a>}
                   {(used || asking.includes(name)) && (
                     <label className="ask">
                       <input
@@ -151,7 +153,9 @@ function Tools({ editing, choices }: { editing: Editing; choices: Choices }) {
                       />
                       <span>
                         Ask a person before each use
-                        {always_asks && <span className="quiet">. This is set in the tool's code, so it can't be turned off.</span>}
+                        {always_asks && (
+                          <span className="quiet">. {kind === "web" ? "This is set on the tool, so it can't be turned off here." : "This is set in the tool's code, so it can't be turned off."}</span>
+                        )}
                       </span>
                     </label>
                   )}
@@ -214,7 +218,7 @@ function SharedText({ editing, choices }: { editing: Editing; choices: Choices }
 }
 
 /** Anything but a number is sent as it is, and the answer says what is wrong with it. */
-function toLimit(typed: string): number | string | null {
+export function toLimit(typed: string): number | string | null {
   const text = typed.trim();
   return !text ? null : /^\d{1,15}(\.\d+)?$/.test(text) ? Number(text) : text;
 }

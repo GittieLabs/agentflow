@@ -51,7 +51,8 @@ def web_search(query: Annotated[str, "Search query"]) -> str:
     return f"Results for: {query}"
 ```
 
-In a [project](../guides/projects.md), decorated functions in `tools/` are registered for you.
+In a [project](../guides/projects.md), decorated functions in `tools/` are registered for you. A project can also have tools that call a
+web service, [made in the page or in a file](../guides/tools.md), without code.
 
 ### Registering Dispatchers
 
