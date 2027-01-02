@@ -703,7 +703,7 @@ async def test_version_rises_with_every_change(make):
             assert current.version > before
             seen.append((current.version, "output"))
 
-        current._executor._on_output = kept
+        current._keep_output = kept  # Before it has begun
         await current.wait()
     versions = [version for version, _ in seen]
     assert versions == sorted(set(versions))

@@ -10,6 +10,7 @@ from agentflow.project.checks import ALWAYS_FILLED_IN, LOOP_NAMES, ProjectChecke
 from agentflow.project.details import Source, received, source_of
 from agentflow.project.git import GitFile, ToCommit
 from agentflow.project.problems import Problem
+from agentflow.project.runs import RunKind
 from agentflow.project.servers import ServerTarget
 from agentflow.project.tools import ToolTarget
 from agentflow.workflow.choice import lines_of
@@ -116,18 +117,28 @@ def _from(source: Source) -> dict[str, str | None]:
     return {"step": source.step, "artifact": source.artifact}
 
 
+def values_of(
+    found: ProjectChecker, kind: RunKind, name: str, domain: str | None = None
+) -> list[str]:
+    """Return the names that a person has to give values for to run something.
+
+    Args:
+        domain: The one that it is reached through, if any.
+    """
+    agents = {name} if kind == "agent" else {node.agent for node in found.workflows[name].nodes}
+    names: set[str] = set()
+    for agent in agents & found.agents.keys():
+        _, config, prompt = found.agents[agent]
+        names |= found.names_used(config, prompt, domain)
+    return sorted(names - ALWAYS_FILLED_IN - (LOOP_NAMES if kind == "workflow" else set()))
+
+
 def workflow_target(found: ProjectChecker, name: str) -> Target:
     workflow = found.workflows.get(name)
     if workflow is None:
         return Target(name, "", [], [])
-    names: set[str] = set()
-    for node in workflow.nodes:
-        if node.agent in found.agents:
-            _, config, prompt = found.agents[node.agent]
-            names |= found.names_used(config, prompt)
     return Target(
-        workflow.name, workflow.description, sorted(names - ALWAYS_FILLED_IN - LOOP_NAMES),
-        graph_of(workflow),
+        workflow.name, workflow.description, values_of(found, "workflow", name), graph_of(workflow),
     )
 
 
@@ -166,8 +177,7 @@ def _place(place: Place) -> dict[str, str]:
 def agent_target(found: ProjectChecker, name: str) -> Target:
     if name not in found.agents:
         return Target(name, "", [], [])
-    _, config, prompt = found.agents[name]
-    names = found.names_used(config, prompt)
     return Target(
-        name, config.description, sorted(names - ALWAYS_FILLED_IN), graph_of(single_step(name))
+        name, found.agents[name][1].description, values_of(found, "agent", name),
+        graph_of(single_step(name)),
     )

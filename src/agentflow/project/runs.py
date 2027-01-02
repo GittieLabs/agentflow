@@ -16,6 +16,7 @@ from typing import Any, Literal, TypeVar
 logger = logging.getLogger("agentflow.project")
 
 RunKind = Literal["workflow", "agent"]
+RecordKind = Literal["workflow", "agent", "ask"]  # "ask" until something is chosen
 RunStatus = Literal[
     "running", "completed", "completed_with_errors", "failed", "cancelled", "interrupted"
 ]
@@ -56,10 +57,13 @@ class RunRecord:
     its inputs and the list it repeats for come from.
     ``files`` says which version of each config file it used: its file, kind, name, whether only
     on a condition (``maybe``), and where it stood in Git. It is empty without Git.
+    Since 0.26.0 a run can begin by choosing what answers its message. Then ``asked`` has the
+    ``kind`` and ``name`` of each place it went to, ``how`` that was chosen, and ``why``, and
+    ``needs`` names values that what was chosen lacked.
     """
 
     id: str
-    kind: RunKind
+    kind: RecordKind
     target: str
     message: str
     variables: dict[str, str]
@@ -74,10 +78,12 @@ class RunRecord:
     graph: list[dict[str, Any]] = field(default_factory=list)
     unsaved: bool = False  # Whether it tried a change that hadn't been saved
     files: list[dict[str, Any]] = field(default_factory=list)
+    asked: list[dict[str, Any]] | None = None  # None if it didn't begin by choosing
+    needs: list[str] = field(default_factory=list)
 
     @classmethod
     def new(
-        cls, *, kind: RunKind, target: str, message: str, variables: Mapping[str, str]
+        cls, *, kind: RecordKind, target: str, message: str, variables: Mapping[str, str]
     ) -> RunRecord:
         started = now()
         stamp = datetime.fromisoformat(started).strftime("%Y%m%d-%H%M%S")
@@ -92,7 +98,7 @@ class RunSummary:
     """Enough about a run to list it."""
 
     id: str
-    kind: RunKind
+    kind: RecordKind
     target: str
     message: str
     status: RunStatus
@@ -197,7 +203,9 @@ class RunStore:
         """Write a run's record, replacing the old one in a single step."""
         record.updated_at = now()
         data = asdict(record)
-        for name in ("target", "message", "variables", "answer", "error", "steps", "graph", "files"):
+        for name in (
+            "target", "message", "variables", "answer", "error", "steps", "graph", "files", "asked",
+        ):
             data[name] = self.clean(data[name])
         path = self._path(record.id) / "run.json"
         temporary = path.with_name("run.json.tmp")

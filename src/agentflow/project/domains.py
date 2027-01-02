@@ -42,8 +42,10 @@ class Domains:
 
     @property
     def providers(self) -> set[str]:
-        """The providers of the models that choose."""
-        return {level.model[0] for level in self._levels.values() if level.model}
+        """The providers of the models that are asked."""
+        return {
+            level.model[0] for level in self._levels.values()
+            if level.model and len(level.places) > 1}
 
     def paths(self) -> list[Path]:
         """Return the files that say where messages go, whether or not they can be read."""
