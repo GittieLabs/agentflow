@@ -7,7 +7,7 @@ export const BOX = { width: 200, height: 76 };
 /** Room on a line for the button that adds a step there. */
 export const PLUS = 42;
 const BELOW = 26; // Room for the button under the lowest step
-const LABEL = { letter: 8, widest: 120, height: 22 };
+const LABEL = { letter: 8, widest: 120, rule: 170, height: 22 };
 
 export interface Point {
   x: number;
@@ -31,13 +31,14 @@ export interface Layout {
 }
 
 /** What to write on a line. Most only pass an output, so those say nothing, and the key explains them. */
-export function labelOf({ carries, flaws }: Line): string {
+export function labelOf({ carries, flaws, label }: Line): string {
+  if (label !== undefined) return label;
   if (!carries) return "";
   if (!carries.length) return "then";
   return carries.length === 1 && carries[0] === OUTPUT ? "" : carries.map((name) => inFull(name, flaws)).join(", ");
 }
 
-const wide = (label: string) => (label ? Math.min(LABEL.widest, label.length * LABEL.letter + 10) : 0);
+const wide = (label: string, isRule = false) => (label ? Math.min(isRule ? LABEL.rule : LABEL.widest, label.length * LABEL.letter + 10) : 0);
 
 /** Arrange steps in columns, left to right, with lines that go round them and room for labels, and for adding steps. */
 export function layout(steps: Step[], adding = false): Layout {
@@ -45,10 +46,10 @@ export function layout(steps: Step[], adding = false): Layout {
     .setGraph({ rankdir: "LR", nodesep: adding ? 32 : 24, edgesep: 24, ranksep: 64 })
     .setDefaultEdgeLabel(() => ({}));
   for (const { id } of steps) graph.setNode(id, { ...BOX });
-  const found = lines(steps).map((line) => ({ ...line, label: labelOf(line) }));
-  for (const { from, to, label } of found) {
+  const found = lines(steps).map((line) => ({ ...line, label: labelOf(line), room: wide(labelOf(line), line.label !== undefined) }));
+  for (const { from, to, label, room } of found) {
     graph.setEdge(from, to, {
-      width: wide(label) + (adding ? PLUS : 0), height: adding ? PLUS : label ? LABEL.height : 0, labelpos: "c",
+      width: room + (adding ? PLUS : 0), height: adding ? PLUS : label ? LABEL.height : 0, labelpos: "c",
     });
   }
   dagre.layout(graph);
@@ -59,11 +60,11 @@ export function layout(steps: Step[], adding = false): Layout {
       const { x, y } = graph.node(id);
       return { id, x: x - BOX.width / 2, y: y - BOX.height / 2 };
     }),
-    lines: found.map((line) => {
+    lines: found.map(({ room, ...line }) => {
       const [start, end, edge] = [graph.node(line.from), graph.node(line.to), graph.edge(line.from, line.to)];
       return {
         ...line, at: { x: (edge.x ?? start.x) - (adding ? PLUS / 2 : 0), y: edge.y ?? start.y },
-        ...(adding && { plus: { x: (edge.x ?? start.x) + wide(line.label) / 2, y: edge.y ?? start.y } }),
+        ...(adding && { plus: { x: (edge.x ?? start.x) + room / 2, y: edge.y ?? start.y } }),
         points: [
           { x: start.x + BOX.width / 2, y: start.y }, ...edge.points.slice(1, -1), { x: end.x - BOX.width / 2, y: end.y },
         ],

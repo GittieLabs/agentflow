@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from agentflow.config.schemas import WorkflowNode
-from agentflow.project.editing import Start
+from agentflow.project.editing import NamedResult, Start
 from agentflow.project.settings_text import change_steps, new_file, read_settings
 from agentflow.project.steps import StepProblem, apply_steps, steps_of
 from tests import test_project_editing_results as results
@@ -401,3 +401,8 @@ def test_a_choice_holding_a_key_is_locked(make):  # noqa: F811
     editor = make({SUPPORT: FILE.replace("above: 100", f"contains: {SECRET}")})
     found = editor.open("workflow", Start("file", "support"))
     assert SECRET not in str(found) and "steps.which.choice" in found.locked
+
+
+def test_the_page_gets_the_answers_of_a_result(support):
+    assert support.choices().results["sorter"] == [
+        NamedResult("team", "choice", ["billing", "technical"]), NamedResult("amount", "number")]

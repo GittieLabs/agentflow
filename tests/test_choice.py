@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from agentflow.config.schemas import WorkflowNode
 from agentflow.types import NodeOutput
-from agentflow.workflow.choice import Undecided, decide, label_of, lines_of
+from agentflow.workflow.choice import SUITABLE, Undecided, decide, label_of, lines_of
 
 WORDS = json.loads((Path(__file__).parent / "data/choice_words.json").read_text())
 
@@ -209,3 +209,9 @@ def test_every_mistake_is_reported():
 def test_a_step_still_needs_something_to_do():
     with pytest.raises(ValueError, match="must set 'agent' or 'handler'"):
         WorkflowNode(id="a")
+
+
+def test_the_page_offers_the_same_tests():
+    """web/src/choice.test.ts compares its own with this file."""
+    written = json.loads((Path(__file__).parent / "data/choice_tests.json").read_text())
+    assert written == {kind: list(tests) for kind, tests in SUITABLE.items()}

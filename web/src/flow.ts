@@ -1,5 +1,6 @@
 /** What a workflow's lines carry, and what its steps wait for. Nothing here draws anything. */
 import type { From, Step } from "./api";
+import { labelsOf } from "./choice";
 import { ITEM, reached, RUN, SO_FAR, type EditedStep } from "./steps";
 
 /** A connection from one step to the next. */
@@ -10,6 +11,8 @@ export interface Line {
   carries: string[] | null;
   /** While editing: what is wrong with some of those, by name. */
   flaws?: Record<string, string>;
+  /** When it is taken, if it comes from a choice. */
+  label?: string;
 }
 
 export const OUTPUT = "output";
@@ -32,9 +35,10 @@ export const flawsIn = (from: string, to: Step): Record<string, string> => Objec
   sources(to).filter(({ step, flaw }) => step === from && flaw).map(({ artifact, flaw }) => [artifact!, flaw!]));
 
 export function lines(steps: Step[]): Line[] {
-  return steps.flatMap(({ id, next }) => [...new Set(next)].flatMap((to) => {
+  return steps.flatMap(({ id, next, choice }) => [...new Set(next)].flatMap((to): Line[] => {
     const following = steps.find((step) => step.id === to);
     if (!following) return [];
+    if (choice) return [{ from: id, to, carries: [], label: choice.lines.find((line) => line.to === to)?.label ?? "" }];
     const flaws = flawsIn(id, following);
     return [{ from: id, to, carries: carried(id, following), ...(Object.keys(flaws).length && { flaws }) }];
   }));
@@ -86,7 +90,7 @@ export function marks(steps: Step[], id: string): string[] {
 export type FindFlaw = (source: From, isList: boolean) => string;
 
 /** A step being edited, as the diagram takes it. */
-export function asStep({ id, agent, handler, repeats, next, inputs, when }: EditedStep, flawOf: FindFlaw = () => ""): Step {
+export function asStep({ id, agent, handler, repeats, next, inputs, when, choice }: EditedStep, flawOf: FindFlaw = () => ""): Step {
   const from = ({ step, artifact }: From, isList = false): From => {
     const flaw = flawOf({ step, artifact }, isList);
     return { step, artifact, ...(flaw && { flaw }) };
@@ -94,5 +98,6 @@ export function asStep({ id, agent, handler, repeats, next, inputs, when }: Edit
   return {
     id, agent, handler, next, when, repeats: repeats !== null, repeats_for: repeats && from(repeats, true),
     inputs: inputs.map((source) => ({ name: source.name, ...from(source) })),
+    ...(choice && { choice: { take: choice.take, lines: labelsOf(choice) } }),
   };
 }

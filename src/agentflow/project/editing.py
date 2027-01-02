@@ -185,6 +185,7 @@ class NamedResult:
 
     name: str
     kind: str
+    choices: list[str] = field(default_factory=list)  # The answers it can have, if only some
 
 
 @dataclass(frozen=True)
@@ -1524,7 +1525,8 @@ def _are_rows(rows: Any) -> bool:
 def _named(results: Results | None) -> list[NamedResult] | None:
     if results is None:
         return None
-    return [NamedResult(name, result.kind) for name, result in results.items()]
+    return [
+        NamedResult(name, result.kind, list(result.choices or ())) for name, result in results.items()]
 
 
 def _read(path: Path) -> str:

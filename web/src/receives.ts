@@ -38,10 +38,10 @@ function nameAll(inputs: Source[]): Source[] {
   return done;
 }
 
-/** The output of another step is passed to it. If it had the run's message, this takes its place. */
-export function receive(inputs: Source[], from: string): Source[] {
+/** The output of another step is passed to it. If it is a first step with the run's message, this takes its place. */
+export function receive(inputs: Source[], from: string, first = true): Source[] {
   if (inputs.some(({ step }) => step === from)) return inputs;
-  if (inputs.some((each) => isWhole(each, RUN))) return swap(inputs, RUN, [from]);
+  if (first && inputs.some((each) => isWhole(each, RUN))) return swap(inputs, RUN, [from]);
   return nameAll([...inputs, output(from, "")]);
 }
 

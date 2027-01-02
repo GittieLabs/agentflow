@@ -2,7 +2,8 @@
 import { useEffect, useRef } from "react";
 import type { Choices } from "./api";
 import { asStep, carried, flawsIn, inFull, OUTPUT } from "./flow";
-import { findFlaws, listIn, ResultName, resultsOf } from "./Sources";
+import { listIn, resultsOf } from "./giving";
+import { findFlaws, ResultName } from "./Sources";
 import { Group, Radio } from "./StepForm";
 import { inWords, pass, type EditedStep } from "./steps";
 
